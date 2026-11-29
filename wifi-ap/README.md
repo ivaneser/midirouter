@@ -115,7 +115,12 @@ sudo ./stop-ap.sh && sudo ./start-ap.sh
 
 In `etc/hostapd.conf`, modify:
 ```conf
-channel=6   # Try 1, 6, or 11 for best compatibility
+hw_mode=a    # 5 GHz (default): apart from Bluetooth, which shares 2.4 GHz
+channel=36   # 36, 40, 44 or 48 need no radar check
+
+# or 2.4 GHz, for devices without 5 GHz (reaches further):
+# hw_mode=g
+# channel=6  # 1, 6 or 11; remove ieee80211ac=1
 ```
 
 ### Change the Web Server Port

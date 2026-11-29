@@ -50,3 +50,12 @@ test('AP shutdown removes the filter INPUT jump and custom chain', () => {
     assert.match(stopAp, /iptables -t filter -F MIDIRouter/);
     assert.match(stopAp, /iptables -t filter -X MIDIRouter/);
 });
+
+test('the access point is on 5 GHz without a radar check, with 2.4 GHz as the fallback', () => {
+    const config = readFileSync(new URL('../wifi-ap/etc/hostapd.conf', import.meta.url), 'utf8');
+    assert.match(config, /^hw_mode=a$/m);
+    assert.match(config, /^channel=(36|40|44|48)$/m);
+    assert.match(config, /^country_code=[A-Z]{2}$/m);
+    assert.match(startAp, /if ! start_hostapd "\$\{HOSTAPD_CONF\}"; then/);
+    assert.match(startAp, /hw_mode=g.*channel=6/s);
+});

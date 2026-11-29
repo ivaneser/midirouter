@@ -156,9 +156,22 @@ echo "[AP] dnsmasq started (PID: $(pidof dnsmasq))"
 
 # ---- Start hostapd ----
 echo "[AP] Starting hostapd..."
-hostapd "${HOSTAPD_CONF}" -B \
-    -f /var/log/midirouter-hostapd.log \
-    -P /run/midirouter-hostapd.pid
+start_hostapd() {
+    hostapd "$1" -B \
+        -f /var/log/midirouter-hostapd.log \
+        -P /run/midirouter-hostapd.pid
+}
+
+if ! start_hostapd "${HOSTAPD_CONF}"; then
+    # Better a 2.4 GHz access point than none: the same settings without what only 5 GHz has.
+    echo "[AP] WARNING: could not start on the configured band; trying 2.4 GHz channel 6" >&2
+    FALLBACK_CONF=/run/midirouter-hostapd-24.conf
+    sed -e 's/^hw_mode=.*/hw_mode=g/' -e 's/^channel=.*/channel=6/' -e '/^ieee80211ac=/d' \
+        "${HOSTAPD_CONF}" > "${FALLBACK_CONF}"
+    chmod 600 "${FALLBACK_CONF}"
+    sleep 1
+    start_hostapd "${FALLBACK_CONF}" || true
+fi
 
 if ! pidof hostapd &> /dev/null; then
     echo "[AP] ERROR: hostapd failed to start" >&2
