@@ -13,6 +13,16 @@ export function presetPosition(bank, index) {
     return { bank: Math.floor(index / size), program: index % size };
 }
 
+// Some synths number their placeholder names from 0 ("User Patch 05" is preset 6). Such a name, when its
+// number is the program it belongs to, is renumbered from 1 like the preset; any other name is left as it is.
+function numberedLikePreset(profile, name, program) {
+    const prefix = profile.zeroBasedName;
+    if (!prefix || !name.startsWith(`${prefix} `)) return name;
+    const digits = name.slice(prefix.length + 1);
+    if (!/^\d+$/.test(digits) || Number(digits) !== program) return name;
+    return `${prefix} ${String(program + 1).padStart(digits.length, '0')}`;
+}
+
 // Read-only SysEx adapters. No patch upload or arbitrary command discovery.
 export class PresetNames {
     constructor(directory) {
@@ -65,7 +75,7 @@ export class PresetNames {
             const name = this._nameOf(reply, bytes);
             if (program != null && name) {
                 out.program = program;
-                out.name = name;
+                out.name = numberedLikePreset(profile, name, program);
                 if (!profile.dump) out.dump = bytes.slice();   // the same message is the whole sound
             }
         }
@@ -106,6 +116,6 @@ export class PresetNames {
             .split('\0')[0].replace(/[^\x20-\x7e]/g, '').trim();
         if (!name) return null;
         this.pending.delete(deviceChannelKey(source));
-        return { target: pending.target, channel: pending.channel, program: pending.program, name };
+        return { target: pending.target, channel: pending.channel, program: pending.program, name: numberedLikePreset(pending.profile, name, pending.program) };
     }
 }

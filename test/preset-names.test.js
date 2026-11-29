@@ -84,3 +84,15 @@ test('PreenFM2 presets: DX7 bank type CC 0 = 2, then bank number CC 32, then Pro
     assert.equal(names.request(target, 3, 300), null, 'the synth cannot be asked for a preset name');
     assert.deepEqual(bankSelectMessages({ cc: 0 }, 1, 130), [[0xB0, 0, 1]]);
 });
+
+test('Craft Synth placeholder names are numbered from 1, like the preset they belong to', () => {
+    const names = new PresetNames(directory);
+    const target = 'Craft Synth 2.0:Craft Synth 2.0 MIDI 1 40:0';
+    const broadcast = (program, name) => [240, 0, 33, 7, 100, 3, program, 0, ...Buffer.from(name), 0, 247];
+    assert.equal(names.learn(target, broadcast(5, 'User Patch 05')).name, 'User Patch 06');
+    names.request(target, 10, 12);
+    assert.equal(names.receive(target, broadcast(12, 'User Patch 12')).name, 'User Patch 13');
+    // A number that is not the slot's own was typed by someone: it stays.
+    assert.equal(names.learn(target, broadcast(20, 'User Patch 05')).name, 'User Patch 05');
+    assert.equal(names.learn(target, broadcast(5, 'Take 05')).name, 'Take 05');
+});
