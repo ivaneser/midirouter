@@ -311,3 +311,27 @@ test('GET /audio/live is the filtered stream; ?raw=1 is the untouched capture an
         server.close();
     }
 });
+
+test('a lossless listener gets every byte even when it reads slowly; a hopeless one is cut off', () => {
+    const { audio, processes } = capture({ sampleRate: 48000 });
+    audio.start();
+    const response = () => {
+        const res = new EventEmitter();
+        Object.assign(res, { writableLength: 0, written: 0, destroyed: false, writeHead() {}, flushHeaders() {},
+            write(chunk) { this.written += chunk.length; }, destroy() { this.destroyed = true; } });
+        return res;
+    };
+    processes[0].stdout.emit('data', samples(10));
+    const [slow, skipping, hopeless] = [response(), response(), response()];
+    serveLiveAudio(audio, { url: '/audio/live?lossless=1' }, slow);
+    serveLiveAudio(audio, { url: '/audio/live?raw=1' }, skipping);
+    serveLiveAudio(audio, { url: '/audio/live?lossless=1' }, hopeless);
+    slow.writableLength = skipping.writableLength = 1_000_000;
+    hopeless.writableLength = 41 * 48000 * audio.frameBytes;
+    processes[0].stdout.emit('data', samples(100));
+    assert.equal(slow.written, 200);
+    assert.equal(skipping.written, 0, 'other listeners skip audio instead');
+    assert.equal(hopeless.destroyed, true);
+    assert.equal(hopeless.written, 0);
+    audio.stop();
+});

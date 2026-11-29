@@ -1,9 +1,101 @@
-// Listens to the router's audio over WebRTC: the browser's own receiver (NetEQ) orders the packets by their RTP
-// timestamps, hides lost ones, and keeps a jitter buffer that follows the sender's clock, so Wi-Fi hiccups and clock
-// drift do not click. The buffer is large on purpose (default 500 ms): this is for listening, not for playing live.
+// Listens to the router's audio in one of two ways.
+// WebRTC (default): the browser's own receiver (NetEQ) orders the Opus packets by their RTP timestamps, hides lost
+// ones, and keeps a jitter buffer that follows the sender's clock. The buffer is large on purpose (default 500 ms):
+// this is for listening, not for playing live.
+// Lossless: the captured samples themselves over HTTP (TCP loses nothing), played seconds behind. Nothing is encoded,
+// concealed or skipped; only a very small speed correction follows the difference between the two sound clocks.
 const DEFAULT_BUFFER_MS = 500;   // the "Auto" buffer
 const MAX_BUFFER_MS = 4000;      // what the receiver accepts
 const RETRY_MS = 2000;
+const CAPTURE_RATE = 48000;
+const BLOCK_SECONDS = 0.25;        // how much is handed to the sound card at a time
+const DRIFT_START_SECONDS = 0.3;   // a buffer this far off its size starts a correction ...
+const DRIFT_STOP_SECONDS = 0.05;   // ... which ends when it is back this close
+const DRIFT_CORRECTION = 0.0005;   // 0.05 % faster or slower: under 1 cent of pitch
+
+// The playing speed for a buffer that holds `error` seconds more (or less) than it should; `ratio` is the present one.
+// Exactly 1 almost always, so the samples are played as captured.
+export function driftRatio(error, ratio) {
+    if (Math.abs(error) < DRIFT_STOP_SECONDS) return 1;
+    if (Math.abs(error) > DRIFT_START_SECONDS) return 1 + Math.sign(error) * DRIFT_CORRECTION;
+    return ratio;
+}
+
+// The received bytes (16-bit little-endian, channels interleaved) as a continuous signal, read in blocks at the
+// output's rate. At speed 1 and equal rates the samples come out untouched; otherwise they are interpolated (cubic),
+// with the position carried from block to block so there is no seam between them.
+export class PcmQueue {
+    constructor(channels, inputRate, outputRate = inputRate) {
+        this.channels = channels;
+        this.step = inputRate / outputRate;
+        this.inputRate = inputRate;
+        this.data = Array.from({ length: channels }, () => new Float32Array(inputRate));
+        this.length = 0;        // frames held
+        this.position = 0;      // next frame to play, fractional
+        this.odd = new Uint8Array(0);   // bytes of a frame split between two network chunks
+    }
+
+    push(bytes) {
+        if (this.odd.length) {
+            const joined = new Uint8Array(this.odd.length + bytes.length);
+            joined.set(this.odd);
+            joined.set(bytes, this.odd.length);
+            bytes = joined;
+        }
+        const size = 2 * this.channels, frames = Math.floor(bytes.length / size);
+        this.odd = bytes.slice(frames * size);
+        this._room(frames);
+        const view = new DataView(bytes.buffer, bytes.byteOffset, frames * size);
+        for (let channel = 0; channel < this.channels; channel++) {
+            const out = this.data[channel];
+            for (let i = 0; i < frames; i++) out[this.length + i] = view.getInt16(i * size + channel * 2, true) / 32768;
+        }
+        this.length += frames;
+    }
+
+    // Seconds of audio not played yet.
+    get seconds() { return Math.max(0, this.length - this.position) / this.inputRate; }
+
+    // The next `frames` output frames as one array per channel, or null until enough has arrived.
+    pull(frames, ratio = 1) {
+        let step = this.step * ratio;
+        // Back at speed 1 after a correction: glide to a whole sample, so the following ones are exact again.
+        const fraction = this.position - Math.floor(this.position);
+        const settle = step === 1 && fraction > 0;
+        if (settle) step = 1 + (1 - fraction) / frames;
+        // Interpolation looks two frames past the last position.
+        if (this.position + (frames - 1) * step + 2 >= this.length) return null;
+        const block = this.data.map(input => {
+            const out = new Float32Array(frames);
+            for (let i = 0; i < frames; i++) {
+                const at = this.position + i * step, n = Math.floor(at), t = at - n;
+                const b = input[n];
+                if (t === 0) { out[i] = b; continue; }
+                const a = n > 0 ? input[n - 1] : b, c = input[n + 1], d = input[n + 2];
+                out[i] = b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)));
+            }
+            return out;
+        });
+        this.position += frames * step;
+        if (settle) this.position = Math.round(this.position);
+        return block;
+    }
+
+    // Makes space for `frames` more, dropping what has been played (one frame stays for the interpolation).
+    _room(frames) {
+        const played = Math.max(0, Math.floor(this.position) - 1);
+        if (this.length + frames <= this.data[0].length) return;
+        const kept = this.length - played;
+        const size = Math.max(this.data[0].length, (kept + frames) * 2);
+        this.data = this.data.map(old => {
+            const next = size > old.length ? new Float32Array(size) : old;
+            next.set(old.subarray(played, this.length));
+            return next;
+        });
+        this.length = kept;
+        this.position -= played;
+    }
+}
 
 // Volume slider position 0..1 -> gain: 0..1 up to the middle (unchanged sound), then up to x16 (+24 dB)
 // for a quiet input.
@@ -36,6 +128,7 @@ export class AudioListener {
         this.mediaSession = mediaSession;
         this.volume = 1;
         this.bufferMs = DEFAULT_BUFFER_MS;
+        this.lossless = 0;   // seconds of buffer when listening without compression, 0 for WebRTC
         this.analyser = null;
         this.active = false;
         this.level = 0;
@@ -52,7 +145,11 @@ export class AudioListener {
         try {
             if (this.mediaSession) this._playAsMedia();
             // Created synchronously so it happens inside the tap that started the playback.
-            this.context ||= new AudioContext({ latencyHint: 'interactive' });
+            // The capture's own rate, so nothing is resampled (a browser that refuses uses its default).
+            if (!this.context) {
+                const options = { latencyHint: this.lossless ? 'playback' : 'interactive' };
+                try { this.context = new AudioContext({ ...options, sampleRate: CAPTURE_RATE }); } catch { this.context = new AudioContext(options); }
+            }
             this._ensureOutput();
             await this.context.resume();
         } catch (error) {
@@ -72,7 +169,7 @@ export class AudioListener {
                     this.log(`Audio: ${error.message}`);
                 }
             }
-            if (this._fallback && this.active) { this._fallback = false; continue; }
+            if (this._restart && this.active) { this._restart = false; continue; }
             if (!this.active || !this.retry) break;
             this.level = 0;
             this.onState('reconnecting', this.error);
@@ -92,10 +189,15 @@ export class AudioListener {
         if (wasActive) this.onState('stopped', this.error);
     }
 
-    // 'auto' (500 ms) or a fixed number of milliseconds. A running call picks it up at once.
+    // 'auto' (500 ms) or a fixed number of milliseconds for WebRTC, 'lossless-<seconds>' for uncompressed listening.
+    // A running call picks a new size up at once; a change of the way of listening reconnects.
     setBuffer(mode) {
+        const lossless = Number(/^lossless-(\d+)$/.exec(mode)?.[1] || 0);
         const ms = Number(mode);
         this.bufferMs = ms > 0 ? Math.min(MAX_BUFFER_MS, ms) : DEFAULT_BUFFER_MS;
+        const changed = lossless !== this.lossless;
+        this.lossless = Math.min(30, lossless);
+        if (changed && this.active && this.controller) { this._restart = true; this.controller.abort(); return; }
         this._applyBuffer();
     }
 
@@ -113,8 +215,92 @@ export class AudioListener {
     }
 
     async _stream() {
+        if (this.lossless) return this._streamLossless(this.lossless);
         if (!this._canWebRtc()) throw new Error('this browser has no WebRTC');
         await this._streamWebRtc();
+    }
+
+    // The captured samples over HTTP. The router first sends the last `seconds` it holds, which fills the buffer at
+    // once; each block is then scheduled right after the one before it.
+    async _streamLossless(seconds) {
+        const signal = this.controller.signal, context = this.context;
+        this.webrtcLive = false;
+        const sources = new Set();
+        let meter = null, mix = null, tap = null;
+        try {
+            const response = await fetch(`/audio/live?lossless=1&backfill=${seconds}`, { signal, cache: 'no-store' });
+            if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `HTTP ${response.status}`);
+            const rate = Number(response.headers.get('X-Sample-Rate')) || CAPTURE_RATE;
+            this.channels = Math.max(1, Math.min(2, Number(response.headers.get('X-Channels')) || 2));
+            const queue = new PcmQueue(this.channels, rate, context.sampleRate);
+            const frames = Math.round(BLOCK_SECONDS * context.sampleRate);
+            mix = context.createGain();
+            mix.connect(this.output);
+            tap = context.createAnalyser();
+            tap.fftSize = 512;
+            mix.connect(tap);
+            const samples = new Float32Array(tap.fftSize);
+            meter = setInterval(() => {
+                tap.getFloatTimeDomainData(samples);
+                let peak = 0;
+                for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
+                this.level = Math.max(peak, this.level * 0.85);
+            }, 50);
+
+            let start = null, scheduled = 0, ratio = 1, average = seconds, last = context.currentTime;
+            this.stats = { underruns: 0, buffered: 0, ratio: 1 };
+            const reader = response.body.getReader();
+            for (;;) {
+                const { value, done } = await reader.read();
+                if (done) return;
+                queue.push(value);
+                const now = context.currentTime;
+                if (start !== null && start + scheduled / context.sampleRate < now + 0.02) {
+                    // Everything was played before more arrived: fill the buffer again, nothing is thrown away.
+                    start = null;
+                    this.stats.underruns++;
+                    this.log(`Audio: the ${seconds} s buffer ran empty (${this.stats.underruns}); filling it again`);
+                }
+                if (start === null) {
+                    // A little less than the full size: the router may hold slightly less than was asked for.
+                    if (queue.seconds < seconds * 0.9) continue;
+                    start = now + 0.1;
+                    scheduled = 0;
+                    average = seconds;
+                    last = now;
+                    if (!this.losslessLive) {
+                        this.losslessLive = true;
+                        this.error = null;
+                        this._animate();
+                        this.onState('live', null);
+                        this.log(`Audio without compression, ${seconds} s behind`);
+                    }
+                }
+                // How full the buffer is, averaged over some seconds so that uneven arrival does not count.
+                const buffered = start + scheduled / context.sampleRate - now + queue.seconds;
+                const weight = Math.min(1, (now - last) / 10);
+                average += (buffered - average) * weight;
+                last = now;
+                ratio = driftRatio(average - seconds, ratio);
+                Object.assign(this.stats, { buffered, ratio });
+                for (let block = queue.pull(frames, ratio); block; block = queue.pull(frames, ratio)) {
+                    const buffer = context.createBuffer(this.channels, frames, context.sampleRate);
+                    block.forEach((data, channel) => buffer.copyToChannel(data, channel));
+                    const source = context.createBufferSource();
+                    source.buffer = buffer;
+                    source.connect(mix);
+                    source.onended = () => { sources.delete(source); source.disconnect(); };
+                    sources.add(source);
+                    source.start(start + scheduled / context.sampleRate);
+                    scheduled += frames;
+                }
+            }
+        } finally {
+            this.losslessLive = false;
+            clearInterval(meter);
+            for (const source of sources) { try { source.stop(); } catch { /* already ended */ } }
+            mix?.disconnect();
+        }
     }
 
     // The router answers the offer with its ICE candidates already in it, so no trickle exchange is needed.

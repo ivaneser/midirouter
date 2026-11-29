@@ -217,7 +217,7 @@
                             <option value="efficient">Efficient</option>
                         </select>
                     </label>
-                    <label class="audio-filter" title="How much audio this browser holds back before playing it. A larger buffer rides out Wi-Fi hiccups without clicks; the sound is simply heard that much later. Auto is 500 ms.">
+                    <label class="audio-filter" title="How much audio this browser holds back before playing it. A larger buffer rides out Wi-Fi hiccups without clicks; the sound is simply heard that much later. Auto is 500 ms. Lossless plays the captured samples themselves, uncompressed and without the noise filter, seconds behind (about 1.5 Mbit/s); the Stream and Packets settings do not apply to it.">
                         <span>Buffer</span>
                         <select id="audio-buffer" aria-label="Listening buffer of this browser">
                             <option value="auto" selected>Auto (500 ms)</option>
@@ -225,6 +225,8 @@
                             <option value="250">250 ms</option>
                             <option value="1000">1 s</option>
                             <option value="2000">2 s</option>
+                            <option value="lossless-3">Lossless, 3 s</option>
+                            <option value="lossless-10">Lossless, 10 s</option>
                         </select>
                     </label>
                 </div>

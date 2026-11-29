@@ -204,7 +204,11 @@ export class AudioCapture extends EventEmitter {
     }
 }
 
-// GET /audio/live[?raw=1][&backfill=seconds]: PCM (S16_LE, channels interleaved; rate in X-Sample-Rate, channel count in X-Channels). Optionally starts
+// How far a lossless listener may fall behind before the stream is ended (it then reconnects): nothing is ever
+// left out of such a stream, so the audio waiting to be sent has to be bounded.
+const LOSSLESS_BACKLOG_SECONDS = 40;
+
+// GET /audio/live[?raw=1][&backfill=seconds][&lossless=1]: PCM (S16_LE, channels interleaved; rate in X-Sample-Rate, channel count in X-Channels). Optionally starts
 // with the last `backfill` seconds, then follows the capture live. A client that cannot keep up
 // loses chunks instead of slowing the capture.
 export function serveLiveAudio(capture, req, res, opus = null) {
@@ -217,9 +221,14 @@ export function serveLiveAudio(capture, req, res, opus = null) {
     const params = new URL(req.url, 'http://x').searchParams;
     // By default the stream is the noise-filtered capture. ?raw=1 is the untouched capture (what analysis needs;
     // only it can start with ?backfill=seconds of recent audio).
-    const raw = params.get('raw') === '1';
+    // ?lossless=1 (implies raw) is for listening with a large buffer: every sample arrives, in order.
+    const lossless = params.get('lossless') === '1';
+    const raw = lossless || params.get('raw') === '1';
     const backfill = raw ? Math.max(0, Math.min(Number(params.get('backfill')) || 0, capture.maxBytes / capture.frameBytes / capture.sampleRate)) : 0;
-    const send = chunk => { if (res.writableLength < 262144) res.write(chunk); };
+    const backlog = LOSSLESS_BACKLOG_SECONDS * capture.sampleRate * capture.frameBytes;
+    const send = lossless
+        ? chunk => { if (res.writableLength > backlog) res.destroy(); else res.write(chunk); }
+        : chunk => { if (res.writableLength < 262144) res.write(chunk); };   // others skip audio rather than lag
     // ?codec=opus asks for the Opus stream (the browser can decode it); the server's stream quality decides whether it is used.
     const useOpus = !raw && params.get('codec') === 'opus' && opus?.available;
     res.writeHead(200, {
