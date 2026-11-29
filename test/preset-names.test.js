@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { PresetNames, bankSelectMessages, presetPosition } from '../preset-names.js';
 
 const directory = new URL('../device_maps/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
@@ -95,4 +96,16 @@ test('Craft Synth placeholder names are numbered from 1, like the preset they be
     // A number that is not the slot's own was typed by someone: it stays.
     assert.equal(names.learn(target, broadcast(20, 'User Patch 05')).name, 'User Patch 05');
     assert.equal(names.learn(target, broadcast(5, 'Take 05')).name, 'Take 05');
+});
+
+test('Blofeld names are listed without the sound designer\'s initials, as in the shipped catalog', () => {
+    const names = new PresetNames(directory);
+    const target = 'Blofeld:Blofeld MIDI 1 20:0';
+    const dump = [240, 62, 19, 0, 16, 0, 3, ...Array(383).fill(32), 0, 247];
+    [...'Angels Cry    JL'].forEach((c, i) => { dump[370 + i] = c.charCodeAt(0); });
+    assert.equal(names.learn(target, dump).name, 'Angels Cry');
+    assert.equal(names.tidy(target, 'Handy      H2SCD'), 'Handy');
+    assert.equal(names.tidy(target, 'ModWheelOrganSCD'), 'ModWheelOrganSCD');
+    const shipped = JSON.parse(readFileSync(`${directory}/presets/waldorf_blofeld.json`, 'utf8')).presets;
+    assert.deepEqual(Object.values(shipped).filter(p => names.tidy(target, p.name) !== p.name), []);
 });

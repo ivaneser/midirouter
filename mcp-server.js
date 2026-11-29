@@ -176,7 +176,8 @@ export function createMcpServer(ctx) {
         const key = deviceChannelKey(output.id);
         const found = (ctx.getDawState()?.devicePresets || []).find(p => deviceChannelKey(p.target) === key && p.channel === channel);
         if (!found) return null;
-        return { preset: found.program + 1, name: ctx.presetName(output.id, channel, found.program) ?? found.name ?? presetCatalogName(output, found.program) };
+        const index = found.preset - 1;
+        return { preset: found.preset, name: ctx.presetName(output.id, channel, index) ?? found.presetName ?? presetCatalogName(output, index) };
     };
     const presetCatalogName = (output, index) => ctx.catalog.forPort(output.name)?.presets?.presets?.[String(index + 1)]?.name ?? null;
 
@@ -363,9 +364,9 @@ export function createMcpServer(ctx) {
         daw_get_state() {
             const state = ctx.getDawState();
             if (!state?.devicePresets) return state;
-            return { ...state, devicePresets: state.devicePresets.map(({ target, channel, program, name }) => ({
-                target, channel, preset: program + 1,
-                presetName: ctx.presetName(target, channel, program) ?? name ?? presetCatalogName({ name: target }, program),
+            return { ...state, devicePresets: state.devicePresets.map(({ target, channel, preset, presetName }) => ({
+                target, channel, preset,
+                presetName: ctx.presetName(target, channel, preset - 1) ?? presetName ?? presetCatalogName({ name: target }, preset - 1),
             })) };
         },
         daw_set_tempo({ bpm }) {

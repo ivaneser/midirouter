@@ -2590,7 +2590,7 @@ class MIDIRouterWorker {
             track.stopPending = playback?.stopAtMs != null || playback?.stopAtTick != null;
             track.pendingSlot = playback?.nextClip?.slot ?? null;
         });
-        state.devicePresets = [...(this._devicePrograms?.values() || [])];
+        state.devicePresets = this._exportDevicePresets();
         state.deviceControls = [...(this._deviceControls?.values() || [])];
         state.deviceControlsRev = this._deviceControlsRev || 0;
         state.deviceNrpns = [...(this._deviceNrpns?.values() || [])];
@@ -2735,6 +2735,13 @@ class MIDIRouterWorker {
         this._devicePrograms.set(key, kept ? { target, channel, program, name: kept } : { target, channel, program });
     }
 
+    // What leaves the worker (state, session files) counts presets from 1, like every list and tool;
+    // the 0-based index stays inside.
+    _exportDevicePresets() {
+        return [...(this._devicePrograms?.values() || [])].map(({ target, channel, program, name }) =>
+            ({ target, channel, preset: program + 1, ...(name ? { presetName: name } : {}) }));
+    }
+
     // Bank Select sent by another program (mcpi, a script): remembered until the Program Change that uses it.
     _noteBankSelect(target, channel, cc, value) {
         this._presetNames ??= new PresetNames(path.join(__dirname, 'device_maps'));
@@ -2772,7 +2779,7 @@ class MIDIRouterWorker {
         if (!output || !Number.isInteger(index) || index < 0 || index >= (bank?.programs ?? 128)) return false;
         if (bank) for (const bytes of bankSelectMessages(bank, channel, index)) output.sendMessage(Buffer.from(bytes));
         output.sendMessage(Buffer.from([0xC0 | (channel - 1), presetPosition(bank, index).program]));
-        console.log(`[MIDI] [PRESET] ${target} ch${channel} -> preset ${index}${bank ? ` (bank ${presetPosition(bank, index).bank} via CC${bank.cc}, program ${presetPosition(bank, index).program})` : ''}`);
+        console.log(`[MIDI] [PRESET] ${target} ch${channel} -> preset ${index + 1}${bank ? ` (bank select CC${bank.cc} ${presetPosition(bank, index).bank}, MIDI program change ${presetPosition(bank, index).program})` : ''}`);
         this._rememberDeviceProgram(target, channel, index, name);
         this._bankSelects?.delete(`${deviceChannelKey(target)}:${channel}`);
         // The synth loaded a fresh sound, so earlier knob tweaks on this channel no longer apply.
@@ -2961,12 +2968,18 @@ class MIDIRouterWorker {
         this._devicePrograms = new Map();
         const token = this._restoreToken = (this._restoreToken || 0) + 1;
         let index = 0;
-        for (const preset of Array.isArray(presets) ? presets : []) {
-            if (typeof preset?.target !== 'string' || !Number.isInteger(preset.channel) || preset.channel < 1 || preset.channel > 16 ||
+        for (const saved of Array.isArray(presets) ? presets : []) {
+            // Sessions saved before presets were counted from 1 hold a 0-based `program` and `name`.
+            const preset = { target: saved?.target, channel: saved?.channel,
+                program: Number.isInteger(saved?.preset) ? saved.preset - 1 : saved?.program,
+                name: saved?.presetName ?? saved?.name };
+            if (typeof preset.target !== 'string' || !Number.isInteger(preset.channel) || preset.channel < 1 || preset.channel > 16 ||
                 !Number.isInteger(preset.program) || preset.program < 0 || preset.program > 1023) continue;
             const candidates = [...this.outputs.keys()].filter(name => deviceChannelKey(name) === deviceChannelKey(preset.target));
             const target = this.outputs.has(preset.target) ? preset.target : candidates.length === 1 ? candidates[0] : null;
-            const name = typeof preset.name === 'string' ? preset.name.replace(/[^\x20-\x7e]/g, '').trim().slice(0, 64) : '';
+            this._presetNames ??= new PresetNames(path.join(__dirname, 'device_maps'));
+            const name = typeof preset.name === 'string'
+                ? this._presetNames.tidy(preset.target, preset.name.replace(/[^\x20-\x7e]/g, '').trim().slice(0, 64)) : '';
             this._rememberDeviceProgram(target || preset.target, preset.channel, preset.program, name || undefined);
             if (!target) continue;
             const send = () => {
@@ -3013,7 +3026,7 @@ class MIDIRouterWorker {
             if (!name) throw new Error('invalid session name');
             const file = path.join(this._sessionsDir(), `${name}.json`);
             const data = this.daw.toData();
-            data.devicePresets = [...(this._devicePrograms?.values() || [])];
+            data.devicePresets = this._exportDevicePresets();
             data.deviceControls = [...(this._deviceControls?.values() || [])];
             data.deviceNrpns = [...(this._deviceNrpns?.values() || [])];
             // Parts of multitimbral instruments (Blofeld) with their MIDI channels.

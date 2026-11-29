@@ -303,9 +303,9 @@ test('read_nrpn_patch decodes the patch the synth sends back, with its algorithm
 
 test('daw_get_state gives one preset number, counted from 1, and no 0-based program', async () => {
     const { call, state } = setup();
-    state.devicePresets = [{ target: 'Blofeld:Blofeld 20:0', channel: 2, program: 58 }, { target: FREAK.id, channel: 3, program: 0, name: 'Saved name' }];
+    state.devicePresets = [{ target: 'Blofeld:Blofeld 20:0', channel: 2, preset: 59 }, { target: FREAK.id, channel: 3, preset: 1, presetName: 'Saved name' }];
     const { data } = await call('daw_get_state', {});
     assert.deepEqual(data.devicePresets.map(p => [p.preset, p.presetName]), [[59, 'Goldfinger Pad T'], [1, 'Saved name']]);
     assert.ok(data.devicePresets.every(p => !('program' in p)), 'no second numbering to mix up');
-    assert.equal(state.devicePresets[0].preset, undefined, 'the router state is not changed');
+    assert.equal(state.devicePresets[0].presetName, undefined, 'the router state is not changed');
 });

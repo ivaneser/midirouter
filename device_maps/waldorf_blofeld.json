@@ -1,6 +1,7 @@
 {
   "manufacturer": "Waldorf Music",
   "presetName": {
+    "dropSuffix": "\\s{2,}\\S{1,5}$",
     "match": [
       "blofeld"
     ],

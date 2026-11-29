@@ -978,6 +978,8 @@ function startServer() {
 
                     case 'select-preset':
                         if (router.worker && typeof message.target === 'string') {
+                            // `preset` counts from 1 like everywhere else; the page's own lists send the 0-based `index`.
+                            if (Number.isInteger(message.preset)) message.index = message.preset - 1;
                             router.worker.postMessage({ type: 'select_preset', target: message.target, channel: message.channel, index: message.index, reset: message.reset === true, reloadPreset: message.reloadPreset === true });
                             if (Number.isInteger(message.channel) && Number.isInteger(message.index) && (message.reset !== true || message.reloadPreset === true)) storePatch(message.target, message.channel, message.index);
                         }

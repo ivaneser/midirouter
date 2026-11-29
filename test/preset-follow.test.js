@@ -18,7 +18,7 @@ function setup() {
     globalThis.document = { querySelectorAll: selector => (selector === '.device-program-name' ? [list] : []) };
     return { manager, list, group, favorites: () => favoritesOnly };
 }
-const report = (manager, program) => manager.updateDevicePresets([{ target: TARGET, channel: 2, program }]);
+const report = (manager, program) => manager.updateDevicePresets([{ target: TARGET, channel: 2, preset: program + 1 }]);
 
 test('a preset chosen elsewhere moves the lists to its group and out of favorites only', t => {
     t.after(() => delete globalThis.document);

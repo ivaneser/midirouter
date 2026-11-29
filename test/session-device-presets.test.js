@@ -16,7 +16,7 @@ test('sessions save and restore device programs on their channels after port ren
     worker._rememberDeviceProgram('Test synth:Midi 20:0', 7, 42);
     worker._saveSession('test');
     const saved = JSON.parse(readFileSync(join(directory, 'test.json'), 'utf8'));
-    assert.deepEqual(saved.devicePresets, [{ target: 'Test synth:Midi 20:0', channel: 7, program: 42 }]);
+    assert.deepEqual(saved.devicePresets, [{ target: 'Test synth:Midi 20:0', channel: 7, preset: 43 }]);
     const sent = [];
     worker.outputs = new Map([['Test synth:Midi 40:0', { sendMessage: bytes => sent.push([...bytes]) }]]);
     for (const method of ['_stopAllClipPlayback', '_clearStaleRecordingFeedback', '_refreshPadLeds', '_syncPadClock', '_broadcastState']) worker[method] = () => {};
@@ -59,7 +59,7 @@ test('preset names are saved with the session and restored without asking the de
     assert.equal([...worker._devicePrograms.values()][0].name, 'Warm Pad', 'reselecting the same preset keeps its name');
     worker._saveSession('named');
     const saved = JSON.parse(readFileSync(join(directory, 'named.json'), 'utf8'));
-    assert.deepEqual(saved.devicePresets, [{ target: synth, channel: 3, program: 300, name: 'Warm Pad' }]);
+    assert.deepEqual(saved.devicePresets, [{ target: synth, channel: 3, preset: 301, presetName: 'Warm Pad' }]);
 
     const sent = [];
     worker.outputs = new Map([['Arturia MicroFreak:MicroFreak MIDI 1 40:0', { sendMessage: bytes => sent.push([...bytes]) }]]);
@@ -233,4 +233,14 @@ test('a preset another program selects is tracked with its bank, as the same num
     worker._noteBankSelect(preen, 1, 32, 9);
     assert.equal(worker._presetIndex(preen, 1, 12), 300);
     assert.equal(worker._presetIndex('Craft Synth 2.0', 1, 12), 12);
+});
+
+test('a session saved with the 0-based program still loads, and is saved again with the preset from 1', () => {
+    const worker = Object.create(MIDIRouterWorker.prototype);
+    const sent = [];
+    worker.outputs = new Map([['Blofeld:Blofeld MIDI 1 20:0', { sendMessage: bytes => sent.push([...bytes]) }]]);
+    worker._restoreDevicePrograms([{ target: 'Blofeld:Blofeld MIDI 1 20:0', channel: 1, program: 394, name: 'Dark Quiet Pad   HS' }]);
+    assert.deepEqual(sent, [[0xB0, 0, 3], [0xC0, 10]]);
+    assert.deepEqual(worker._exportDevicePresets(),
+        [{ target: 'Blofeld:Blofeld MIDI 1 20:0', channel: 1, preset: 395, presetName: 'Dark Quiet Pad' }]);
 });

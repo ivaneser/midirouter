@@ -324,7 +324,8 @@ export class DeviceManager {
     updateDevicePresets(presets) {
         const shown = new Map(this.programs);   // includes a choice just made on this page
         this.programs.clear();
-        for (const { target, channel, program, name } of presets || []) {
+        for (const { target, channel, preset, presetName: name } of presets || []) {
+            const program = preset - 1;   // the page's lists are indexed from 0
             const key = `${deviceChannelKey(target)}:${channel}`;
             // Chosen somewhere else (MCP, another page, the synth, a session) or first seen by this page.
             if (this.reportedPrograms.get(key) !== program && shown.get(key) !== program) this.followPresets.add(key);
@@ -407,7 +408,7 @@ export class DeviceManager {
                 select._star.setAttribute('aria-pressed', String(!!starred));
                 select._star.title = starred ? 'Remove this preset from favorites' : 'Add this preset to favorites';
             }
-            select.title = program == null ? 'Select a preset' : program > 127 ? `Preset ${program + 1} (bank ${(program >> 7) + 1}, program ${(program & 127) + 1})` : `Preset ${program + 1}`;
+            select.title = program == null ? 'Select a preset' : `Preset ${program + 1}`;
         });
     }
 

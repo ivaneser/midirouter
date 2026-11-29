@@ -125,6 +125,11 @@ readback is supported. Changes made only on a synth's front panel are not tracke
 This recalls preset slots, not edits to the sound or bank selections. Older sessions
 without `devicePresets` load normally without sending Program Change.
 
+Each entry of `devicePresets` (in session files and in the WebSocket DAW state) is
+`{ target, channel, preset, presetName }`, with `preset` counted from 1 across all banks,
+the number every list and MCP tool shows. The WebSocket `select-preset` message takes the
+same `preset`. Sessions saved with a 0-based `program` still load.
+
 ### Preset name readback
 
 The display between ‹ / › shows the last requested preset number, then its name

@@ -23,6 +23,13 @@ function numberedLikePreset(profile, name, program) {
     return `${prefix} ${String(program + 1).padStart(digits.length, '0')}`;
 }
 
+// The name as every list shows it. A profile may name a trailing part that is not the preset's name
+// (the Blofeld's 16 characters end in the sound designer's initials: "Angels Cry    JL").
+function listedName(profile, name, program) {
+    const trimmed = profile.dropSuffix ? name.replace(new RegExp(profile.dropSuffix), '') : name;
+    return numberedLikePreset(profile, trimmed, program);
+}
+
 // Read-only SysEx adapters. No patch upload or arbitrary command discovery.
 export class PresetNames {
     constructor(directory) {
@@ -45,7 +52,7 @@ export class PresetNames {
         // changes, so there is nothing to send, only a reply to wait for.
         const bytes = profile.request ? profile.request.map(b => typeof b === 'string' ? values[b] : b) : null;
         if (bytes && bytes.some(b => !Number.isInteger(b) || b < 0 || b > 255)) return null;
-        console.log(`[PRESET] ${bytes ? `request ${target} ch${channel} program ${program} seq ${sequence}: ${bytes.map(b => b.toString(16).padStart(2, '0')).join(' ')}` : `waiting for ${target} ch${channel} program ${program} to announce its name`}`);
+        console.log(`[PRESET] ${bytes ? `request ${target} ch${channel} preset ${program + 1} seq ${sequence}: ${bytes.map(b => b.toString(16).padStart(2, '0')).join(' ')}` : `waiting for ${target} ch${channel} preset ${program + 1} to announce its name`}`);
         this.pending.set(deviceChannelKey(target), { target, channel, program, sequence, profile, expires: Date.now() + 2000 });
         return bytes;
     }
@@ -55,6 +62,12 @@ export class PresetNames {
         const profile = this.profiles.find(p => p.match.some(name => target.toLowerCase().includes(name.toLowerCase())));
         // `prefix` lists Controller messages that must precede the bank number (PreenFM2: CC 0 picks the bank type).
         return profile?.programs > 128 ? { programs: profile.programs, cc: profile.bankSelectCc ?? 0, ...(profile.bankSelectPrefix ? { prefix: profile.bankSelectPrefix } : {}), ...(profile.bankSize ? { size: profile.bankSize } : {}) } : null;
+    }
+
+    // A name saved earlier (a session) brought to the listed form; the slot number is not touched.
+    tidy(target, name) {
+        const profile = this.profiles.find(p => p.match.some(part => target.toLowerCase().includes(part.toLowerCase())));
+        return profile?.dropSuffix ? name.replace(new RegExp(profile.dropSuffix), '') : name;
     }
 
     // Anything a device sends that carries a preset's name or sound, whether or not we asked for it (the
@@ -75,7 +88,7 @@ export class PresetNames {
             const name = this._nameOf(reply, bytes);
             if (program != null && name) {
                 out.program = program;
-                out.name = numberedLikePreset(profile, name, program);
+                out.name = listedName(profile, name, program);
                 if (!profile.dump) out.dump = bytes.slice();   // the same message is the whole sound
             }
         }
@@ -116,6 +129,6 @@ export class PresetNames {
             .split('\0')[0].replace(/[^\x20-\x7e]/g, '').trim();
         if (!name) return null;
         this.pending.delete(deviceChannelKey(source));
-        return { target: pending.target, channel: pending.channel, program: pending.program, name: numberedLikePreset(pending.profile, name, pending.program) };
+        return { target: pending.target, channel: pending.channel, program: pending.program, name: listedName(pending.profile, name, pending.program) };
     }
 }
