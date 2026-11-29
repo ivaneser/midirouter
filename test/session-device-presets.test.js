@@ -217,3 +217,20 @@ test('NRPN writes go out paced and in order, and a patch read waits behind them'
     assert.equal(sent.length, 40 * 4 + 8, 'an idle queue sends straight away');
     worker._finishNrpnRead([...worker._nrpnReads.keys()][0]);
 });
+
+test('a preset another program selects is tracked with its bank, as the same number everywhere', () => {
+    const worker = Object.create(MIDIRouterWorker.prototype);
+    const synth = 'Blofeld:Blofeld 20:0';
+    worker._noteBankSelect(synth, 1, 0, 4);
+    assert.equal(worker._presetIndex(synth, 1, 48), 560);
+    worker._rememberDeviceProgram(synth, 1, 560);
+    worker._bankSelects.clear();
+    assert.equal(worker._presetIndex(synth, 1, 49), 561, 'a bare Program Change stays in the bank');
+    assert.equal(worker._presetIndex(synth, 2, 49), 49, 'channels are separate');
+
+    const preen = 'PreenFM2:PreenFM2 24:0';
+    worker._noteBankSelect(preen, 1, 0, 2);       // bank type, not the bank number
+    worker._noteBankSelect(preen, 1, 32, 9);
+    assert.equal(worker._presetIndex(preen, 1, 12), 300);
+    assert.equal(worker._presetIndex('Craft Synth 2.0', 1, 12), 12);
+});

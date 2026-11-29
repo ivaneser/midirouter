@@ -20,7 +20,7 @@ Requests with a foreign `Origin` header are rejected.
 | `set_parameter` / `set_parameters` | Set parameters by name or CC; open UI knobs follow |
 | `send_cc` | Raw Control Change outside the control map (part volume 7, pan 10) |
 | `send_sysex` | Raw System Exclusive (data bytes; F0/F7 added), e.g. Blofeld effect types |
-| `list_presets` / `select_preset` | Preset catalog (`device_maps/presets/`), Bank Select + Program Change, name via SysEx readback |
+| `list_presets` / `select_preset` | Preset catalog (`device_maps/presets/`), Bank Select + Program Change, name via SysEx readback; one numbering everywhere, see below |
 | `set_device_channel` | Same per-device channel as the UI selector |
 | `play_notes` | Timed notes; captured by an armed DAW recording |
 | `daw_*` | State, tempo, record mode, transport, pads, sessions (list/save/load/delete) |
@@ -29,6 +29,11 @@ Requests with a foreign `Origin` header are rejected.
 | `daw_create_session` | One call: sounds per synth and channel, tracks with melodies, saved under a name (replaces the current session) |
 | `daw_set_track_channel` | The MIDI channel a track plays on (also for an empty track); the sound is set per synth and channel with `select_preset` |
 | `set_device_part` | Add, move or remove a part of a multitimbral instrument |
+
+**Preset numbers.** Every tool takes and returns one number, `preset`: counted from 1 across all banks, the same as
+in the web page and the catalogs (Blofeld 1-1024, A001 = 1, E048 = 560). Bank Select and the 0-based Program Change
+are worked out by the router and never appear in the tools. When another program sends Bank Select + Program Change
+through the router, the router converts them to the same number.
 
 Typical flow to build and play a session: `daw_reset` → `daw_set_layout` → `select_preset` / `set_parameters` per synth and channel
 → `daw_set_track_channel` per track

@@ -30,11 +30,11 @@ export const TOOLS = [
     { name: 'read_nrpn_patch', description: 'Read the patch the synth is playing now (PreenFM2: it sends every parameter back): name, algorithm with its carriers and modulation connections, and every parameter value. Use it to study a preset before rebuilding a sound, or to check what a patch really is after editing.', inputSchema: obj({ device: DEVICE, channel: CHANNEL, category: { type: 'string', description: 'Only parameters of this category' }, raw: { type: 'boolean', description: 'Return the raw [nrpn, value] pairs instead of decoded values (used to profile presets)' } }, ['device']) },
     { name: 'send_cc', description: 'Send a raw Control Change (cc 1-119 except 32) for things outside the control map, e.g. part volume (7), pan (10, 64 = centre). Prefer set_parameter when the control is listed.', inputSchema: obj({ device: DEVICE, cc: { type: 'integer', minimum: 1, maximum: 119 }, value: { type: 'integer', minimum: 0, maximum: 127 }, channel: CHANNEL }, ['device', 'cc', 'value']) },
     { name: 'send_sysex', description: 'Send a raw System Exclusive message to a device, for settings that have no CC (e.g. Blofeld effect types via Sound Parameter Change). bytes: the data bytes 0-127, with or without the leading 0xF0 and trailing 0xF7 (added when missing). Starts and ends are validated; no reply is read.', inputSchema: obj({ device: DEVICE, bytes: { type: 'array', minItems: 1, maxItems: 512, items: { type: 'integer', minimum: 0, maximum: 247 } } }, ['device', 'bytes']) },
-    { name: 'list_presets', description: 'Preset catalog of a device (name, number, tags) when one is available; supports a name filter.', inputSchema: obj({ device: DEVICE, query: { type: 'string' }, offset: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: 200 } }, ['device']) },
-    { name: 'select_preset', description: 'Set the preset of a synth on a MIDI channel (default: the device\'s channel); it is kept for that synth and channel and saved with the DAW session. Switch preset: Bank Select + Program Change. preset is the 1-based global number (as in list_presets) or a catalog name. Returns the preset name when the device reports it.', inputSchema: obj({ device: DEVICE, preset: { type: ['integer', 'string'] }, channel: CHANNEL }, ['device', 'preset']) },
+    { name: 'list_presets', description: 'Preset catalog of a device (preset number, name, tags) when one is available; supports a name filter. preset counts from 1 across all banks, as in the UI: pass it unchanged to select_preset.', inputSchema: obj({ device: DEVICE, query: { type: 'string' }, offset: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: 200 } }, ['device']) },
+    { name: 'select_preset', description: 'Set the preset of a synth on a MIDI channel (default: the device\'s channel); it is kept for that synth and channel and saved with the DAW session. Switch preset: Bank Select + Program Change. preset is the number from list_presets (counted from 1 across all banks, as in the UI; do not subtract 1 or split it into bank and program) or a catalog name. Use this, not Program Change or Bank Select messages, to choose sounds. Returns the preset name when the device reports it.', inputSchema: obj({ device: DEVICE, preset: { type: ['integer', 'string'] }, channel: CHANNEL }, ['device', 'preset']) },
     { name: 'set_device_channel', description: 'Set the MIDI channel the router uses for UI/MCP messages to a device.', inputSchema: obj({ device: DEVICE, channel: CHANNEL }, ['device', 'channel']) },
     { name: 'panic', description: 'All notes off on every output.', inputSchema: obj({}) },
-    { name: 'daw_get_state', description: 'DAW state: tempo, transport, record mode, tracks and clips. In devicePresets, preset is the number to use with select_preset and daw_create_session (as in the UI); program is the same preset counted from 0.', inputSchema: obj({}) },
+    { name: 'daw_get_state', description: 'DAW state: tempo, transport, record mode, tracks and clips. In devicePresets, preset is the same number as in the UI, list_presets, select_preset and daw_create_session (counted from 1).', inputSchema: obj({}) },
     { name: 'daw_set_tempo', description: 'Set DAW tempo in BPM (20-300).', inputSchema: obj({ bpm: { type: 'number', minimum: 20, maximum: 300 } }, ['bpm']) },
     { name: 'daw_set_record_mode', description: 'Record mode: none (play), replace or overdub.', inputSchema: obj({ mode: { enum: ['none', 'replace', 'overdub'] } }, ['mode']) },
     { name: 'daw_transport', description: 'Start or stop the DAW transport.', inputSchema: obj({ action: { enum: ['play', 'stop'] } }, ['action']) },
@@ -45,7 +45,7 @@ export const TOOLS = [
     { name: 'daw_set_track_channel', description: 'Set the MIDI channel a track plays on, also for an empty track; its recorded notes move to that channel. A track holds only a channel and notes: the sound belongs to the synth on that channel (select_preset with device and channel). Give channel, or a device to use its channel ("Blofeld part 2" for a part). Arming the track later lets the next recording take the channel of the incoming notes.', inputSchema: obj({ track: { type: 'integer', minimum: 0, maximum: 15 }, channel: CHANNEL, device: DEVICE }, ['track']) },
     { name: 'daw_create_session', description: 'Make a whole new DAW session in one call and save it: choose the sound of each synth on its MIDI channel, create the tracks (each plays one channel) with their melodies as clips, and save under name. Replaces the current DAW session (save it first with daw_sessions if it matters). See list_devices and list_presets for devices and sounds. Several instruments of a multitimbral synth (Blofeld) go on different channels. Everything is checked before anything changes.', inputSchema: obj({
         name: { type: 'string', description: 'Session name: Latin letters, digits, space, . _ -' }, tempo: { type: 'number', minimum: 20, maximum: 300 }, beats_per_measure: { type: 'integer', minimum: 1, maximum: 16 }, overwrite: { type: 'boolean', description: 'Replace a session of the same name' },
-        instruments: { type: 'array', minItems: 1, maxItems: 32, items: obj({ device: DEVICE, channel: CHANNEL, preset: { type: 'string', description: 'Preset name or number (see list_presets)' } }, ['device', 'channel']) },
+        instruments: { type: 'array', minItems: 1, maxItems: 32, items: obj({ device: DEVICE, channel: CHANNEL, preset: { type: ['integer', 'string'], description: 'Preset number exactly as in list_presets (counted from 1) or preset name' } }, ['device', 'channel']) },
         tracks: { type: 'array', minItems: 1, maxItems: 16, items: obj({ channel: CHANNEL, clips: { type: 'array', maxItems: 16, items: obj({ bars: { type: 'integer', minimum: 1, maximum: 64 }, notes: { type: 'array', minItems: 1, maxItems: 1024, items: obj({ note: { type: 'integer', minimum: 0, maximum: 127 }, start: { type: 'number', minimum: 0, description: 'Beats from the clip start' }, duration: { type: 'number', exclusiveMinimum: 0, description: 'Beats' }, velocity: { type: 'integer', minimum: 1, maximum: 127 } }, ['note', 'start', 'duration']) } }, ['notes']) } }, ['channel']) },
     }, ['name', 'instruments', 'tracks']) },
     { name: 'daw_set_clip', description: 'Write a looping clip without recording. Give device (its channel is used) or channel. notes: [{note, start beats, duration beats, velocity}], beat 0 = clip start. Length rounds up to whole bars (or set bars). Start it with daw_trigger_pad once daw_transport play is running.', inputSchema: obj({
@@ -170,11 +170,13 @@ export function createMcpServer(ctx) {
         }
         return values;
     };
-    const currentProgram = (output, channel) => {
+    // What every tool shows and takes: `preset`, counted from 1 across all banks. The 0-based index used inside
+    // the router (bank * size + Program Change) never leaves it, so a client cannot mix the two up.
+    const currentPreset = (output, channel) => {
         const key = deviceChannelKey(output.id);
         const found = (ctx.getDawState()?.devicePresets || []).find(p => deviceChannelKey(p.target) === key && p.channel === channel);
         if (!found) return null;
-        return { index: found.program, number: found.program + 1, name: ctx.presetName(output.id, channel, found.program) ?? found.name ?? presetCatalogName(output, found.program) };
+        return { preset: found.program + 1, name: ctx.presetName(output.id, channel, found.program) ?? found.name ?? presetCatalogName(output, found.program) };
     };
     const presetCatalogName = (output, index) => ctx.catalog.forPort(output.name)?.presets?.presets?.[String(index + 1)]?.name ?? null;
 
@@ -208,7 +210,7 @@ export function createMcpServer(ctx) {
                 const info = (unit, part) => {
                     const channel = ctx.getChannel(o.name, part);
                     const nrpn = nrpnControls(entry?.map).length;
-                    return { id: o.id, name: o.name, ...(part ? { part, device: `${o.name} part ${part}` } : {}), model: entry?.map.model ?? null, channel, preset: currentProgram(unit, channel), controls: entry?.map.controls.length ?? 0, ...(nrpn ? { nrpnControls: nrpn } : {}), presetCatalog: Boolean(entry?.presets) };
+                    return { id: o.id, name: o.name, ...(part ? { part, device: `${o.name} part ${part}` } : {}), model: entry?.map.model ?? null, channel, preset: currentPreset(unit, channel)?.preset ?? null, presetName: currentPreset(unit, channel)?.name ?? null, controls: entry?.map.controls.length ?? 0, ...(nrpn ? { nrpnControls: nrpn } : {}), presetCatalog: Boolean(entry?.presets) };
                 };
                 if (MULTITIMBRAL_PARTS[entry?.model]) return ctx.getParts(o.name).map(({ part }) => info({ ...o, part }, part));
                 return [info(o)];
@@ -240,7 +242,7 @@ export function createMcpServer(ctx) {
                 const value = decodeNrpnValue(c, raws);
                 if (value !== undefined) nrpn[c.name] = value;
             }
-            return { device: output.name, channel: ch, preset: currentProgram(output, ch), values, ...(Object.keys(nrpn).length ? { nrpnValues: nrpn } : {}), note: 'Values are what the router last sent; front-panel changes are not visible.' };
+            return { device: output.name, channel: ch, preset: currentPreset(output, ch)?.preset ?? null, presetName: currentPreset(output, ch)?.name ?? null, values, ...(Object.keys(nrpn).length ? { nrpnValues: nrpn } : {}), note: 'Values are what the router last sent; front-panel changes are not visible.' };
         },
         get_device_nrpn_params({ device, category }) {
             const output = resolve(device);
@@ -319,7 +321,7 @@ export function createMcpServer(ctx) {
             if (!entry.presets) return { device: output.name, presets: [], note: 'No preset catalog; presets are numbered 1-128 by Program Change.' };
             const wanted = String(query ?? '').toLowerCase();
             const all = Object.entries(entry.presets.presets)
-                .map(([number, p]) => ({ number: Number(number), name: p.name, tags: p.tags, description: p.description }))
+                .map(([number, p]) => ({ preset: Number(number), name: p.name, tags: p.tags, description: p.description }))
                 .filter(p => !wanted || `${p.name} ${(p.tags || []).join(' ')} ${p.description || ''}`.toLowerCase().includes(wanted));
             return { device: output.name, total: all.length, offset, presets: all.slice(offset, offset + limit) };
         },
@@ -361,10 +363,9 @@ export function createMcpServer(ctx) {
         daw_get_state() {
             const state = ctx.getDawState();
             if (!state?.devicePresets) return state;
-            // `program` counts from 0 (MIDI); the tools and the UI count presets from 1.
-            return { ...state, devicePresets: state.devicePresets.map(p => ({
-                ...p, preset: p.program + 1,
-                presetName: ctx.presetName(p.target, p.channel, p.program) ?? p.name ?? presetCatalogName({ name: p.target }, p.program),
+            return { ...state, devicePresets: state.devicePresets.map(({ target, channel, program, name }) => ({
+                target, channel, preset: program + 1,
+                presetName: ctx.presetName(target, channel, program) ?? name ?? presetCatalogName({ name: target }, program),
             })) };
         },
         daw_set_tempo({ bpm }) {
@@ -517,7 +518,7 @@ export function createMcpServer(ctx) {
             const sleep = ms => new Promise(done => setTimeout(done, ms));
             const beatSec = 60 / bpm, barSec = 4 * beatSec;
             const noteHz = 440 * 2 ** ((note - 69) / 12);
-            const program = currentProgram(output, ch);
+            const current = currentPreset(output, ch);
             const before = { tempo: start.tempo, metronome: start.metronomeEnabled, beats: start.metronomeBeatsPerMeasure, volume: start.metronomeVolume, playing: start.playing, audioOffset: start.audioOffsetMs ?? 0 };
             const log = [];
             let offset = Number.isInteger(from_offset) ? Math.max(-200, Math.min(200, from_offset)) : before.audioOffset;
@@ -569,7 +570,7 @@ export function createMcpServer(ctx) {
                     handlers.daw_set_metronome({ enabled: before.metronome, beats_per_measure: before.beats });
                     if (!apply) ctx.daw({ type: 'daw_audio_offset', ms: before.audioOffset });
                     if (saved?.length) { ctx.sendNrpn(output.id, ch, saved); await sleep(2500); }
-                    else if (program) await handlers.select_preset({ device, channel: ch, preset: program.number });
+                    else if (current) await handlers.select_preset({ device, channel: ch, preset: current.preset });
                 } catch (error) { log.push({ cleanupError: error.message }); }
             }
             const measured = log.filter(l => l.lagMs !== undefined);
@@ -580,7 +581,7 @@ export function createMcpServer(ctx) {
             if (last) ctx.daw({ type: 'daw_calibration_result', result: { audioOffsetMs: last.audioOffsetMs, lagMs: last.lagMs, jitterMs: last.jitterMs, applied: apply && settled, device: output.name } });
             return { device: output.name, channel: ch, rounds: log, audioOffsetMs: final, previousAudioOffsetMs: before.audioOffset, applied: apply,
                 note: apply ? (settled ? 'The last round measured the note within 2 ms of the click at this offset (the offset shown is the one measured in that round).' : 'Not within 2 ms in the last round: the offset was moved by the last measured lag and was not measured again. Run again to verify.') : 'Measured only; the offset was left as it was.',
-                restored: saved?.length ? 'the patch the synth played before' : (program ? `preset ${program.number}` : null) };
+                restored: saved?.length ? 'the patch the synth played before' : (current ? `preset ${current.preset}` : null) };
         },
         daw_set_quantize({ beats }) {
             if (![0, 0.125, 0.25, 0.5, 1, 2].includes(beats)) throw new ToolError('beats must be 0, 0.125, 0.25, 0.5, 1 or 2');

@@ -2735,6 +2735,27 @@ class MIDIRouterWorker {
         this._devicePrograms.set(key, kept ? { target, channel, program, name: kept } : { target, channel, program });
     }
 
+    // Bank Select sent by another program (mcpi, a script): remembered until the Program Change that uses it.
+    _noteBankSelect(target, channel, cc, value) {
+        this._presetNames ??= new PresetNames(path.join(__dirname, 'device_maps'));
+        if (this._presetNames.bankInfo(target)?.cc !== cc) return;
+        this._bankSelects ??= new Map();
+        this._bankSelects.set(`${deviceChannelKey(target)}:${channel}`, value);
+    }
+
+    // The full preset index (bank * size + program) a bare Program Change selects: the bank is the last one
+    // selected on that channel, else the bank of the preset the synth is on.
+    _presetIndex(target, channel, program) {
+        this._presetNames ??= new PresetNames(path.join(__dirname, 'device_maps'));
+        const info = this._presetNames.bankInfo(target);
+        if (!info) return program;
+        const size = info.size || 128;
+        const key = `${deviceChannelKey(target)}:${channel}`;
+        const bank = this._bankSelects?.get(key) ?? Math.floor((this._devicePrograms?.get(key)?.program ?? 0) / size);
+        const index = bank * size + program;
+        return program < size && index < info.programs ? index : program;
+    }
+
     // A name the device reported for the preset that is currently selected on that channel.
     _noteDevicePresetName({ target, channel, program, name }) {
         const entry = this._devicePrograms?.get(`${deviceChannelKey(target)}:${channel}`);
@@ -2753,6 +2774,7 @@ class MIDIRouterWorker {
         output.sendMessage(Buffer.from([0xC0 | (channel - 1), presetPosition(bank, index).program]));
         console.log(`[MIDI] [PRESET] ${target} ch${channel} -> preset ${index}${bank ? ` (bank ${presetPosition(bank, index).bank} via CC${bank.cc}, program ${presetPosition(bank, index).program})` : ''}`);
         this._rememberDeviceProgram(target, channel, index, name);
+        this._bankSelects?.delete(`${deviceChannelKey(target)}:${channel}`);
         // The synth loaded a fresh sound, so earlier knob tweaks on this channel no longer apply.
         this._forgetDeviceControls(target, channel);
         if (name) {
@@ -3163,11 +3185,15 @@ if (parentPort) {
                 if ((bytes[0] & 0xf0) === 0xb0 && bytes.length === 3 && bytes[1] > 0 && bytes[1] !== 32 && bytes[1] < 120) {
                     worker._rememberDeviceControl(targetName, (bytes[0] & 15) + 1, bytes[1], bytes[2]);
                 }
+                if ((bytes[0] & 0xf0) === 0xb0 && bytes.length === 3) {
+                    worker._noteBankSelect(targetName, (bytes[0] & 15) + 1, bytes[1], bytes[2]);
+                }
                 if ((bytes[0] & 0xf0) === 0xc0 && Number.isInteger(bytes[1]) && bytes[1] >= 0 && bytes[1] <= 127) {
-                    worker._rememberDeviceProgram(targetName, (bytes[0] & 15) + 1, bytes[1]);
+                    const channel = (bytes[0] & 15) + 1;
+                    const index = worker._presetIndex(targetName, channel, bytes[1]);
+                    worker._rememberDeviceProgram(targetName, channel, index);
                     worker._broadcastState();
-                    worker._presetNames ??= new PresetNames(path.join(__dirname, 'device_maps'));
-                    const request = worker._presetNames.request(targetName, (bytes[0] & 15) + 1, bytes[1]);
+                    const request = worker._presetNames.request(targetName, channel, index);
                     if (request) output.sendMessage(Buffer.from(request));
                 }
             } catch (e) {

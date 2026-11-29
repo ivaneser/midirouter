@@ -91,7 +91,7 @@ test('select_preset resolves catalog names, uses bank-aware indexes and reports 
 test('list_presets filters the catalog; unsupported devices report an error', async () => {
     const { call } = setup();
     const found = await call('list_presets', { device: 'microfreak', query: 'nervous' });
-    assert.equal(found.data.presets[0].number, 1);
+    assert.equal(found.data.presets[0].preset, 1);
     assert.ok((await call('get_device_params', { device: 'nonexistent' })).error);
 });
 
@@ -301,10 +301,11 @@ test('read_nrpn_patch decodes the patch the synth sends back, with its algorithm
     assert.ok((await call('read_nrpn_patch', { device: 'MicroFreak' })).error);
 });
 
-test('daw_get_state numbers presets as the tools and the UI do, next to the 0-based program', async () => {
+test('daw_get_state gives one preset number, counted from 1, and no 0-based program', async () => {
     const { call, state } = setup();
     state.devicePresets = [{ target: 'Blofeld:Blofeld 20:0', channel: 2, program: 58 }, { target: FREAK.id, channel: 3, program: 0, name: 'Saved name' }];
     const { data } = await call('daw_get_state', {});
-    assert.deepEqual(data.devicePresets.map(p => [p.program, p.preset, p.presetName]), [[58, 59, 'Goldfinger Pad T'], [0, 1, 'Saved name']]);
+    assert.deepEqual(data.devicePresets.map(p => [p.preset, p.presetName]), [[59, 'Goldfinger Pad T'], [1, 'Saved name']]);
+    assert.ok(data.devicePresets.every(p => !('program' in p)), 'no second numbering to mix up');
     assert.equal(state.devicePresets[0].preset, undefined, 'the router state is not changed');
 });
