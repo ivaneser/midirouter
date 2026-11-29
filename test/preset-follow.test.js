@@ -42,3 +42,24 @@ test('a choice made on this page, and a repeated report, leave the filter alone'
     report(manager, 0);                        // changed over MCP
     assert.equal(list.dataset.group, 'Bass');
 });
+
+test('lists rebuilt by a loaded session (another number of parts) still show the selected preset', t => {
+    t.after(() => delete globalThis.document);
+    const { manager, list, group } = setup();
+    report(manager, 58);
+    // The rebuilt list starts from the filter saved on this page, which does not hold the preset.
+    list.dataset.group = group.value = 'Bass';
+    globalThis.document.getElementById = () => ({ appendChild() {} });
+    manager.render();
+    assert.equal(list.dataset.group, 'Pad');
+});
+
+test('a preset that comes back after a session without it is shown again', t => {
+    t.after(() => delete globalThis.document);
+    const { manager, list, group } = setup();
+    report(manager, 58);
+    manager.updateDevicePresets([]);           // a session that saved no preset for this channel
+    list.dataset.group = group.value = 'Bass'; // lists rebuilt meanwhile
+    report(manager, 58);
+    assert.equal(list.dataset.group, 'Pad');
+});

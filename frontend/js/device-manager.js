@@ -333,6 +333,8 @@ export class DeviceManager {
             this.programs.set(key, program);
             if (name) this.presetNames.set(`${key}:${program}`, name);   // saved with the session
         }
+        // A channel the router no longer reports is new again when it comes back.
+        for (const key of [...this.reportedPrograms.keys()]) if (!this.programs.has(key)) this.reportedPrograms.delete(key);
         this.refreshPresetLabels();
     }
 
@@ -503,6 +505,8 @@ export class DeviceManager {
             }
             deviceList.appendChild(el);
         }
+        // New lists start from the group saved on this page: move them to the presets that are selected.
+        for (const key of this.programs.keys()) this.followPresets.add(key);
         this.refreshPresetLabels();
     }
 
