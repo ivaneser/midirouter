@@ -194,7 +194,7 @@ export class DAWUI {
         return row;
     }
 
-    // Header: quick-load buttons for the last 3 saved sessions (left of Save)
+    // Header: quick-load buttons for the 3 sessions last loaded or saved (left of Save)
     _renderRecentSessions() {
         const box = document.getElementById('session-recent');
         if (!box) return;

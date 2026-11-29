@@ -2716,14 +2716,34 @@ class MIDIRouterWorker {
             const dir = this._sessionsDir();
             const files = fs.readdirSync(dir).filter((f) => f.endsWith('.json'));
             names = files.map((f) => f.slice(0, -5)).sort();
-            // Most recently saved first (by file modification time), top 3 for the header
-            recent = files
+            // Top 3 for the header: the sessions last loaded or saved here; while fewer than 3 have
+            // been, the rest are the most recently written files.
+            const used = this._recentSessions().filter((name) => names.includes(name));
+            const others = files
                 .map((f) => ({ name: f.slice(0, -5), mtime: fs.statSync(path.join(dir, f)).mtimeMs }))
                 .sort((a, b) => b.mtime - a.mtime)
-                .slice(0, 3)
-                .map((e) => e.name);
+                .map((e) => e.name)
+                .filter((name) => !used.includes(name));
+            recent = [...used, ...others].slice(0, 3);
         } catch (_) {}
         if (parentPort) parentPort?.postMessage({ type: 'daw_session_list', sessions: names, recent });
+        return { sessions: names, recent };
+    }
+
+    // Names of the sessions loaded or saved, latest first. Kept in its own file: file times change
+    // when sessions are copied, converted or pulled from git. Not *.json, so it is not listed as one.
+    _recentSessions() {
+        try {
+            const list = JSON.parse(fs.readFileSync(path.join(this._sessionsDir(), '.recent'), 'utf8'));
+            return Array.isArray(list) ? list.filter((name) => typeof name === 'string') : [];
+        } catch (_) { return []; }
+    }
+
+    _noteRecentSession(name) {
+        const list = [name, ...this._recentSessions().filter((other) => other !== name)].slice(0, 10);
+        try {
+            fs.writeFileSync(path.join(this._sessionsDir(), '.recent'), JSON.stringify(list));
+        } catch (error) { console.error(`[DAW] Could not remember the recent session: ${error.message}`); }
     }
 
     // The preset name travels with the number (and is saved in sessions) while the same preset stays selected.
@@ -3036,6 +3056,7 @@ class MIDIRouterWorker {
             const overwritten = fs.existsSync(file);
             fs.writeFileSync(file, JSON.stringify(data, null, 2));
             console.log(`[DAW] Session saved: ${name} (${notes} notes)`);
+            this._noteRecentSession(name);
             this._listSessions();
             return { ok: true, name, notes, overwritten };
         } catch (error) {
@@ -3076,6 +3097,8 @@ class MIDIRouterWorker {
             this._syncPadClock();
             this._broadcastState();
             console.log(`[DAW] Session loaded: ${name}`);
+            this._noteRecentSession(name);
+            this._listSessions();
             return { ok: true, name };
         } catch (error) {
             console.error(`[DAW] Session load failed: ${error.message}`);
