@@ -13,6 +13,21 @@ const DRIFT_START_SECONDS = 0.3;   // a buffer this far off its size starts a co
 const DRIFT_STOP_SECONDS = 0.05;   // ... which ends when it is back this close
 const DRIFT_CORRECTION = 0.0005;   // 0.05 % faster or slower: under 1 cent of pitch
 
+// iPhones and iPads (an iPad calls itself a Mac, but has a touch screen).
+export function isAppleMobile(nav = globalThis.navigator) {
+    return /iPad|iPhone|iPod/.test(nav?.userAgent || '') || (nav?.platform === 'MacIntel' && nav.maxTouchPoints > 1);
+}
+
+// The sound context to listen with. It runs at the capture's own rate, so nothing is resampled; but not on an
+// iPhone or iPad, where a context at another rate than the output's (Bluetooth headphones) crackles: there it
+// keeps the device's rate and the lossless player converts to it.
+export function newAudioContext(latencyHint, Context = globalThis.AudioContext, nav = globalThis.navigator) {
+    if (!isAppleMobile(nav)) {
+        try { return new Context({ latencyHint, sampleRate: CAPTURE_RATE }); } catch { /* the browser refuses: its default */ }
+    }
+    return new Context({ latencyHint });
+}
+
 // The playing speed for a buffer that holds `error` seconds more (or less) than it should; `ratio` is the present one.
 // Exactly 1 almost always, so the samples are played as captured.
 export function driftRatio(error, ratio) {
@@ -145,11 +160,9 @@ export class AudioListener {
         try {
             if (this.mediaSession) this._playAsMedia();
             // Created synchronously so it happens inside the tap that started the playback.
-            // The capture's own rate, so nothing is resampled (a browser that refuses uses its default).
-            if (!this.context) {
-                const options = { latencyHint: this.lossless ? 'playback' : 'interactive' };
-                try { this.context = new AudioContext({ ...options, sampleRate: CAPTURE_RATE }); } catch { this.context = new AudioContext(options); }
-            }
+            // An iPhone's output rate changes with the headphones: a context made earlier may no longer match it.
+            if (this.context && isAppleMobile()) this._dropContext();
+            this.context ||= newAudioContext(this.lossless ? 'playback' : 'interactive');
             this._ensureOutput();
             await this.context.resume();
         } catch (error) {
@@ -176,6 +189,11 @@ export class AudioListener {
             await new Promise(resolve => setTimeout(resolve, RETRY_MS));
         }
         this.stop();
+    }
+
+    _dropContext() {
+        this.context.close?.().catch(() => {});
+        this.context = this.analyser = this.gainNode = this.limiter = this.sides = null;
     }
 
     stop() {

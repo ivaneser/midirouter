@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sliderToGain, driftRatio, PcmQueue, AudioListener } from '../frontend/js/audio-listener.js';
+import { sliderToGain, driftRatio, PcmQueue, AudioListener, newAudioContext } from '../frontend/js/audio-listener.js';
 
 test('the volume slider is unchanged sound in the middle and boosts up to +24 dB at the end', () => {
     assert.equal(sliderToGain(0), 0);
@@ -85,4 +85,25 @@ test('the lossless player schedules the blocks back to back and stops them with 
     listener.stop();
     await running;
     assert.equal(stopped.length, started.length);
+});
+
+test('the sound context runs at the capture rate, except on an iPhone or iPad', () => {
+    class Context { constructor(options) { this.options = options; } }
+    const mac = { userAgent: 'Mozilla/5.0 (Macintosh)', platform: 'MacIntel', maxTouchPoints: 0 };
+    const phone = { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', platform: 'iPhone', maxTouchPoints: 5 };
+    const pad = { ...mac, maxTouchPoints: 5 };
+    assert.deepEqual(newAudioContext('playback', Context, mac).options, { latencyHint: 'playback', sampleRate: 48000 });
+    assert.deepEqual(newAudioContext('playback', Context, phone).options, { latencyHint: 'playback' });
+    assert.deepEqual(newAudioContext('interactive', Context, pad).options, { latencyHint: 'interactive' });
+    class Picky extends Context { constructor(options) { if (options.sampleRate) throw new Error('no'); super(options); } }
+    assert.deepEqual(newAudioContext('interactive', Picky, mac).options, { latencyHint: 'interactive' });
+});
+
+test('at an output rate of 44.1 kHz the lossless blocks continue one another', () => {
+    const queue = new PcmQueue(2, 48000, 44100);
+    queue.push(pcm(0, 29000));
+    const out = [];
+    for (let block = queue.pull(1102); block; block = queue.pull(1102)) out.push(...values(block[0]));
+    assert.ok(out.length > 25000);
+    assert.ok(out.slice(1).every((v, i) => Math.abs(v - out[i] - 48000 / 44100) < 0.01), 'a ramp stays an even ramp');
 });

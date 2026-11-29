@@ -175,7 +175,11 @@ midirouter/
 A separate, listen-only page for many devices: `http://<pi>/` (port 80; on the hotspot `http://10.0.0.1/`).
 One big round play button in the middle shows the voice level; a psychedelic visualization that follows the
 sound is drawn around it. It serves only that page and the live audio of the USB audio interface, nothing of
-the DAW or MIDI controls, and each device just opens its own stream (about 0.7 Mbit/s each).
+the DAW or MIDI controls, and each device just opens its own stream.
+
+- **Sound quality** (top left, remembered on each device): **Compressed** is Opus over WebRTC and starts at once;
+  **Lossless · 3 s / 10 s** plays the captured samples themselves (48 kHz 16-bit stereo, about 1.5 Mbit/s each,
+  no noise filter), that many seconds behind. The main UI offers the same in its **Buffer** list.
 
 - Opening port 80 needs a permission the service has only once its unit includes `CAP_NET_BIND_SERVICE`
   (it is in `midirouter.service`). Install it with
@@ -187,7 +191,7 @@ the DAW or MIDI controls, and each device just opens its own stream (about 0.7 M
   listens (this page, the headphone jack, the main UI's Listen button), so it costs the same however many
   listen. It learns the steady hiss and removes it (also while music plays), then mutes the pauses. It is on
   by default (**Light**: about 6-8 dB less hiss; **Strong**: about 10-14 dB) and is chosen in the main UI on port 3000,
-  in the **MIDI audio** section (Off / Light / Strong); the listen page has no controls. The choice is kept in
+  in the **Audio** section (Off / Light / Strong); the listen page has no control for it. The choice is kept in
   `audio-settings.json`; `MIDIROUTER_AUDIO_FILTER=off|light|strong` sets the level it starts from. Analysis
   (mcpi) reads the untouched capture with `/audio/live?raw=1`.
 - `LISTEN_PORT=8080` picks another port, `LISTEN_PORT=off` turns the page off. `MIDIROUTER_AUDIO=off` stops

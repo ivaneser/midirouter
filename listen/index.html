@@ -42,6 +42,8 @@
         #full { position: fixed; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); width: 44px; height: 44px; border-radius: 50%;
             border: 1px solid rgba(255, 255, 255, .25); background: rgba(5, 1, 15, .5); color: #fff; font-size: 20px; cursor: pointer; }
         #full[hidden] { display: none; }
+        #mode { position: fixed; top: max(12px, env(safe-area-inset-top)); left: max(12px, env(safe-area-inset-left)); height: 44px; padding: 0 14px;
+            border-radius: 22px; border: 1px solid rgba(255, 255, 255, .25); background: rgba(5, 1, 15, .5); color: #fff; font: inherit; font-size: 14px; cursor: pointer; }
         @media (prefers-reduced-motion: reduce) { .play { transition: none; } }
     </style>
 </head>
@@ -57,6 +59,11 @@
         </div>
         <p id="status" role="status">Tap to listen</p>
     </main>
+    <select id="mode" aria-label="Sound quality" title="Compressed starts at once. Lossless plays the sound as it is captured, 3 or 10 seconds behind; it needs a good Wi-Fi link.">
+        <option value="auto" selected>Compressed</option>
+        <option value="lossless-3">Lossless · 3 s</option>
+        <option value="lossless-10">Lossless · 10 s</option>
+    </select>
     <button id="full" type="button" aria-label="Full screen" title="Full screen">⛶</button>
     <label class="volume" title="Volume: the middle is the sound as it is, the right end boosts a quiet input">
         <span aria-hidden="true">🔈</span>
@@ -111,6 +118,16 @@
                     if (quiet !== quietShown) { quietShown = quiet; status.textContent = quiet ? 'Live · no sound coming in' : labels.live; }
                 }
             },
+        });
+
+        // Compressed (WebRTC) or lossless: this device's own choice.
+        const mode = document.getElementById('mode');
+        try { mode.value = localStorage.getItem('listen-mode') || 'auto'; } catch { /* storage unavailable */ }
+        if (!mode.value) mode.value = 'auto';
+        listener.setBuffer(mode.value);
+        mode.addEventListener('change', () => {
+            listener.setBuffer(mode.value);
+            try { localStorage.setItem('listen-mode', mode.value); } catch { /* optional */ }
         });
 
         // Volume: the middle plays the sound as it is, further right boosts a quiet input (up to +24 dB).
