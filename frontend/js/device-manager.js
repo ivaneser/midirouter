@@ -95,13 +95,13 @@ export class DeviceManager {
         this.presetFiles.set(key, file);
         const names = {}, groups = {};
         // Shipped names first, then what this machine learned from the device (which wins).
-        for (const url of [`/device_maps/presets/${file}.json`, `/device_maps/learned/${file}.json`]) {
+        for (const url of [`/device_maps/presets/${file}.json`, `/device_maps/learned/${file}.json`, `/device_maps/learned/${file}.info.json`]) {
             try {
                 const response = await fetch(url);
                 if (!response.ok) continue;
                 for (const [number, preset] of Object.entries((await response.json()).presets || {})) {
-                    names[number] = preset.name;
-                    if (preset.group) groups[number] = preset.group;
+                    if (preset.name) names[number] = preset.name;
+                    if (preset.group) groups[number] = preset.group; else if (preset.group === null) delete groups[number];
                 }
             } catch (_) { /* no catalog: numbers and names learned from the device */ }
         }

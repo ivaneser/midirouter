@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync, existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { classifySynthPortName, MAP_FILES, flattenControls, dropdownRaw, dropdownIndex } from './frontend/js/synth-catalog.js';
 
@@ -27,7 +27,10 @@ export class DeviceCatalog {
         const map = this._load(join(this.directory, `${file}.json`));
         if (!map) return null;
         map.controls = flattenControls(map);
-        return { model, map, presets: this._load(join(this.directory, 'presets', `${file}.json`)) };
+        const shipped = this._load(join(this.directory, 'presets', `${file}.json`));
+        if (!shipped?.presets || !Object.keys(this._info(file)).length) return { model, map, presets: shipped };
+        const presets = Object.fromEntries(Object.entries(shipped.presets).map(([n, p]) => [n, this._info(file)[n] ? this._withInfo(file, n, p) : p]));
+        return { model, map, presets: { ...shipped, presets } };
     }
 
     // The stored patch of a preset (1-based number) as [[nrpn, raw], ...], from device_maps/presets/<file>-patches.json
@@ -40,21 +43,45 @@ export class DeviceCatalog {
         return raws ? data.nrpns.map((nrpn, i) => [nrpn, raws[i]]).filter(([, raw]) => raw !== null) : null;
     }
 
+    // Corrections of descriptions, groups and tags (made through MCP) are per machine and never touch the
+    // shipped catalog: they live in `learned/<file>.info.json` (git-ignored) as { presets: { "<n>": { group,
+    // description, tags } } }; null removes a shipped value.
+    _info(file) {
+        const path = join(this.directory, 'learned', `${file}.info.json`);
+        if (!this.info) this.info = new Map();
+        if (!this.info.has(file)) this.info.set(file, existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')).presets ?? {} : {});
+        return this.info.get(file);
+    }
+
+    // The shipped preset with this machine's corrections applied (the favourite tag always stays).
+    _withInfo(file, number, preset) {
+        const merged = { ...preset };
+        for (const [key, value] of Object.entries(this._info(file)[String(number)] ?? {})) {
+            if (value === null || (Array.isArray(value) && !value.length)) delete merged[key]; else merged[key] = value;
+        }
+        if (preset.tags?.includes('favorite') && !merged.tags?.includes('favorite')) merged.tags = [...(merged.tags ?? []), 'favorite'];
+        return merged;
+    }
+
     // Corrects the description, sound group and/or tags of one preset (1-based number) of the catalog `file`
-    // and saves it. Each field that is given replaces the stored one; '' (or [] for tags) removes it. Returns
-    // the preset's resulting { name, group, description, tags }, or null when there is no such preset.
+    // and saves them for this machine. Each field that is given replaces the shipped one; '' (or [] for tags)
+    // removes it. Returns the resulting { name, group, description, tags }, or null when there is no such preset.
     setPresetInfo(file, number, { group, description, tags }) {
         if (!/^[\w-]+$/.test(file)) return null;
-        const path = join(this.directory, 'presets', `${file}.json`);
-        const preset = this._load(path)?.presets?.[String(number)];
+        const preset = this._load(join(this.directory, 'presets', `${file}.json`))?.presets?.[String(number)];
         if (!preset) return null;
-        const put = (key, value) => { if (value) preset[key] = value; else delete preset[key]; };
-        if (group !== undefined) put('group', group);
-        if (description !== undefined) put('description', description);
-        if (tags !== undefined) put('tags', tags.length ? tags : undefined);
-        writeFileSync(`${path}.tmp`, `${JSON.stringify(this._load(path), null, 1)}\n`);
+        const info = this._info(file);
+        const entry = { ...info[String(number)] };
+        if (group !== undefined) entry.group = group || null;
+        if (description !== undefined) entry.description = description || null;
+        if (tags !== undefined) entry.tags = tags.length ? tags : null;
+        info[String(number)] = entry;
+        mkdirSync(join(this.directory, 'learned'), { recursive: true });
+        const path = join(this.directory, 'learned', `${file}.info.json`);
+        writeFileSync(`${path}.tmp`, JSON.stringify({ presets: info }));
         renameSync(`${path}.tmp`, path);
-        return { name: preset.name, group: preset.group ?? null, description: preset.description ?? null, tags: preset.tags ?? [] };
+        const merged = this._withInfo(file, number, preset);
+        return { name: merged.name, group: merged.group ?? null, description: merged.description ?? null, tags: merged.tags ?? [] };
     }
 
     // Favourite presets are the ones whose catalog entry carries the tag "favorite".

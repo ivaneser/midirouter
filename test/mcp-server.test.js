@@ -311,7 +311,7 @@ test('daw_get_state gives one preset number, counted from 1, and no 0-based prog
 });
 
 test('update_preset_info changes group, description and tags of a catalog preset and announces it', async () => {
-    const { mkdtempSync, cpSync } = await import('node:fs');
+    const { mkdtempSync, cpSync } = await import('node:fs');   // readFileSync is imported above
     const { tmpdir } = await import('node:os');
     const { join } = await import('node:path');
     const directory = mkdtempSync(join(tmpdir(), 'catalog-'));
@@ -328,4 +328,7 @@ test('update_preset_info changes group, description and tags of a catalog preset
     assert.equal((await call('update_preset_info', { device: 'microfreak', preset: 1, group: '' })).data.group, null);
     assert.ok((await call('update_preset_info', { device: 'microfreak', preset: 1 })).error);
     assert.ok((await call('update_preset_info', { device: 'microfreak', preset: 513, group: 'Pad' })).error);
+    // the shipped catalog stays as it was; the correction is in the git-ignored learned/ folder
+    assert.equal(JSON.parse(readFileSync(join(directory, 'presets', 'arturia_microfreak.json'), 'utf8')).presets['1'].group, undefined);
+    assert.ok(JSON.parse(readFileSync(join(directory, 'learned', 'arturia_microfreak.info.json'), 'utf8')).presets['1']);
 });
