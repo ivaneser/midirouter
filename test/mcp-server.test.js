@@ -332,3 +332,19 @@ test('update_preset_info changes group, description and tags of a catalog preset
     assert.equal(JSON.parse(readFileSync(join(directory, 'presets', 'arturia_microfreak.json'), 'utf8')).presets['1'].group, undefined);
     assert.ok(JSON.parse(readFileSync(join(directory, 'learned', 'arturia_microfreak.info.json'), 'utf8')).presets['1']);
 });
+
+test('favourites are kept in learned/, not in the shipped catalog', async () => {
+    const { mkdtempSync, cpSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const directory = mkdtempSync(join(tmpdir(), 'catalog-'));
+    cpSync(new URL('../device_maps', import.meta.url).pathname, directory, { recursive: true });
+    const catalog = new DeviceCatalog(directory);
+    const shipped = () => readFileSync(join(directory, 'presets', 'preenfm2.json'), 'utf8');
+    const before = shipped();
+    assert.ok(catalog.setFavorite('preenfm2', 3, true));
+    assert.ok(catalog.favorites('preenfm2').includes(3));
+    assert.equal(catalog.setFavorite('preenfm2', 99999, true), false);
+    assert.equal(shipped(), before);
+    assert.ok(!before.includes('"favorite"'));
+});

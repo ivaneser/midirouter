@@ -84,22 +84,26 @@ export class DeviceCatalog {
         return { name: merged.name, group: merged.group ?? null, description: merged.description ?? null, tags: merged.tags ?? [] };
     }
 
-    // Favourite presets are the ones whose catalog entry carries the tag "favorite".
+    // Favourite presets of a device map are kept per machine in `learned/<file>.favorites.json` (git-ignored) as
+    // { numbers: [1-based preset numbers] }. Without that file the shipped catalog's "favorite" tags are used.
     favorites(file) {
-        const presets = /^[\w-]+$/.test(file) ? this._load(join(this.directory, 'presets', `${file}.json`))?.presets : null;
+        if (!/^[\w-]+$/.test(file)) return [];
+        const path = join(this.directory, 'learned', `${file}.favorites.json`);
+        if (existsSync(path)) {
+            try { return [...new Set(JSON.parse(readFileSync(path, 'utf8')).numbers.filter(Number.isInteger))].sort((a, b) => a - b); } catch { return []; }
+        }
+        const presets = this._load(join(this.directory, 'presets', `${file}.json`))?.presets;
         return Object.entries(presets ?? {}).filter(([, p]) => p.tags?.includes('favorite')).map(([number]) => Number(number)).sort((a, b) => a - b);
     }
 
-    // Tags or untags one preset (1-based number) and saves the catalog; false when there is no such preset.
+    // Stars or unstars one preset (1-based number); false when there is no such preset. The shipped catalog is not touched.
     setFavorite(file, number, favorite) {
-        if (!/^[\w-]+$/.test(file)) return false;
-        const path = join(this.directory, 'presets', `${file}.json`);
-        const preset = this._load(path)?.presets?.[String(number)];
-        if (!preset) return false;
-        const tags = new Set(preset.tags ?? []);
-        if (favorite) tags.add('favorite'); else tags.delete('favorite');
-        if (tags.size) preset.tags = [...tags]; else delete preset.tags;
-        writeFileSync(`${path}.tmp`, `${JSON.stringify(this._load(path), null, 1)}\n`);
+        if (!/^[\w-]+$/.test(file) || !this._load(join(this.directory, 'presets', `${file}.json`))?.presets?.[String(number)]) return false;
+        const numbers = new Set(this.favorites(file));
+        if (favorite) numbers.add(Number(number)); else numbers.delete(Number(number));
+        mkdirSync(join(this.directory, 'learned'), { recursive: true });
+        const path = join(this.directory, 'learned', `${file}.favorites.json`);
+        writeFileSync(`${path}.tmp`, JSON.stringify({ numbers: [...numbers].sort((a, b) => a - b) }));
         renameSync(`${path}.tmp`, path);
         return true;
     }

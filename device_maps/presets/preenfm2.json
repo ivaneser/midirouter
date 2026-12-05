@@ -36,10 +36,7 @@
   },
   "9": {
    "name": "CELESTA",
-   "group": "Bells",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Bells"
   },
   "10": {
    "name": "GLOKENSPL",
@@ -79,10 +76,7 @@
   },
   "19": {
    "name": "ROCK ORG",
-   "group": "Organ",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Organ"
   },
   "20": {
    "name": "CHURCH ORG",
@@ -90,10 +84,7 @@
   },
   "21": {
    "name": "STREET ORG",
-   "group": "Strings & Choir",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Strings & Choir"
   },
   "22": {
    "name": "ACCORDION",
@@ -117,10 +108,7 @@
   },
   "27": {
    "name": "JAZZ GT",
-   "group": "Guitar",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Guitar"
   },
   "28": {
    "name": "CLEAN GT",
@@ -140,17 +128,11 @@
   },
   "32": {
    "name": "HRMONIC GT",
-   "group": "Guitar",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Guitar"
   },
   "33": {
    "name": "A.BASS",
-   "group": "Bass",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Bass"
   },
   "34": {
    "name": "E.BASS FNG",
@@ -186,10 +168,7 @@
   },
   "42": {
    "name": "VIOLA",
-   "group": "Strings & Choir",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Strings & Choir"
   },
   "43": {
    "name": "CELLO",
@@ -217,10 +196,7 @@
   },
   "49": {
    "name": "STRG ENS.2",
-   "group": "Strings & Choir",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Strings & Choir"
   },
   "50": {
    "name": "STRG ENS 1",
@@ -252,10 +228,7 @@
   },
   "57": {
    "name": "TRUMPET",
-   "group": "Winds",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Winds"
   },
   "58": {
    "name": "TROMBONE",
@@ -279,10 +252,7 @@
   },
   "63": {
    "name": "SYN.BRASS1",
-   "group": "Winds",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Winds"
   },
   "64": {
    "name": "SYN.BRASS2",
@@ -346,10 +316,7 @@
   },
   "79": {
    "name": "WHISTLE",
-   "group": "Winds",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Winds"
   },
   "80": {
    "name": "OCARINA",
@@ -381,10 +348,7 @@
   },
   "87": {
    "name": "LD FIFTHS",
-   "group": "Leads",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Leads"
   },
   "88": {
    "name": "LD BASS&LD",
@@ -392,31 +356,19 @@
   },
   "89": {
    "name": "PD NEW AGE",
-   "group": "Pads",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Pads"
   },
   "90": {
    "name": "PD WARM",
-   "group": "Pads",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Pads"
   },
   "91": {
    "name": "PD POLYSYN",
-   "group": "Pads",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Pads"
   },
   "92": {
    "name": "PD CHOIR",
-   "group": "Strings & Choir",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Strings & Choir"
   },
   "93": {
    "name": "PD BOWED",
@@ -424,17 +376,11 @@
   },
   "94": {
    "name": "PD METAL",
-   "group": "Pads",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Pads"
   },
   "95": {
    "name": "PD HALO",
-   "group": "Pads",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Pads"
   },
   "96": {
    "name": "PD SWEEP",
@@ -466,10 +412,7 @@
   },
   "103": {
    "name": "FX ECHOES",
-   "group": "FX",
-   "tags": [
-    "favorite"
-   ]
+   "group": "FX"
   },
   "104": {
    "name": "FX SCI-FI",
@@ -477,17 +420,11 @@
   },
   "105": {
    "name": "SITAR",
-   "group": "Guitar",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Guitar"
   },
   "106": {
    "name": "BANJO",
-   "group": "Guitar",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Guitar"
   },
   "107": {
    "name": "BIWA",
@@ -499,10 +436,7 @@
   },
   "109": {
    "name": "KALIMBA",
-   "group": "Bells",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Bells"
   },
   "110": {
    "name": "BAGPIPE(C)",
@@ -530,10 +464,7 @@
   },
   "116": {
    "name": "WOODBLOCK",
-   "group": "Drums",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Drums"
   },
   "117": {
    "name": "TAIKO DRUM",
@@ -541,10 +472,7 @@
   },
   "118": {
    "name": "MELODI.TOM",
-   "group": "Drums",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Drums"
   },
   "119": {
    "name": "SYNTH DRUM",
@@ -556,10 +484,7 @@
   },
   "121": {
    "name": "FRET NOISE",
-   "group": "FX",
-   "tags": [
-    "favorite"
-   ]
+   "group": "FX"
   },
   "122": {
    "name": "BREATH",
@@ -571,10 +496,7 @@
   },
   "124": {
    "name": "BIRD TWEET",
-   "group": "FX",
-   "tags": [
-    "favorite"
-   ]
+   "group": "FX"
   },
   "125": {
    "name": "PHONE RING",
@@ -586,10 +508,7 @@
   },
   "127": {
    "name": "<-->",
-   "group": "FX",
-   "tags": [
-    "favorite"
-   ]
+   "group": "FX"
   },
   "128": {
    "name": "GUNSHOT",
@@ -597,10 +516,7 @@
   },
   "129": {
    "name": "DX1 LEAD B",
-   "group": "Leads",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Leads"
   },
   "130": {
    "name": "SO*LOW! #1",
@@ -620,10 +536,7 @@
   },
   "134": {
    "name": "LEADSYN 3",
-   "group": "Leads",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Leads"
   },
   "135": {
    "name": "LEADSYN 4",
@@ -711,10 +624,7 @@
   },
   "156": {
    "name": "..LEAD.1..",
-   "group": "Leads",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Leads"
   },
   "157": {
    "name": "-ANALOG 1-",
@@ -790,10 +700,7 @@
   },
   "175": {
    "name": "Anna 3",
-   "group": "Synths",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Synths"
   },
   "176": {
    "name": "Anna Fat 1",
@@ -873,10 +780,7 @@
   },
   "195": {
    "name": "Kech'nSync",
-   "group": "Leads",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Leads"
   },
   "196": {
    "name": "PEC SYNTH2",
@@ -892,10 +796,7 @@
   },
   "199": {
    "name": "SYN-LEAD 2",
-   "group": "Leads",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Leads"
   },
   "200": {
    "name": "SYN-LEAD 3",
@@ -1083,10 +984,7 @@
   },
   "246": {
    "name": "SYN-PIANO",
-   "group": "Keys",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Keys"
   },
   "247": {
    "name": "MONDRE",
@@ -1114,10 +1012,7 @@
   },
   "253": {
    "name": "VOICES",
-   "group": "Strings & Choir",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Strings & Choir"
   },
   "254": {
    "name": "GOODLUVING",
@@ -1125,10 +1020,7 @@
   },
   "255": {
    "name": "MOOG-52 MO",
-   "group": "Leads",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Leads"
   },
   "256": {
    "name": "STEEL DRUM",
@@ -1156,10 +1048,7 @@
   },
   "262": {
    "name": "DBbasroad1",
-   "group": "Bass",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Bass"
   },
   "263": {
    "name": "DBbasroad2",
@@ -1275,10 +1164,7 @@
   },
   "291": {
    "name": "DAVE'S INT",
-   "group": "Synths",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Synths"
   },
   "292": {
    "name": "SMMONS TAM",
@@ -1318,10 +1204,7 @@
   },
   "301": {
    "name": "DBBASS 3",
-   "group": "Bass",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Bass"
   },
   "302": {
    "name": "DB BASS 2",
@@ -1397,10 +1280,7 @@
   },
   "320": {
    "name": "DB ORGAN 1",
-   "group": "Organ",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Organ"
   },
   "321": {
    "name": "SYNTH ENS2",
@@ -1496,10 +1376,7 @@
   },
   "344": {
    "name": "eastrndrum",
-   "group": "Drums",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Drums"
   },
   "345": {
    "name": "estrnblock",
@@ -1511,17 +1388,11 @@
   },
   "347": {
    "name": "KARIMBA  A",
-   "group": "Bells",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Bells"
   },
   "348": {
    "name": "A.MALLET B",
-   "group": "Bells",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Bells"
   },
   "349": {
    "name": "MARIMBA",
@@ -1573,10 +1444,7 @@
   },
   "361": {
    "name": "E.PIANO 1",
-   "group": "Keys",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Keys"
   },
   "362": {
    "name": "RHODES 2",
@@ -1612,10 +1480,7 @@
   },
   "370": {
    "name": "HAMM0ND-PD",
-   "group": "Organ",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Organ"
   },
   "371": {
    "name": "E.ORGAN 1",
@@ -1623,24 +1488,15 @@
   },
   "372": {
    "name": "<<Organ>>1",
-   "group": "Organ",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Organ"
   },
   "373": {
    "name": "PIPES    A",
-   "group": "Organ",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Organ"
   },
   "374": {
    "name": "HARPSI.  A",
-   "group": "Keys",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Keys"
   },
   "375": {
    "name": "DBL.HARP A",
@@ -1788,10 +1644,7 @@
   },
   "411": {
    "name": "SWEEPBRAS(",
-   "group": "Winds",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Winds"
   },
   "412": {
    "name": "SYNBRASS 2",
@@ -1983,10 +1836,7 @@
   },
   "459": {
    "name": "HUPE",
-   "group": "FX",
-   "tags": [
-    "favorite"
-   ]
+   "group": "FX"
   },
   "460": {
    "name": "HERZSCHLA",
@@ -2014,17 +1864,11 @@
   },
   "466": {
    "name": "WUSCH",
-   "group": "FX",
-   "tags": [
-    "favorite"
-   ]
+   "group": "FX"
   },
   "467": {
    "name": "TOMS",
-   "group": "Drums",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Drums"
   },
   "468": {
    "name": "UI",
@@ -2044,10 +1888,7 @@
   },
   "472": {
    "name": "TRIANGEL",
-   "group": "Drums",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Drums"
   },
   "473": {
    "name": "BLBLBLBL",
@@ -2075,10 +1916,7 @@
   },
   "479": {
    "name": "MENSCHESSE",
-   "group": "Synths",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Synths"
   },
   "480": {
    "name": "ROBOTER",
@@ -2114,17 +1952,11 @@
   },
   "488": {
    "name": "B/Organ  Y",
-   "group": "Organ",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Organ"
   },
   "489": {
    "name": "Cordovox Y",
-   "group": "Organ",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Organ"
   },
   "490": {
    "name": "16-4Melo Y",
@@ -2164,10 +1996,7 @@
   },
   "499": {
    "name": "KCEpTyn 7Y",
-   "group": "Keys",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Keys"
   },
   "500": {
    "name": "OvrDunEP.Y",
@@ -2187,10 +2016,7 @@
   },
   "504": {
    "name": "ChorsOrg1Y",
-   "group": "Organ",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Organ"
   },
   "505": {
    "name": "Grinder 5Y",
@@ -2210,10 +2036,7 @@
   },
   "509": {
    "name": "KC Flute4Y",
-   "group": "Winds",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Winds"
   },
   "510": {
    "name": "StrEnsmblY",
@@ -2369,10 +2192,7 @@
   },
   "548": {
    "name": "XyloHrdWdY",
-   "group": "Bells",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Bells"
   },
   "549": {
    "name": "B/Bell   Y",
@@ -2396,10 +2216,7 @@
   },
   "554": {
    "name": "B/ClarnetY",
-   "group": "Winds",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Winds"
   },
   "555": {
    "name": "B/HarmAxlY",
@@ -2479,24 +2296,15 @@
   },
   "574": {
    "name": "Fox Horn",
-   "group": "Winds",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Winds"
   },
   "575": {
    "name": "FndrB/PnoY",
-   "group": "Keys",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Keys"
   },
   "576": {
    "name": "(A) -{440}",
-   "group": "Leads",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Leads"
   },
   "577": {
    "name": "DIGI-BASS1",
@@ -2516,10 +2324,7 @@
   },
   "581": {
    "name": "ANLOGLEAD1",
-   "group": "Leads",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Leads"
   },
   "582": {
    "name": "CHILD",
@@ -2583,10 +2388,7 @@
   },
   "597": {
    "name": "<Perc=>  3",
-   "group": "Synths",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Synths"
   },
   "598": {
    "name": "<Perc=>  8",
@@ -2598,10 +2400,7 @@
   },
   "600": {
    "name": "<Pluk>   2",
-   "group": "Guitar",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Guitar"
   },
   "601": {
    "name": "<Pluk>   3",
@@ -2621,10 +2420,7 @@
   },
   "605": {
    "name": "<Puf> Orgn",
-   "group": "Organ",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Organ"
   },
   "606": {
    "name": "<Synth>  1",
@@ -2632,10 +2428,7 @@
   },
   "607": {
    "name": "<Synth>  2",
-   "group": "Synths",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Synths"
   },
   "608": {
    "name": "<Synth>  3",
@@ -2643,10 +2436,7 @@
   },
   "609": {
    "name": "E.SNR   1",
-   "group": "Drums",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Drums"
   },
   "610": {
    "name": "E.SNR   2",
@@ -2654,17 +2444,11 @@
   },
   "611": {
    "name": "E.SNR   3",
-   "group": "Drums",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Drums"
   },
   "612": {
    "name": "E.SNR   4",
-   "group": "Drums",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Drums"
   },
   "613": {
    "name": "E.SNR   5",
@@ -2708,10 +2492,7 @@
   },
   "623": {
    "name": "E.BD    3",
-   "group": "Drums",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Drums"
   },
   "624": {
    "name": "E.BD    4",
@@ -2827,10 +2608,7 @@
   },
   "652": {
    "name": "PERFECTPAD",
-   "group": "Pads",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Pads"
   },
   "653": {
    "name": "OB8 STRING",
@@ -2890,10 +2668,7 @@
   },
   "667": {
    "name": "SIMMONS MF",
-   "group": "Drums",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Drums"
   },
   "668": {
    "name": "CHILD",
@@ -2937,10 +2712,7 @@
   },
   "678": {
    "name": "PAN FLUTE",
-   "group": "Winds",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Winds"
   },
   "679": {
    "name": "LEAD BRASS",
@@ -2968,10 +2740,7 @@
   },
   "685": {
    "name": "STRG QRT 1",
-   "group": "Strings & Choir",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Strings & Choir"
   },
   "686": {
    "name": "STRG ENS 2",
@@ -3007,24 +2776,15 @@
   },
   "694": {
    "name": "TUB BELLS",
-   "group": "Bells",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Bells"
   },
   "695": {
    "name": "RECORDERS",
-   "group": "Winds",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Winds"
   },
   "696": {
    "name": "CHIMES",
-   "group": "Bells",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Bells"
   },
   "697": {
    "name": "VOICES",
@@ -3032,10 +2792,7 @@
   },
   "698": {
    "name": "XYLOPHONE",
-   "group": "Bells",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Bells"
   },
   "699": {
    "name": "COWBELL",
@@ -3055,10 +2812,7 @@
   },
   "703": {
    "name": "GLOKENSPL",
-   "group": "Bells",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Bells"
   },
   "704": {
    "name": "VIBE",
@@ -3078,10 +2832,7 @@
   },
   "708": {
    "name": "GRAND LH",
-   "group": "Keys",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Keys"
   },
   "709": {
    "name": "Proc.E.Pno",
@@ -3093,10 +2844,7 @@
   },
   "711": {
    "name": "E. GOM",
-   "group": "Bass",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Bass"
   },
   "712": {
    "name": "FM PIANO B",
@@ -3116,10 +2864,7 @@
   },
   "716": {
    "name": "CathedrOrg",
-   "group": "Organ",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Organ"
   },
   "717": {
    "name": "BEAM ME UP",
@@ -3139,10 +2884,7 @@
   },
   "721": {
    "name": "Rastabuzzz",
-   "group": "Synths",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Synths"
   },
   "722": {
    "name": "SYNERGY  4",
@@ -3178,10 +2920,7 @@
   },
   "730": {
    "name": "DARKSHADOW",
-   "group": "Synths",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Synths"
   },
   "731": {
    "name": "SURVIVOR",
@@ -3197,10 +2936,7 @@
   },
   "734": {
    "name": "Textures 7",
-   "group": "Pads",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Pads"
   },
   "735": {
    "name": "Textures 3",
@@ -3216,10 +2952,7 @@
   },
   "738": {
    "name": "TAKINGOFF?",
-   "group": "FX",
-   "tags": [
-    "favorite"
-   ]
+   "group": "FX"
   },
   "739": {
    "name": "CHOPPER",
@@ -3231,31 +2964,19 @@
   },
   "741": {
    "name": "TWONG",
-   "group": "Guitar",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Guitar"
   },
   "742": {
    "name": "SLOSWEEPUP",
-   "group": "Pads",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Pads"
   },
   "743": {
    "name": "NUKFALLOUT",
-   "group": "FX",
-   "tags": [
-    "favorite"
-   ]
+   "group": "FX"
   },
   "744": {
    "name": "RUMBLE",
-   "group": "FX",
-   "tags": [
-    "favorite"
-   ]
+   "group": "FX"
   },
   "745": {
    "name": "CMPUTRTALK",
@@ -3327,10 +3048,7 @@
   },
   "762": {
    "name": "SPACE DOVE",
-   "group": "Pads",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Pads"
   },
   "763": {
    "name": "HANFULOMTL",
@@ -3354,10 +3072,7 @@
   },
   "768": {
    "name": "MOSQUITO",
-   "group": "FX",
-   "tags": [
-    "favorite"
-   ]
+   "group": "FX"
   },
   "769": {
    "name": "Bass Guitr",
@@ -3409,10 +3124,7 @@
   },
   "781": {
    "name": "S.BSS 32.7",
-   "group": "Bass",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Bass"
   },
   "782": {
    "name": "D.BAS 24.7",
@@ -3420,10 +3132,7 @@
   },
   "783": {
    "name": "H.BAS 25.7",
-   "group": "Bass",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Bass"
   },
   "784": {
    "name": "F.BAS 26.7",
@@ -3431,10 +3140,7 @@
   },
   "785": {
    "name": "S.BAS 27.7",
-   "group": "Bass",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Bass"
   },
   "786": {
    "name": "WDBSS 28.7",
@@ -3494,10 +3200,7 @@
   },
   "800": {
    "name": "Pluckclav",
-   "group": "Keys",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Keys"
   },
   "801": {
    "name": "CLAV-ORGAN",
@@ -3505,10 +3208,7 @@
   },
   "802": {
    "name": "HipHopOtam",
-   "group": "Synths",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Synths"
   },
   "803": {
    "name": "-WURLIE-",
@@ -3520,10 +3220,7 @@
   },
   "805": {
    "name": "WURLI /VIB",
-   "group": "Keys",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Keys"
   },
   "806": {
    "name": "CLAV.    A",
@@ -3555,10 +3252,7 @@
   },
   "813": {
    "name": "PEDALSTEEL",
-   "group": "Guitar",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Guitar"
   },
   "814": {
    "name": "Funkydroid",
@@ -3602,10 +3296,7 @@
   },
   "824": {
    "name": "Clarstring",
-   "group": "Strings & Choir",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Strings & Choir"
   },
   "825": {
    "name": "Pluckclav",
@@ -3613,10 +3304,7 @@
   },
   "826": {
    "name": "Spaceclav",
-   "group": "Keys",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Keys"
   },
   "827": {
    "name": "Bang ?????",
@@ -3648,10 +3336,7 @@
   },
   "834": {
    "name": "Wurliddzer",
-   "group": "Keys",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Keys"
   },
   "835": {
    "name": "ELEC PNO A",
@@ -3851,17 +3536,11 @@
   },
   "884": {
    "name": "SEXSHIN 3",
-   "group": "Synths",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Synths"
   },
   "885": {
    "name": "ANLGBRASS",
-   "group": "Winds",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Winds"
   },
   "886": {
    "name": "PRC SYNTH2",
@@ -3877,10 +3556,7 @@
   },
   "889": {
    "name": "F.SWP 10.5",
-   "group": "Pads",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Pads"
   },
   "890": {
    "name": "BIGANDBAD",
@@ -3920,10 +3596,7 @@
   },
   "899": {
    "name": "BRIGHT ST.",
-   "group": "Strings & Choir",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Strings & Choir"
   },
   "900": {
    "name": "CELLOS  1A",
@@ -4027,10 +3700,7 @@
   },
   "925": {
    "name": "Blowstring",
-   "group": "Strings & Choir",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Strings & Choir"
   },
   "926": {
    "name": "Tapis Strg",
@@ -4054,10 +3724,7 @@
   },
   "931": {
    "name": "MARIMBONE",
-   "group": "Bells",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Bells"
   },
   "932": {
    "name": "SLX      3",
@@ -4065,10 +3732,7 @@
   },
   "933": {
    "name": "OUTOFTOUCH",
-   "group": "Leads",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Leads"
   },
   "934": {
    "name": "TODD WASH",
@@ -4136,10 +3800,7 @@
   },
   "950": {
    "name": "GUITARDAMP",
-   "group": "Guitar",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Guitar"
   },
   "951": {
    "name": "H.SYN 25.6",
@@ -4155,10 +3816,7 @@
   },
   "954": {
    "name": "P.STG 29.4",
-   "group": "Strings & Choir",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Strings & Choir"
   },
   "955": {
    "name": "KOTO  28.3",
@@ -4238,10 +3896,7 @@
   },
   "974": {
    "name": "F SynBass1",
-   "group": "Bass",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Bass"
   },
   "975": {
    "name": "GrwlBass 2",
@@ -4289,17 +3944,11 @@
   },
   "986": {
    "name": "The Gitar1",
-   "group": "Guitar",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Guitar"
   },
   "987": {
    "name": "J Lute",
-   "group": "Guitar",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Guitar"
   },
   "988": {
    "name": "J Lute   4",
@@ -4331,10 +3980,7 @@
   },
   "995": {
    "name": "METALBASS",
-   "group": "Bass",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Bass"
   },
   "996": {
    "name": "KLIKBASS",
@@ -4378,10 +4024,7 @@
   },
   "1006": {
    "name": "BRITEFUNK",
-   "group": "Synths",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Synths"
   },
   "1007": {
    "name": "BEEFBASS",
@@ -4445,10 +4088,7 @@
   },
   "1022": {
    "name": "TUBEBASS",
-   "group": "Bass",
-   "tags": [
-    "favorite"
-   ]
+   "group": "Bass"
   },
   "1023": {
    "name": "WEEBLEBASS",
