@@ -15,3 +15,5 @@ device_maps/learned/
 sessions/.recent
 # presets the user saved for instruments without their own (per machine)
 user_presets/
+# DAW sessions with the instruments' presets (per machine)
+sessions/
