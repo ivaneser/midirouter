@@ -278,6 +278,9 @@ function handleMessage(msg) {
         case 'favorites':
             deviceManager.updateFavorites(msg);
             break;
+        case 'preset-info':
+            deviceManager.updatePresetInfo(msg);
+            break;
         case 'user-presets':
             deviceManager.updateUserPresets(msg);
             break;

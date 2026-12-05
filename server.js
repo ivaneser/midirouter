@@ -417,6 +417,7 @@ let calibrating = false;   // one latency calibration at a time
 const mcp = createMcpServer({
     upstream: createUpstream({ url: process.env.MCPI_URL ?? 'http://127.0.0.1:8000/mcp', token: process.env.MCPI_TOKEN }),
     catalog: deviceCatalog,
+    presetInfoChanged: (file, number, info) => router._broadcast({ type: 'preset-info', file, number, group: info.group }),
     getOutputs: () => router.getPorts().outputs,
     getChannel: (name, part) => deviceChannels.channels[part ? `${deviceChannelKey(name)}#${part}` : deviceChannelKey(name)] || part || 1,
     getParts: name => {

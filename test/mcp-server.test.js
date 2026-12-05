@@ -309,3 +309,23 @@ test('daw_get_state gives one preset number, counted from 1, and no 0-based prog
     assert.ok(data.devicePresets.every(p => !('program' in p)), 'no second numbering to mix up');
     assert.equal(state.devicePresets[0].presetName, undefined, 'the router state is not changed');
 });
+
+test('update_preset_info changes group, description and tags of a catalog preset and announces it', async () => {
+    const { mkdtempSync, cpSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const directory = mkdtempSync(join(tmpdir(), 'catalog-'));
+    cpSync(new URL('../device_maps', import.meta.url).pathname, directory, { recursive: true });
+    const announced = [];
+    const { call } = setup({ catalog: new DeviceCatalog(directory), presetInfoChanged: (...args) => announced.push(args) });
+    const done = await call('update_preset_info', { device: 'microfreak', preset: 1, group: ' Pad ', description: 'Soft  evolving pad', tags: ['warm', 'warm', ''] });
+    assert.equal(done.data.group, 'Pad');
+    assert.equal(done.data.description, 'Soft evolving pad');
+    assert.deepEqual(done.data.tags, ['warm']);
+    assert.equal(announced[0][1], 1);
+    const listed = await call('list_presets', { device: 'microfreak', group: 'pad' });
+    assert.equal(listed.data.presets[0].preset, 1);
+    assert.equal((await call('update_preset_info', { device: 'microfreak', preset: 1, group: '' })).data.group, null);
+    assert.ok((await call('update_preset_info', { device: 'microfreak', preset: 1 })).error);
+    assert.ok((await call('update_preset_info', { device: 'microfreak', preset: 513, group: 'Pad' })).error);
+});

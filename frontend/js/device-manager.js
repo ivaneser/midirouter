@@ -120,6 +120,17 @@ export class DeviceManager {
         return favoritesOnly ? list.filter(index => starred?.has(index + 1)) : list;
     }
 
+    // A preset's sound group was corrected (through MCP): the drop-downs follow.
+    updatePresetInfo({ file, number, group }) {
+        for (const [key, name] of this.presetFiles) {
+            if (name !== file) continue;
+            const groups = this.presetGroups.get(key) || {};
+            if (group) groups[number] = group; else delete groups[number];
+            this.presetGroups.set(key, groups);
+        }
+        this.refreshPresetLabels();
+    }
+
     // The router sent the starred presets of a device map (on connect, and whenever anyone changes them).
     updateFavorites({ file, numbers }) {
         this.favorites.set(file, new Set(numbers || []));

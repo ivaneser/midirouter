@@ -1,4 +1,4 @@
-import { MULTITIMBRAL_PARTS } from './frontend/js/synth-catalog.js';
+import { MULTITIMBRAL_PARTS, MAP_FILES } from './frontend/js/synth-catalog.js';
 import { deviceChannelKey, validMidiChannel } from './frontend/js/device-channels.js';
 import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -30,7 +30,8 @@ export const TOOLS = [
     { name: 'read_nrpn_patch', description: 'Read the patch the synth is playing now (PreenFM2: it sends every parameter back): name, algorithm with its carriers and modulation connections, and every parameter value. Use it to study a preset before rebuilding a sound, or to check what a patch really is after editing.', inputSchema: obj({ device: DEVICE, channel: CHANNEL, category: { type: 'string', description: 'Only parameters of this category' }, raw: { type: 'boolean', description: 'Return the raw [nrpn, value] pairs instead of decoded values (used to profile presets)' } }, ['device']) },
     { name: 'send_cc', description: 'Send a raw Control Change (cc 1-119 except 32) for things outside the control map, e.g. part volume (7), pan (10, 64 = centre). Prefer set_parameter when the control is listed.', inputSchema: obj({ device: DEVICE, cc: { type: 'integer', minimum: 1, maximum: 119 }, value: { type: 'integer', minimum: 0, maximum: 127 }, channel: CHANNEL }, ['device', 'cc', 'value']) },
     { name: 'send_sysex', description: 'Send a raw System Exclusive message to a device, for settings that have no CC (e.g. Blofeld effect types via Sound Parameter Change). bytes: the data bytes 0-127, with or without the leading 0xF0 and trailing 0xF7 (added when missing). Starts and ends are validated; no reply is read.', inputSchema: obj({ device: DEVICE, bytes: { type: 'array', minItems: 1, maxItems: 512, items: { type: 'integer', minimum: 0, maximum: 247 } } }, ['device', 'bytes']) },
-    { name: 'list_presets', description: 'Preset catalog of a device (preset number, name, tags) when one is available; supports a name filter. preset counts from 1 across all banks, as in the UI: pass it unchanged to select_preset.', inputSchema: obj({ device: DEVICE, query: { type: 'string' }, offset: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: 200 } }, ['device']) },
+    { name: 'list_presets', description: 'Preset catalog of a device (preset number, name, group, tags, description) when one is available; supports a name filter. preset counts from 1 across all banks, as in the UI: pass it unchanged to select_preset.', inputSchema: obj({ device: DEVICE, query: { type: 'string' }, group: { type: 'string', description: 'Only presets of this sound group' }, offset: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: 200 } }, ['device']) },
+    { name: 'update_preset_info', description: 'Correct the catalog entry of a preset when list_presets shows a wrong description or sound group (for example after listening to it with select_preset and record_audio): group is the sound category (Pad, Bass, Lead, Keys, Organ, FX, ...; use a group already shown by list_presets when one fits), description a short plain text, tags a list of words. Give only what changes; an empty string (or [] for tags) removes it. The name is not changed: it belongs to the device. Saved in the catalog file and shown in the web page at once.', inputSchema: obj({ device: DEVICE, preset: { type: ['integer', 'string'], description: 'Number from list_presets (counted from 1) or catalog name' }, group: { type: 'string', maxLength: 32 }, description: { type: 'string', maxLength: 300 }, tags: { type: 'array', maxItems: 12, items: { type: 'string', maxLength: 24 } } }, ['device', 'preset']) },
     { name: 'select_preset', description: 'Set the preset of a synth on a MIDI channel (default: the device\'s channel); it is kept for that synth and channel and saved with the DAW session. Switch preset: Bank Select + Program Change. preset is the number from list_presets (counted from 1 across all banks, as in the UI; do not subtract 1 or split it into bank and program) or a catalog name. Use this, not Program Change or Bank Select messages, to choose sounds. Returns the preset name when the device reports it.', inputSchema: obj({ device: DEVICE, preset: { type: ['integer', 'string'] }, channel: CHANNEL }, ['device', 'preset']) },
     { name: 'set_device_channel', description: 'Set the MIDI channel the router uses for UI/MCP messages to a device.', inputSchema: obj({ device: DEVICE, channel: CHANNEL }, ['device', 'channel']) },
     { name: 'panic', description: 'All notes off on every output.', inputSchema: obj({}) },
@@ -316,15 +317,35 @@ export function createMcpServer(ctx) {
             planned.forEach(([control, value]) => encodeControlValue(control, value));
             return { device: output.name, channel: ch, applied: planned.map(([control, value]) => sendControl(output, ch, control, value)) };
         },
-        list_presets({ device, query, offset = 0, limit = 50 }) {
+        list_presets({ device, query, group, offset = 0, limit = 50 }) {
             const output = resolve(device);
             const entry = catalogFor(output);
             if (!entry.presets) return { device: output.name, presets: [], note: 'No preset catalog; presets are numbered 1-128 by Program Change.' };
             const wanted = String(query ?? '').toLowerCase();
             const all = Object.entries(entry.presets.presets)
-                .map(([number, p]) => ({ preset: Number(number), name: p.name, tags: p.tags, description: p.description }))
+                .map(([number, p]) => ({ preset: Number(number), name: p.name, group: p.group, tags: p.tags, description: p.description }))
+                .filter(p => !group || String(p.group ?? '').toLowerCase() === String(group).toLowerCase())
                 .filter(p => !wanted || `${p.name} ${(p.tags || []).join(' ')} ${p.description || ''}`.toLowerCase().includes(wanted));
             return { device: output.name, total: all.length, offset, presets: all.slice(offset, offset + limit) };
+        },
+        update_preset_info({ device, preset, group, description, tags }) {
+            const output = resolve(device);
+            const entry = catalogFor(output);
+            const number = presetNumber(output, preset);
+            const clean = text => String(text).replace(/\s+/g, ' ').trim();
+            const changes = {};
+            if (group !== undefined) changes.group = clean(group).slice(0, 32);
+            if (description !== undefined) changes.description = clean(description).slice(0, 300);
+            if (tags !== undefined) {
+                if (!Array.isArray(tags)) throw new ToolError('tags must be a list of words');
+                changes.tags = [...new Set(tags.map(clean).filter(Boolean))].slice(0, 12);
+            }
+            if (!Object.keys(changes).length) throw new ToolError('give group, description and/or tags');
+            const file = MAP_FILES[entry.model];
+            const info = ctx.catalog.setPresetInfo(file, number, changes);
+            if (!info) throw new ToolError(`"${output.name}" has no catalog entry for preset ${number}`);
+            ctx.presetInfoChanged?.(file, number, info);
+            return { device: output.name, preset: number, ...info };
         },
         async select_preset({ device, preset, channel }) {
             const output = resolve(device);

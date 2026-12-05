@@ -40,6 +40,23 @@ export class DeviceCatalog {
         return raws ? data.nrpns.map((nrpn, i) => [nrpn, raws[i]]).filter(([, raw]) => raw !== null) : null;
     }
 
+    // Corrects the description, sound group and/or tags of one preset (1-based number) of the catalog `file`
+    // and saves it. Each field that is given replaces the stored one; '' (or [] for tags) removes it. Returns
+    // the preset's resulting { name, group, description, tags }, or null when there is no such preset.
+    setPresetInfo(file, number, { group, description, tags }) {
+        if (!/^[\w-]+$/.test(file)) return null;
+        const path = join(this.directory, 'presets', `${file}.json`);
+        const preset = this._load(path)?.presets?.[String(number)];
+        if (!preset) return null;
+        const put = (key, value) => { if (value) preset[key] = value; else delete preset[key]; };
+        if (group !== undefined) put('group', group);
+        if (description !== undefined) put('description', description);
+        if (tags !== undefined) put('tags', tags.length ? tags : undefined);
+        writeFileSync(`${path}.tmp`, `${JSON.stringify(this._load(path), null, 1)}\n`);
+        renameSync(`${path}.tmp`, path);
+        return { name: preset.name, group: preset.group ?? null, description: preset.description ?? null, tags: preset.tags ?? [] };
+    }
+
     // Favourite presets are the ones whose catalog entry carries the tag "favorite".
     favorites(file) {
         const presets = /^[\w-]+$/.test(file) ? this._load(join(this.directory, 'presets', `${file}.json`))?.presets : null;
