@@ -733,7 +733,7 @@ export class DAWUI {
             }
             block.appendChild(label);
 
-            // Song order (shown under the + and Song buttons): 1 > 3x2 > 2, the playing step lit, and a cross that forgets it.
+            // Song order (shown under the + and Song buttons): 1 > 3x2 > 2, the playing step lit, and a long press on the Song button forgets it.
             let songStrip = null;
             const song = ch.song || { steps: [], mode: 'off', pos: 0 };
             if (song.steps.length || song.mode === 'fill') {
@@ -758,16 +758,6 @@ export class DAWUI {
                     if (song.mode === 'play' && song.pos >= group.first && song.pos <= group.last) chip.classList.add('current');
                     chip.textContent = group.count > 1 ? `${group.slot + 1}\u00d7${group.count}` : String(group.slot + 1);
                     strip.appendChild(chip);
-                }
-                if (song.steps.length) {
-                    const clear = document.createElement('button');
-                    clear.type = 'button';
-                    clear.className = 'song-clear';
-                    clear.textContent = '\u00d7';
-                    clear.title = `Track ${t + 1} - Clear the song order`;
-                    clear.setAttribute('aria-label', clear.title);
-                    clear.addEventListener('click', () => this._send({ type: 'daw-song', trackIdx: t, action: 'clear' }));
-                    strip.appendChild(clear);
                 }
                 songStrip = strip;
             }
@@ -878,11 +868,31 @@ export class DAWUI {
             songBtn.type = 'button';
             songBtn.className = `btn-song song-${song.mode}`;
             songBtn.textContent = song.mode === 'fill' ? 'Done' : 'Song';
-            songBtn.title = song.mode === 'fill' ? `Track ${t + 1} - Finish the song and play it`
+            const holdHint = song.steps.length ? ' Hold to delete the song.' : '';
+            songBtn.title = (song.mode === 'fill' ? `Track ${t + 1} - Finish the song and play it`
                 : song.mode === 'play' ? `Track ${t + 1} - Stop following the song`
-                : song.steps.length ? `Track ${t + 1} - Play the song` : `Track ${t + 1} - Make a song: tap clips in the order to play them`;
+                : song.steps.length ? `Track ${t + 1} - Play the song` : `Track ${t + 1} - Make a song: tap clips in the order to play them`) + holdHint;
             songBtn.disabled = song.mode === 'off' && !song.steps.length && !(ch.clips || []).some(clip => clip?.notes > 0);
-            songBtn.addEventListener('click', () => this._send({ type: 'daw-song', trackIdx: t, action: 'toggle' }));
+            // A long press (as on a recorded clip) deletes the whole song; the click that ends it is swallowed.
+            let holdTimer = null, held = false;
+            const endHold = () => { clearTimeout(holdTimer); holdTimer = null; };
+            songBtn.addEventListener('pointerdown', (e) => {
+                if (e.button !== undefined && e.button !== 0) return;
+                held = false;
+                endHold();
+                if (!song.steps.length) return;
+                holdTimer = setTimeout(() => {
+                    holdTimer = null;
+                    held = true;
+                    this._send({ type: 'daw-song', trackIdx: t, action: 'clear' });
+                }, 600);
+            });
+            for (const type of ['pointerup', 'pointercancel', 'pointerleave']) songBtn.addEventListener(type, endHold);
+            songBtn.addEventListener('contextmenu', (e) => e.preventDefault());
+            songBtn.addEventListener('click', (e) => {
+                if (held) { held = false; e.preventDefault(); return; }
+                this._send({ type: 'daw-song', trackIdx: t, action: 'toggle' });
+            });
             addRow.appendChild(songBtn);
 
             block.appendChild(addRow);

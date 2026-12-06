@@ -517,8 +517,6 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .song-step.current { background: #314b29; border-color: #8dbd6b; color: #d8f4be; }
 .track-song.song-fill .song-step { border-color: #de8189; }
 .song-hint { color: #de8189; font-size: .6875rem; }
-.song-clear { min-width: 28px; min-height: 28px; padding: 0 6px; border-radius: 6px; background: transparent; border: 1px solid #36434e; color: #9fb2c1; font-size: 1.1rem; line-height: 1; cursor: pointer; }
-.song-clear:hover { color: #ffb3b9; border-color: #de8189; }
 .track-controls-row .btn-song { font-size: .75rem; letter-spacing: .02em; border-style: solid; }
 .track-controls-row .btn-song.song-fill { background: #542d35; border-color: #de8189; color: #ffe0e3; }
 .track-controls-row .btn-song.song-play { background: #314b29; border-color: #8dbd6b; color: #d8f4be; }
