@@ -990,7 +990,35 @@ class MIDIRouterWorker {
         }
     }
 
-    // The "Song" button: off -> fill (empty order) or play (an order is kept); fill -> play; play -> off.
+    // The track plays its order from the first step: when that clip already plays the order follows from it,
+    // otherwise the first clip is launched (at the next bar, or when the clip that plays now ends).
+    _startSong(trackIdx) {
+        const song = this.daw.tracks[trackIdx].song;
+        song.mode = 'play';
+        song.pos = 0;
+        const first = song.steps[0];
+        const playback = this._trackPlayTimers.get(trackIdx);
+        if (playback && this.daw.clipState[trackIdx] === first) {
+            this._queueSongStep(trackIdx, playback);
+        } else {
+            this._triggerPad(trackIdx, first, performance.now(), { fromSong: true });
+            const queued = this._trackPlayTimers.get(trackIdx)?.nextClip;
+            if (queued?.slot === first) Object.assign(queued, { song: true, songPos: 0 });
+        }
+    }
+
+    // MCP: the order of a track as a whole (clips with notes only); play starts it.
+    _setSong(trackIdx, steps, play) {
+        const track = this.daw.tracks[trackIdx];
+        if (!track) return;
+        this._leaveSong(trackIdx);
+        track.song.steps = steps.filter(step => Number.isInteger(step) && track.clips[step]?.notes.length > 0).slice(0, MAX_SONG_STEPS);
+        track.song.pos = 0;
+        if (play && track.song.steps.length) this._startSong(trackIdx);
+        this._broadcastState();
+    }
+
+    // The "Song" button: off (empty order) or play (an order is kept); fill -> play; play -> off.
     // "clear" (the cross after the order) forgets the order.
     _songAction(trackIdx, action) {
         const song = this.daw.tracks[trackIdx]?.song;
@@ -1002,17 +1030,7 @@ class MIDIRouterWorker {
         } else if (song.mode === 'play') {
             this._leaveSong(trackIdx);
         } else if (song.steps.length) {
-            song.mode = 'play';
-            song.pos = 0;
-            const first = song.steps[0];
-            const playback = this._trackPlayTimers.get(trackIdx);
-            if (playback && this.daw.clipState[trackIdx] === first) {
-                this._queueSongStep(trackIdx, playback);
-            } else {
-                this._triggerPad(trackIdx, first, performance.now(), { fromSong: true });
-                const queued = this._trackPlayTimers.get(trackIdx)?.nextClip;
-                if (queued?.slot === first) Object.assign(queued, { song: true, songPos: 0 });
-            }
+            this._startSong(trackIdx);
         } else {
             song.mode = song.mode === 'fill' ? 'off' : 'fill';
         }
@@ -2515,6 +2533,9 @@ class MIDIRouterWorker {
             case 'daw_add_track':
                 daw.addTrack();
                 this._broadcastState();
+                break;
+            case 'daw_set_song':
+                if (Number.isInteger(msg.trackIdx) && Array.isArray(msg.steps)) this._setSong(msg.trackIdx, msg.steps, msg.play === true);
                 break;
             case 'daw_song':
                 if (Number.isInteger(msg.trackIdx)) this._songAction(msg.trackIdx, msg.action);

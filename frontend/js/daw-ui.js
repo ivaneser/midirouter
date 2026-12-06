@@ -733,7 +733,8 @@ export class DAWUI {
             }
             block.appendChild(label);
 
-            // Song order under the track label: 1 > 3x2 > 2, the playing step lit, and a cross that forgets it.
+            // Song order (shown under the + and Song buttons): 1 > 3x2 > 2, the playing step lit, and a cross that forgets it.
+            let songStrip = null;
             const song = ch.song || { steps: [], mode: 'off', pos: 0 };
             if (song.steps.length || song.mode === 'fill') {
                 const strip = document.createElement('div');
@@ -768,7 +769,7 @@ export class DAWUI {
                     clear.addEventListener('click', () => this._send({ type: 'daw-song', trackIdx: t, action: 'clear' }));
                     strip.appendChild(clear);
                 }
-                block.appendChild(strip);
+                songStrip = strip;
             }
 
             // Clip slots (vertical column under the track label)
@@ -885,6 +886,7 @@ export class DAWUI {
             addRow.appendChild(songBtn);
 
             block.appendChild(addRow);
+            if (songStrip) block.appendChild(songStrip);
 
             grid.appendChild(block);
         }

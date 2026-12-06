@@ -47,13 +47,14 @@ export const TOOLS = [
     { name: 'daw_create_session', description: 'Make a whole new DAW session in one call and save it: choose the sound of each synth on its MIDI channel, create the tracks (each plays one channel) with their melodies as clips, and save under name. Replaces the current DAW session (save it first with daw_sessions if it matters). See list_devices and list_presets for devices and sounds. Several instruments of a multitimbral synth (Blofeld) go on different channels. Everything is checked before anything changes.', inputSchema: obj({
         name: { type: 'string', description: 'Session name: Latin letters, digits, space, . _ -' }, tempo: { type: 'number', minimum: 20, maximum: 300 }, beats_per_measure: { type: 'integer', minimum: 1, maximum: 16 }, overwrite: { type: 'boolean', description: 'Replace a session of the same name' },
         instruments: { type: 'array', minItems: 1, maxItems: 32, items: obj({ device: DEVICE, channel: CHANNEL, preset: { type: ['integer', 'string'], description: 'Preset number exactly as in list_presets (counted from 1) or preset name' } }, ['device', 'channel']) },
-        tracks: { type: 'array', minItems: 1, maxItems: 16, items: obj({ channel: CHANNEL, clips: { type: 'array', maxItems: 16, items: obj({ bars: { type: 'integer', minimum: 1, maximum: 64 }, notes: { type: 'array', minItems: 1, maxItems: 1024, items: obj({ note: { type: 'integer', minimum: 0, maximum: 127 }, start: { type: 'number', minimum: 0, description: 'Beats from the clip start' }, duration: { type: 'number', exclusiveMinimum: 0, description: 'Beats' }, velocity: { type: 'integer', minimum: 1, maximum: 127 } }, ['note', 'start', 'duration']) } }, ['notes']) } }, ['channel']) },
+        tracks: { type: 'array', minItems: 1, maxItems: 16, items: obj({ channel: CHANNEL, clips: { type: 'array', maxItems: 16, items: obj({ bars: { type: 'integer', minimum: 1, maximum: 64 }, notes: { type: 'array', minItems: 1, maxItems: 1024, items: obj({ note: { type: 'integer', minimum: 0, maximum: 127 }, start: { type: 'number', minimum: 0, description: 'Beats from the clip start' }, duration: { type: 'number', exclusiveMinimum: 0, description: 'Beats' }, velocity: { type: 'integer', minimum: 1, maximum: 127 } }, ['note', 'start', 'duration']) } }, ['notes']) }, song: { type: 'array', maxItems: 64, items: { type: 'integer', minimum: 0, maximum: 15 }, description: 'Optional song: 0-based numbers of this track\'s clips in the order they play round and round, e.g. [0, 1, 1, 2]. Start it later with daw_set_song' } }, ['channel']) },
     }, ['name', 'instruments', 'tracks']) },
     { name: 'daw_set_clip', description: 'Write a looping clip without recording. Give device (its channel is used) or channel. notes: [{note, start beats, duration beats, velocity}], beat 0 = clip start. Length rounds up to whole bars (or set bars). Start it with daw_trigger_pad once daw_transport play is running.', inputSchema: obj({
         track: { type: 'integer', minimum: 0, maximum: 15 }, slot: { type: 'integer', minimum: 0, maximum: 15 }, device: DEVICE, channel: CHANNEL, bars: { type: 'integer', minimum: 1, maximum: 64 },
         notes: { type: 'array', maxItems: 1024, items: obj({ note: { type: 'integer', minimum: 0, maximum: 127 }, start: { type: 'number', minimum: 0 }, duration: { type: 'number', exclusiveMinimum: 0 }, velocity: { type: 'integer', minimum: 1, maximum: 127 }, channel: { type: 'integer', minimum: 1, maximum: 16, description: 'Optional per-note MIDI channel, so one clip can drive several parts' } }, ['note', 'start', 'duration']) },
     }, ['track', 'slot', 'notes']) },
     { name: 'daw_clear_clip', description: 'Erase one clip (stops it first).', inputSchema: obj({ track: { type: 'integer', minimum: 0, maximum: 15 }, slot: { type: 'integer', minimum: 0, maximum: 15 } }, ['track', 'slot']) },
+    { name: 'daw_set_song', description: 'Song of a track: the order in which it plays its clips, round and round. steps: 0-based clip numbers of the track (the same slot as daw_set_clip and daw_trigger_pad; the page shows them from 1), e.g. [0, 1, 1, 2] plays clip 0, clip 1 twice, clip 2, then starts over; [] forgets the song. Only clips with notes. Each step plays its clip once through. play (default true) starts it at once (transport must be playing; pressing a clip by hand leaves the song). It is saved with the session and shown in daw_get_state as tracks[].song.', inputSchema: obj({ track: { type: 'integer', minimum: 0, maximum: 15 }, steps: { type: 'array', maxItems: 64, items: { type: 'integer', minimum: 0, maximum: 15 } }, play: { type: 'boolean' } }, ['track', 'steps']) },
     { name: 'daw_stop_clip', description: 'Stop the clip playing on a track.', inputSchema: obj({ track: { type: 'integer', minimum: 0, maximum: 15 } }, ['track']) },
     { name: 'daw_track', description: 'Track controls: add_track, remove_track, add_clip (append a clip to the track), arm, mute or solo (arm/mute/solo toggle).', inputSchema: obj({ action: { enum: ['add_track', 'remove_track', 'add_clip', 'arm', 'mute', 'solo'] }, track: { type: 'integer', minimum: 0, maximum: 15 } }, ['action']) },
     { name: 'daw_set_loop_bars', description: 'Master loop length in bars (1-64); every clip then repeats for exactly this long.', inputSchema: obj({ bars: { type: 'integer', minimum: 1, maximum: 64 } }, ['bars']) },
@@ -183,7 +184,9 @@ export function createMcpServer(ctx) {
                 if (!validMidiChannel(track?.channel)) throw new ToolError('channel must be 1-16');
                 const clips = track.clips ?? [];
                 if (!Array.isArray(clips) || clips.length > 16) throw new ToolError('clips must hold 0-16 entries');
-                return { channel: track.channel, clips: clips.map(clip => {
+                const song = track.song ?? [];
+                if (!Array.isArray(song) || song.length > 64 || song.some(step => !Number.isInteger(step) || step < 0 || step >= clips.length)) throw new ToolError(`song must list up to 64 clip numbers, 0-${clips.length - 1} (0-based, in this track's clips)`);
+                return { channel: track.channel, song, clips: clips.map(clip => {
                     if (!Array.isArray(clip?.notes) || !clip.notes.length || clip.notes.length > 1024) throw new ToolError('each clip needs 1-1024 notes');
                     if (clip.bars !== undefined && (!Number.isInteger(clip.bars) || clip.bars < 1 || clip.bars > 64)) throw new ToolError('bars must be 1-64');
                     return { bars: clip.bars, notes: cleanNotes(clip.notes) };
@@ -479,14 +482,27 @@ export function createMcpServer(ctx) {
             plan.forEach((track, trackIdx) => {
                 ctx.daw({ type: 'daw_set_track_channel', trackIdx, channel: track.channel });
                 track.clips.forEach((clip, slot) => ctx.daw({ type: 'daw_set_clip', trackIdx, slot, channel: track.channel, bars: clip.bars, notes: clip.notes }));
+                if (track.song.length) ctx.daw({ type: 'daw_set_song', trackIdx, steps: track.song, play: false });
             });
             const saved = await ctx.sessionAction('daw_save_session', name);
             if (!saved.ok) throw new ToolError(`the session was built but not saved: ${saved.error}`);
             const silent = [...new Set(plan.map(t => t.channel))].filter(ch => !sounds.some(s => s.channel === ch));
             return { ok: true, name: saved.name, overwritten: saved.overwritten, notes: saved.notes, tempo, instruments: chosen,
-                tracks: plan.map((t, track) => ({ track, channel: t.channel, clips: t.clips.length })),
+                tracks: plan.map((t, track) => ({ track, channel: t.channel, clips: t.clips.length, ...(t.song.length ? { song: t.song } : {}) })),
                 ...(silent.length ? { warning: `no instrument listed for channel ${silent.join(', ')}` } : {}),
                 next: 'daw_transport play, then daw_trigger_pad for each track and slot. Each synth must receive on its channel.' };
+        },
+        daw_set_song({ track, steps, play = true }) {
+            if (!Number.isInteger(track) || track < 0 || track > 15) throw new ToolError('track must be 0-15');
+            if (!Array.isArray(steps) || steps.length > 64) throw new ToolError('steps must be a list of up to 64 clip numbers');
+            const clips = ctx.getDawState()?.tracks?.[track]?.clips;
+            if (!clips) throw new ToolError(`no track ${track}`);
+            steps.forEach((step, i) => {
+                if (!Number.isInteger(step) || step < 0 || step >= clips.length) throw new ToolError(`step ${i + 1}: clip ${step} does not exist (track ${track} has clips 0-${clips.length - 1})`);
+                if (!(clips[step].notes > 0)) throw new ToolError(`step ${i + 1}: clip ${step} is empty (write it with daw_set_clip first)`);
+            });
+            ctx.daw({ type: 'daw_set_song', trackIdx: track, steps, play: play !== false });
+            return { ok: true, track, steps, playing: play !== false && steps.length > 0, page: steps.length ? steps.map(step => step + 1).join(' > ') : 'no song', note: 'the page numbers clips from 1' };
         },
         daw_set_layout({ tracks, slots }) {
             if (tracks === undefined && slots === undefined) throw new ToolError('give tracks and/or slots');

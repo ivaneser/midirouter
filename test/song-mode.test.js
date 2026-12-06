@@ -100,3 +100,19 @@ test('removing a clip drops its steps and renumbers the others; a song is saved 
     assert.deepEqual(daw.tracks[0].song.steps, []);
     assert.equal(daw.tracks[0].song.mode, 'off');
 });
+
+test('MCP song: the order is set whole, empty clips and bad numbers are left out, and play starts it', () => {
+    const { worker, song, daw } = setup({ mode: 'fill', steps: [3] });
+    daw.tracks[0].clips[1].notes = [];
+    worker._setSong(0, [0, 1, 9, 2, 'x'], false);
+    assert.deepEqual(song.steps, [0, 2]);
+    assert.equal(song.mode, 'off');
+    let started = 0;
+    worker._startSong = () => { started++; song.mode = 'play'; };
+    worker._setSong(0, [2, 0], true);
+    assert.equal(started, 1);
+    assert.deepEqual(song.steps, [2, 0]);
+    worker._setSong(0, [], true);
+    assert.deepEqual(song.steps, []);
+    assert.equal(started, 1, 'an empty song does not start');
+});
