@@ -505,7 +505,7 @@ function handleMcpRequest(req, res) {
     });
     req.on('end', async () => {
         if (res.writableEnded) return;
-        const { status, body } = await mcp.handlePost(raw);
+        const { status, body } = await mcp.handlePost(raw, { compact: new URL(req.url, 'http://localhost').searchParams.get('profile') === 'compact' });
         send(status, body);
     });
 }

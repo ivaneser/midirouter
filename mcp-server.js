@@ -68,6 +68,35 @@ export const TOOLS = [
     }, ['device', 'notes']) },
 ];
 
+// Compact profile (/mcp?profile=compact): the rarely needed tools are left out of tools/list (they can still be
+// called by name; describe_tool gives the full definition) and every definition loses what an LLM can do without.
+const ADVANCED_TOOLS = new Set([
+    'calibrate_latency', 'send_sysex', 'set_device_part', 'daw_reset', 'daw_set_layout', 'daw_track', 'daw_clear_clip',
+    'daw_stop_clip', 'daw_trigger_pad', 'daw_set_loop_bars', 'daw_set_clock', 'daw_set_metronome', 'daw_set_quantize',
+    'daw_set_record_mode', 'profile_patch', 'profile_device', 'profile_attached_synth', 'probe_patch_params',
+    'refresh_patch_sample', 'render_patch_sample', 'get_patch_sample', 'start_recording', 'stop_recording',
+]);
+const DESCRIBE_TOOL = { name: 'describe_tool', description: 'Full description and input schema of any tool by name, including the advanced tools left out of this list.', inputSchema: obj({ name: { type: 'string' } }, ['name']) };
+
+function compactTool(tool) {
+    const shrink = value => {
+        if (Array.isArray(value)) return value.map(shrink);
+        if (!value || typeof value !== 'object') return value;
+        const out = {};
+        for (const [key, inner] of Object.entries(value)) {
+            if (key === 'title' || (key === 'additionalProperties' && inner === false) || (key === 'required' && Array.isArray(inner) && !inner.length)) continue;
+            out[key] = key === 'description' && typeof inner === 'string' ? shortDescription(inner) : shrink(inner);
+        }
+        return out;
+    };
+    return shrink(tool);
+}
+function shortDescription(text) {
+    if (text === DEVICE.description) return 'Output (see list_devices)';
+    if (text === CHANNEL.description) return 'MIDI channel; default: the device\'s';
+    return text;
+}
+
 class ToolError extends Error {}
 
 export function createMcpServer(ctx) {
@@ -346,6 +375,11 @@ export function createMcpServer(ctx) {
             if (!info) throw new ToolError(`"${output.name}" has no catalog entry for preset ${number}`);
             ctx.presetInfoChanged?.(file, number, info);
             return { device: output.name, preset: number, ...info };
+        },
+        async describe_tool({ name }) {
+            const tool = (await allTools()).find(t => t.name === name);
+            if (!tool) throw new ToolError(`unknown tool "${name}"`);
+            return tool;
         },
         async select_preset({ device, preset, channel }) {
             const output = resolve(device);
@@ -638,6 +672,12 @@ export function createMcpServer(ctx) {
         },
     };
 
+    async function allTools() {
+        const own = new Set(TOOLS.map(t => t.name));
+        const forwarded = ctx.upstream ? (await ctx.upstream.listTools()).filter(t => !own.has(t.name)) : [];
+        return [...TOOLS, ...forwarded];
+    }
+
     async function callTool(name, args) {
         const handler = handlers[name];
         if (!handler && ctx.upstream?.has(name)) return ctx.upstream.callTool(name, args);
@@ -650,7 +690,7 @@ export function createMcpServer(ctx) {
         }
     }
 
-    async function handleMessage(message) {
+    async function handleMessage(message, options = {}) {
         if (!message || message.jsonrpc !== '2.0' || typeof message.method !== 'string') {
             return { jsonrpc: '2.0', id: message?.id ?? null, error: { code: -32600, message: 'Invalid Request' } };
         }
@@ -663,14 +703,14 @@ export function createMcpServer(ctx) {
                     protocolVersion: SUPPORTED_PROTOCOLS.includes(requested) ? requested : SUPPORTED_PROTOCOLS[0],
                     capabilities: { tools: { listChanged: false } },
                     serverInfo: SERVER_INFO,
-                    instructions: 'Control MIDI instruments connected to the midirouter: list_devices, then get_device_params / list_presets to choose sounds, select_preset and set_parameter(s) to apply them; devices with nrpnControls (PreenFM2) expose every patch parameter through get_device_nrpn_params / set_nrpn_parameters (from_init builds a sound from scratch) and read_nrpn_patch (what the synth is playing). DAW tools record and play clips; daw_create_session builds and saves a whole session (sounds per synth and channel, tracks, melodies) in one call. All MIDI goes through the router.',
+                    instructions: 'Control MIDI instruments connected to the midirouter: list_devices, then get_device_params / list_presets to choose sounds, select_preset and set_parameter(s) to apply them; devices with nrpnControls (PreenFM2) expose every patch parameter through get_device_nrpn_params / set_nrpn_parameters (from_init builds a sound from scratch) and read_nrpn_patch (what the synth is playing). DAW tools record and play clips; daw_create_session builds and saves a whole session (sounds per synth and channel, tracks, melodies) in one call. All MIDI goes through the router.' + (options.compact ? ` Not listed, but callable (schema: describe_tool): ${[...ADVANCED_TOOLS].join(', ')}.` : ''),
                 });
             }
             case 'ping': return reply({});
             case 'tools/list': {
-                const own = new Set(TOOLS.map(t => t.name));
-                const forwarded = ctx.upstream ? (await ctx.upstream.listTools()).filter(t => !own.has(t.name)) : [];
-                return reply({ tools: [...TOOLS, ...forwarded] });
+                const tools = await allTools();
+                if (!options.compact) return reply({ tools });
+                return reply({ tools: [...tools.filter(t => !ADVANCED_TOOLS.has(t.name)).map(compactTool), compactTool(DESCRIBE_TOOL)] });
             }
             case 'tools/call': return reply(await callTool(message.params?.name, message.params?.arguments));
             default: return { jsonrpc: '2.0', id: message.id, error: { code: -32601, message: `Method not found: ${message.method}` } };
@@ -678,15 +718,15 @@ export function createMcpServer(ctx) {
     }
 
     // Returns { status, body } for a parsed or raw JSON-RPC POST body.
-    async function handlePost(raw) {
+    async function handlePost(raw, options = {}) {
         let payload;
         try { payload = typeof raw === 'string' ? JSON.parse(raw) : raw; }
         catch { return { status: 400, body: { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } } }; }
         if (Array.isArray(payload)) {
-            const replies = (await Promise.all(payload.map(handleMessage))).filter(Boolean);
+            const replies = (await Promise.all(payload.map(message => handleMessage(message, options)))).filter(Boolean);
             return replies.length ? { status: 200, body: replies } : { status: 202 };
         }
-        const reply = await handleMessage(payload);
+        const reply = await handleMessage(payload, options);
         return reply ? { status: 200, body: reply } : { status: 202 };
     }
 

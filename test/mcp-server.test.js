@@ -348,3 +348,18 @@ test('favourites are kept in learned/, not in the shipped catalog', async () => 
     assert.equal(shipped(), before);
     assert.ok(!before.includes('"favorite"'));
 });
+
+test('compact profile lists fewer, smaller tools and describe_tool still gives any definition', async () => {
+    const { server } = setup();
+    const list = async options => (await server.handlePost({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, options)).body.result.tools;
+    const full = await list(), compact = await list({ compact: true });
+    assert.ok(!compact.some(t => t.name === 'calibrate_latency') && full.some(t => t.name === 'calibrate_latency'));
+    assert.ok(compact.some(t => t.name === 'describe_tool') && !full.some(t => t.name === 'describe_tool'));
+    assert.ok(JSON.stringify(compact).length < JSON.stringify(full).length * 0.7);
+    assert.ok(!JSON.stringify(compact).includes('additionalProperties":false'));
+    const init = (await server.handlePost({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }, { compact: true })).body.result;
+    assert.match(init.instructions, /calibrate_latency/);
+    const call = (name, args) => server.handlePost({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: args } }).then(r => r.body.result);
+    assert.equal(JSON.parse((await call('describe_tool', { name: 'calibrate_latency' })).content[0].text).name, 'calibrate_latency');
+    assert.ok((await call('describe_tool', { name: 'nope' })).isError);
+});
