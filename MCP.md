@@ -40,7 +40,7 @@ through the router, the router converts them to the same number.
 Typical flow to build and play a session: `daw_reset` → `daw_set_layout` → `select_preset` / `set_parameters` per synth and channel
 → `daw_set_track_channel` per track
 → `daw_set_clip` per track and slot (give `device` so the clip uses its channel) → `daw_set_tempo` → `daw_transport play`
-→ optionally `daw_set_song` per track to play its clips in an order, round and round (0-based slots, e.g. `[0, 1, 1, 2]`; the page shows clip numbers from 1)
+→ optionally `daw_set_song` per track to play its clips in an order, round and round (0-based slots, e.g. `[0, 1, 1, 2]`; the page shows clip numbers from 01)
 → `daw_trigger_pad` for each clip → `daw_sessions save`.
 | `panic` | All notes off |
 

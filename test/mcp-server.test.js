@@ -369,7 +369,7 @@ test('daw_set_song checks the clips and sends the order to the DAW', async () =>
     state.tracks = [{ clips: [{ notes: 4 }, { notes: 2 }, { notes: 0 }] }];
     const ok = await call('daw_set_song', { track: 0, steps: [0, 1, 1] });
     assert.deepEqual(daw.at(-1), { type: 'daw_set_song', trackIdx: 0, steps: [0, 1, 1], play: true });
-    assert.equal(ok.data.page, '1 > 2 > 2');
+    assert.equal(ok.data.page, '01 > 02 > 02');
     await call('daw_set_song', { track: 0, steps: [0], play: false });
     assert.equal(daw.at(-1).play, false);
     assert.equal((await call('daw_set_song', { track: 0, steps: [] })).data.page, 'no song');

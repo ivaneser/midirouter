@@ -756,7 +756,8 @@ export class DAWUI {
                     const chip = document.createElement('span');
                     chip.className = 'song-step';
                     if (song.mode === 'play' && song.pos >= group.first && song.pos <= group.last) chip.classList.add('current');
-                    chip.textContent = group.count > 1 ? `${group.slot + 1}\u00d7${group.count}` : String(group.slot + 1);
+                    const number = String(group.slot + 1).padStart(2, '0');   // numbered like the clips: 01, 02
+                    chip.textContent = group.count > 1 ? `${number}\u00d7${group.count}` : number;
                     strip.appendChild(chip);
                 }
                 songStrip = strip;
