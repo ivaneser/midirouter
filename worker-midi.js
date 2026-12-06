@@ -2529,9 +2529,25 @@ class MIDIRouterWorker {
         if (!track) return;
         if (track.clips.length > 1) {
             const removed = Number.isInteger(slot) ? slot : track.clips.length - 1;
+            const playback = this._trackPlayTimers.get(trackIdx);
+            const keepsPlaying = !!playback && daw.clipState[trackIdx] >= 0 && daw.clipState[trackIdx] !== removed;
             if (daw.removeClip(trackIdx, removed) < 0) return;
-            this._stopTrackPlayback(trackIdx);
-            this._ledGlow.delete(trackIdx);
+            if (keepsPlaying) {
+                // Another clip was removed: the one that plays goes on without a break under its new number.
+                playback.slot = daw.clipState[trackIdx];
+                if (playback.nextClip) {
+                    if (playback.nextClip.slot === removed) {
+                        // The clip queued to play next is gone: the queued switch is cancelled with it.
+                        delete playback.nextClip;
+                        clearTimeout(playback.stopTimer);
+                        delete playback.stopTimer; delete playback.stopAtMs; delete playback.stopAtTick;
+                    } else if (playback.nextClip.slot > removed) playback.nextClip.slot -= 1;
+                }
+                this._ledGlow.set(trackIdx, { ...this._ledGlow.get(trackIdx), slot: playback.slot });
+            } else {
+                this._stopTrackPlayback(trackIdx);
+                this._ledGlow.delete(trackIdx);
+            }
             // Clips after the removed one moved up: every pad LED of the track is worked out again.
             for (const key of [...(this._padLedSent?.keys() ?? [])]) if (key.startsWith(`${trackIdx}:`)) this._padLedSent.delete(key);
             if (daw.recording?.track === trackIdx) this._armLed(trackIdx, daw.recording.slot);

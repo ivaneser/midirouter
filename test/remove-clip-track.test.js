@@ -55,7 +55,7 @@ test('removeTrack of the recording track stops the take; later recording index s
     assert.equal(daw.recording.track, 1);
 });
 
-test('removeClip drops the chosen clip, later clips move up and playback of the track is reset', () => {
+test('removeClip drops the chosen clip and later clips move up', () => {
     const daw = new DAWEngine({ trackCount: 2 });
     daw.addClip(0);
     const [a, b, c] = daw.tracks[0].clips;
@@ -63,7 +63,7 @@ test('removeClip drops the chosen clip, later clips move up and playback of the 
     assert.equal(daw.removeClip(0, 1), 1);
     assert.deepEqual(daw.tracks[0].clips, [a, c]);
     assert.notEqual(daw.tracks[0].clips[1], b);
-    assert.equal(daw.clipState[0], -1);
+    assert.equal(daw.clipState[0], 1);   // the playing clip is still the same clip
     assert.equal(daw.removeClip(0, 5), -1);
     assert.equal(daw.removeClip(0, 0), 0);
     assert.equal(daw.removeClip(0, 0), -1);   // the only clip stays
@@ -75,4 +75,16 @@ test('removeClip keeps a take on a later clip pointing at the same clip', () => 
     daw.recording = { track: 0, slot: 2 };
     daw.removeClip(0, 0);
     assert.equal(daw.recording.slot, 1);
+});
+
+test('removeClip leaves a playing clip playing unless it is the removed one', () => {
+    const daw = new DAWEngine({ trackCount: 2 });
+    daw.addClip(0); daw.addClip(0);
+    daw.clipState[0] = 1;
+    daw.removeClip(0, 3);
+    assert.equal(daw.clipState[0], 1);
+    daw.removeClip(0, 0);
+    assert.equal(daw.clipState[0], 0);
+    daw.removeClip(0, 0);
+    assert.equal(daw.clipState[0], -1);
 });
