@@ -1,0 +1,102 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { MIDIRouterWorker } from '../worker-midi.js';
+import { DAWEngine } from '../daw.js';
+
+const note = { channel: 1, note: 60, velocity: 80, start: 0, dur: 1 };
+
+function dawWithClips(count = 4) {
+    const daw = new DAWEngine({ trackCount: 1 });
+    while (daw.tracks[0].clips.length < count) daw.addClip(0);
+    daw.tracks[0].clips.forEach(clip => { clip.notes = [{ ...note }]; });
+    return daw;
+}
+
+function setup(song, playing = 0) {
+    const now = performance.now();
+    const playback = { slot: playing, originMs: now - 500, loopBeats: 4, msPerBeat: 500, audioOffsetMs: 0 };
+    const worker = Object.create(MIDIRouterWorker.prototype);
+    worker._trackPlayTimers = new Map([[0, playback]]);
+    worker._broadcastState = () => {};
+    worker.audioOffsetMs = 0;
+    worker.daw = dawWithClips();
+    worker.daw.clipState[0] = playing;
+    Object.assign(worker.daw.tracks[0].song, song);
+    return { worker, playback, daw: worker.daw, song: worker.daw.tracks[0].song };
+}
+
+test('while a song is being filled a press adds the clip instead of launching it', () => {
+    const { worker, song, daw } = setup({ mode: 'fill' });
+    assert.equal(worker._triggerPad(0, 2, performance.now()).action, 'song-step');
+    worker._triggerPad(0, 0, performance.now());
+    worker._triggerPad(0, 2, performance.now());
+    assert.deepEqual(song.steps, [2, 0, 2]);
+    assert.equal(daw.clipState[0], 0, 'nothing was launched');
+    daw.tracks[0].clips[1].notes = [];
+    worker._triggerPad(0, 1, performance.now());
+    assert.deepEqual(song.steps, [2, 0, 2], 'an empty clip is not added');
+});
+
+test('a playing song queues the next step at the end of the clip and follows its order round and round', () => {
+    const { worker, playback, song } = setup({ mode: 'play', steps: [0, 2, 2], pos: 0 });
+    worker._queueSongStep(0, playback);
+    try {
+        assert.deepEqual(playback.nextClip, { slot: 2, song: true, songPos: 1 });
+        assert.ok(playback.stopAtMs > performance.now() - 1);
+        let launched;
+        worker._stopTrackPlayback = () => worker._trackPlayTimers.delete(0);
+        worker._triggerPad = (...args) => { launched = args; };
+        worker._finishClipStop(0, playback);
+        assert.equal(song.pos, 1);
+        assert.deepEqual(launched.slice(0, 2), [0, 2]);
+    } finally { clearTimeout(playback.stopTimer); }
+});
+
+test('a one-clip song keeps looping and a hand press leaves the song, keeping the order', () => {
+    const one = setup({ mode: 'play', steps: [0], pos: 0 });
+    one.worker._queueSongStep(0, one.playback);
+    assert.equal(one.playback.nextClip, undefined);
+
+    const { worker, playback, song } = setup({ mode: 'play', steps: [0, 3], pos: 0 });
+    worker._queueSongStep(0, playback);
+    assert.equal(playback.nextClip.song, true);
+    worker._triggerPad(0, 1, performance.now());
+    try {
+        assert.equal(song.mode, 'off');
+        assert.deepEqual(song.steps, [0, 3]);
+        assert.equal(playback.nextClip.slot, 1, 'the clip pressed is queued, not the song step');
+        assert.equal(playback.nextClip.song, undefined);
+    } finally { clearTimeout(playback.stopTimer); }
+});
+
+test('Song button cycles off -> fill -> off when empty, and clear forgets the order', () => {
+    const { worker, song } = setup({});
+    worker._songAction(0, 'toggle');
+    assert.equal(song.mode, 'fill');
+    worker._songAction(0, 'toggle');
+    assert.equal(song.mode, 'off');
+    song.steps = [1, 2]; song.mode = 'play';
+    worker._songAction(0, 'toggle');
+    assert.equal(song.mode, 'off');
+    assert.deepEqual(song.steps, [1, 2]);
+    worker._songAction(0, 'clear');
+    assert.deepEqual(song.steps, []);
+});
+
+test('removing a clip drops its steps and renumbers the others; a song is saved and restored', () => {
+    const daw = dawWithClips(4);
+    daw.tracks[0].song.steps = [0, 2, 3, 2];
+    daw.tracks[0].song.mode = 'play';
+    daw.removeClip(0, 2);
+    assert.deepEqual(daw.tracks[0].song.steps, [0, 2]);
+    const data = JSON.parse(JSON.stringify(daw.toData()));
+    assert.deepEqual(data.tracks[0].song, [0, 2]);
+    const other = new DAWEngine({ trackCount: 1 });
+    other.loadData(data);
+    assert.deepEqual(other.tracks[0].song.steps, [0, 2]);
+    assert.equal(other.tracks[0].song.mode, 'off');
+    assert.deepEqual(other.getState().tracks[0].song, { steps: [0, 2], mode: 'off', pos: 0 });
+    daw.removeClip(0, 2); daw.removeClip(0, 0);   // the clips of the last steps go: no song left
+    assert.deepEqual(daw.tracks[0].song.steps, []);
+    assert.equal(daw.tracks[0].song.mode, 'off');
+});

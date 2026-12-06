@@ -973,6 +973,10 @@ function startServer() {
                         router.worker.postMessage({ type: 'daw_add_track' });
                         break;
 
+                    case 'daw-song':
+                        router.worker.postMessage({ type: 'daw_song', trackIdx: message.trackIdx, action: message.action === 'clear' ? 'clear' : 'toggle' });
+                        break;
+
                     case 'daw-remove-clip':
                         router.worker.postMessage({ type: 'daw_remove_clip', trackIdx: message.trackIdx, slot: Number.isInteger(message.slot) ? message.slot : undefined });
                         break;

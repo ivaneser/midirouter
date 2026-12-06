@@ -2,7 +2,7 @@
 import midi from '@julusian/midi';
 import { DeviceCatalog } from './device-catalog.js';
 import { parentPort } from 'worker_threads';
-import { DAWEngine, loopBridgedNotes, noteOn, noteOff } from './daw.js';
+import { DAWEngine, MAX_SONG_STEPS, loopBridgedNotes, noteOn, noteOff } from './daw.js';
 import { portIndex, PortRecord } from './port-index.js';
 import { ChannelFilter, VelocityFilter, MessageTypeFilter } from './filters.js';
 import { CCMapper } from './cc-mapper.js';
@@ -776,6 +776,7 @@ class MIDIRouterWorker {
             clip.notes.forEach((note, index) => { if (bridged.has(note)) playback.noteEvents[index].bridged = true; });
             playback.pendingNoteOffs = new Map();
             this._trackPlayTimers.set(trackIdx, playback);
+            this._queueSongStep(trackIdx, playback);
             this._tickExternalClipPlayback(currentTick);
             return;
         }
@@ -793,6 +794,7 @@ class MIDIRouterWorker {
         this._scheduleClipNotes(playback, clip, trackIdx);
 
         this._trackPlayTimers.set(trackIdx, playback);
+        this._queueSongStep(trackIdx, playback);
     }
 
     // Schedule every note of the clip against the playback's origin and tempo. `from` is a time
@@ -946,12 +948,74 @@ class MIDIRouterWorker {
         if (this._trackPlayTimers.get(trackIdx) !== playback) return;
         this.daw.clipState[trackIdx] = -1;
         const next = playback.nextClip;
+        const song = this.daw.tracks?.[trackIdx]?.song;
+        if (next?.song && song?.mode === 'play') song.pos = next.songPos;
         this._stopTrackPlayback(trackIdx);
         if (next) {
             this._triggerPad(trackIdx, next.slot, playback.stopAtMs ?? performance.now(), { boundarySwitch: true });
             return;
         }
         this._refreshPadLeds();
+        this._broadcastState();
+    }
+
+    // ---- Song: a track plays the clips of its order one after another, round and round ----
+
+    // The clip that plays is followed by the next step: queue the switch at the end of the clip. A
+    // one-clip song just keeps looping; steps whose clip has been emptied are skipped.
+    _queueSongStep(trackIdx, playback) {
+        const song = this.daw.tracks?.[trackIdx]?.song;
+        if (!song || song.mode !== 'play' || song.steps.length < 2 || song.steps[song.pos] !== playback.slot) return;
+        const clips = this.daw.tracks[trackIdx].clips;
+        for (let offset = 1; offset <= song.steps.length; offset++) {
+            const pos = (song.pos + offset) % song.steps.length;
+            if (clips[song.steps[pos]]?.notes.length > 0) {
+                playback.nextClip = { slot: song.steps[pos], song: true, songPos: pos };
+                this._queueClipStop(trackIdx, performance.now());
+                return;
+            }
+        }
+    }
+
+    // The song stops following its order; the clip that plays now keeps looping.
+    _leaveSong(trackIdx) {
+        const song = this.daw.tracks[trackIdx]?.song;
+        if (!song) return;
+        song.mode = 'off';
+        const playback = this._trackPlayTimers.get(trackIdx);
+        if (playback?.nextClip?.song) {
+            delete playback.nextClip;
+            clearTimeout(playback.stopTimer);
+            delete playback.stopTimer; delete playback.stopAtMs; delete playback.stopAtTick;
+        }
+    }
+
+    // The "Song" button: off -> fill (empty order) or play (an order is kept); fill -> play; play -> off.
+    // "clear" (the cross after the order) forgets the order.
+    _songAction(trackIdx, action) {
+        const song = this.daw.tracks[trackIdx]?.song;
+        if (!song) return;
+        if (action === 'clear') {
+            this._leaveSong(trackIdx);
+            song.steps = [];
+            song.pos = 0;
+        } else if (song.mode === 'play') {
+            this._leaveSong(trackIdx);
+        } else if (song.steps.length) {
+            song.mode = 'play';
+            song.pos = 0;
+            const first = song.steps[0];
+            const playback = this._trackPlayTimers.get(trackIdx);
+            if (playback && this.daw.clipState[trackIdx] === first) {
+                this._queueSongStep(trackIdx, playback);
+            } else {
+                this._triggerPad(trackIdx, first, performance.now(), { fromSong: true });
+                const queued = this._trackPlayTimers.get(trackIdx)?.nextClip;
+                if (queued?.slot === first) Object.assign(queued, { song: true, songPos: 0 });
+            }
+        } else {
+            song.mode = song.mode === 'fill' ? 'off' : 'fill';
+        }
         this._broadcastState();
     }
 
@@ -1404,12 +1468,23 @@ class MIDIRouterWorker {
         return true;
     }
 
-    _triggerPad(trackIdx, slot, now, { countIn = false, boundarySwitch = false } = {}) {
+    _triggerPad(trackIdx, slot, now, { countIn = false, boundarySwitch = false, fromSong = false } = {}) {
         // During an active count-in, ignore pad presses (except stop via transport).
         if (this.daw._countInRunning) {
             return { action: 'count-in', track: trackIdx, slot };
         }
 
+        // Song: while the order is being filled a press adds the clip to it; a press by hand while the song
+        // plays leaves the song (the order is kept).
+        const song = this.daw.tracks?.[trackIdx]?.song;
+        if (song && !boundarySwitch && !fromSong) {
+            if (song.mode === 'fill') {
+                if (this.daw.tracks[trackIdx].clips[slot]?.notes.length > 0 && song.steps.length < MAX_SONG_STEPS) song.steps.push(slot);
+                this._broadcastState();
+                return { action: 'song-step', track: trackIdx, slot };
+            }
+            if (song.mode === 'play') this._leaveSong(trackIdx);
+        }
         // A repeated press requests a stop at the next bar, keeping any held
         // notes recordable until the musical boundary is reached.
         if (this.daw.recording?.track === trackIdx && this.daw.recording?.slot === slot
@@ -2441,6 +2516,9 @@ class MIDIRouterWorker {
                 daw.addTrack();
                 this._broadcastState();
                 break;
+            case 'daw_song':
+                if (Number.isInteger(msg.trackIdx)) this._songAction(msg.trackIdx, msg.action);
+                break;
             case 'daw_remove_clip':
                 if (Number.isInteger(msg.trackIdx)) {
                     this._removeClipOrTrack(msg.trackIdx, msg.slot);
@@ -2544,7 +2622,15 @@ class MIDIRouterWorker {
                     } else if (playback.nextClip.slot > removed) playback.nextClip.slot -= 1;
                 }
                 this._ledGlow.set(trackIdx, { ...this._ledGlow.get(trackIdx), slot: playback.slot });
+                if (track.song?.mode === 'play' && (!playback.nextClip || playback.nextClip.song)) {
+                    // The order changed: the switch that was queued from it is worked out again.
+                    delete playback.nextClip;
+                    clearTimeout(playback.stopTimer);
+                    delete playback.stopTimer; delete playback.stopAtMs; delete playback.stopAtTick;
+                    this._queueSongStep(trackIdx, playback);
+                }
             } else {
+                if (track.song?.mode === 'play') track.song.mode = 'off';   // the clip of the song that played is gone
                 this._stopTrackPlayback(trackIdx);
                 this._ledGlow.delete(trackIdx);
             }

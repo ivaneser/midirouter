@@ -733,6 +733,44 @@ export class DAWUI {
             }
             block.appendChild(label);
 
+            // Song order under the track label: 1 > 3x2 > 2, the playing step lit, and a cross that forgets it.
+            const song = ch.song || { steps: [], mode: 'off', pos: 0 };
+            if (song.steps.length || song.mode === 'fill') {
+                const strip = document.createElement('div');
+                strip.className = `track-song song-${song.mode}`;
+                if (!song.steps.length) {
+                    const hint = document.createElement('span');
+                    hint.className = 'song-hint';
+                    hint.textContent = 'Tap clips to add';
+                    strip.appendChild(hint);
+                }
+                // Neighbouring repeats of one clip are shown once with a count.
+                const groups = [];
+                song.steps.forEach((slotNumber, pos) => {
+                    const last = groups.at(-1);
+                    if (last && last.slot === slotNumber) { last.count += 1; last.last = pos; }
+                    else groups.push({ slot: slotNumber, count: 1, first: pos, last: pos });
+                });
+                for (const group of groups) {
+                    const chip = document.createElement('span');
+                    chip.className = 'song-step';
+                    if (song.mode === 'play' && song.pos >= group.first && song.pos <= group.last) chip.classList.add('current');
+                    chip.textContent = group.count > 1 ? `${group.slot + 1}\u00d7${group.count}` : String(group.slot + 1);
+                    strip.appendChild(chip);
+                }
+                if (song.steps.length) {
+                    const clear = document.createElement('button');
+                    clear.type = 'button';
+                    clear.className = 'song-clear';
+                    clear.textContent = '\u00d7';
+                    clear.title = `Track ${t + 1} - Clear the song order`;
+                    clear.setAttribute('aria-label', clear.title);
+                    clear.addEventListener('click', () => this._send({ type: 'daw-song', trackIdx: t, action: 'clear' }));
+                    strip.appendChild(clear);
+                }
+                block.appendChild(strip);
+            }
+
             // Clip slots (vertical column under the track label)
             const clipCount = Array.isArray(ch.clips) ? ch.clips.length : this.dawState.slotsPerTrack;
             for (let s = 0; s < clipCount; s++) {
@@ -833,6 +871,18 @@ export class DAWUI {
                 this._send({ type: 'daw-add-clip', trackIdx: t });
             });
             addRow.appendChild(addClipBtn);
+
+            // "Song": off -> fill the order by tapping clips -> play it round and round -> off
+            const songBtn = document.createElement('button');
+            songBtn.type = 'button';
+            songBtn.className = `btn-song song-${song.mode}`;
+            songBtn.textContent = song.mode === 'fill' ? 'Done' : 'Song';
+            songBtn.title = song.mode === 'fill' ? `Track ${t + 1} - Finish the song and play it`
+                : song.mode === 'play' ? `Track ${t + 1} - Stop following the song`
+                : song.steps.length ? `Track ${t + 1} - Play the song` : `Track ${t + 1} - Make a song: tap clips in the order to play them`;
+            songBtn.disabled = song.mode === 'off' && !song.steps.length && !(ch.clips || []).some(clip => clip?.notes > 0);
+            songBtn.addEventListener('click', () => this._send({ type: 'daw-song', trackIdx: t, action: 'toggle' }));
+            addRow.appendChild(songBtn);
 
             block.appendChild(addRow);
 

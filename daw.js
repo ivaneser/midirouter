@@ -49,6 +49,8 @@ function loopBridgedNotes(notes, loopBeats, tolerance = 0.06) {
     }));
 }
 
+export const MAX_SONG_STEPS = 64;
+
 class DAWEngine {
     constructor(opts = {}) {
         this.tempo = opts.tempo || 120;          // BPM
@@ -148,7 +150,11 @@ class DAWEngine {
             clips: this._makeClips(),
             armed: false,
             muted: false,
-            soloed: false
+            soloed: false,
+            // Song: the order in which the track plays its clips, over and over. mode: 'off' (clips are
+            // launched by hand), 'fill' (a press on a clip adds it to the order) or 'play'; pos is the step
+            // that plays now.
+            song: { steps: [], mode: 'off', pos: 0 },
         };
     }
 
@@ -602,8 +608,18 @@ class DAWEngine {
         this._resetStaleClipState();
     }
 
+    // Steps of a song that point to clips that no longer exist are dropped.
+    _pruneSong(track) {
+        const song = track?.song;
+        if (!song) return;
+        song.steps = song.steps.filter(slot => slot < track.clips.length);
+        if (!song.steps.length) { song.mode = 'off'; song.pos = 0; }
+        else if (song.pos >= song.steps.length) song.pos = 0;
+    }
+
     // Clear playing state for clips that no longer exist.
     _resetStaleClipState() {
+        for (const track of this.tracks) this._pruneSong(track);
         for (let i = 0; i < this.clipState.length; i++) {
             const track = this.tracks[i];
             if (!track || this.clipState[i] >= track.clips.length) {
@@ -635,7 +651,18 @@ class DAWEngine {
         if (this.clipState[trackIdx] === slot) this.clipState[trackIdx] = -1;
         else if (this.clipState[trackIdx] > slot) this.clipState[trackIdx] -= 1;
         track.clips.splice(slot, 1);
+        this._songClipRemoved(track, slot);
         return slot;
+    }
+
+    // The steps of a song that played the removed clip go; the others follow their clips' new numbers.
+    _songClipRemoved(track, slot) {
+        const song = track.song;
+        if (!song) return;
+        const before = song.steps.slice(0, song.pos).filter(step => step !== slot).length;
+        song.steps = song.steps.filter(step => step !== slot).map(step => (step > slot ? step - 1 : step));
+        if (!song.steps.length) { song.mode = 'off'; song.pos = 0; }
+        else song.pos = Math.min(before, song.steps.length - 1);
     }
 
     // Drop the track's last clip (see removeClip).
@@ -1337,6 +1364,7 @@ class DAWEngine {
             armed: t.armed,
             muted: t.muted,
             soloed: t.soloed,
+            song: { steps: [...t.song.steps], mode: t.song.mode, pos: t.song.pos },
         }));
         return {
             tempo: this.tempo,
@@ -1391,6 +1419,7 @@ class DAWEngine {
                 armed: t.armed,
                 muted: t.muted,
                 soloed: t.soloed,
+                ...(t.song.steps.length ? { song: [...t.song.steps] } : {}),
                 clips: t.clips.map((c) => ({
                     length: c.length,
                     phase: c.phase || 0,
@@ -1451,6 +1480,7 @@ class DAWEngine {
             track.armed = !!td.armed;
             track.muted = !!td.muted;
             track.soloed = !!td.soloed;
+            track.song = { steps: [], mode: 'off', pos: 0 };
             // The saved track defines its own clip count.
             track.clips = this._makeClips(Math.max(1, Math.min(MAX_SLOTS_PER_TRACK, td.clips.length)));
             const savedChannel = Number.isInteger(td.channel) && td.channel >= 1 && td.channel <= 16
@@ -1471,6 +1501,9 @@ class DAWEngine {
                 clip.length = this._snapToBars(Number.isFinite(cd.length) ? cd.length : 0);
                 clip.phase = Number.isFinite(cd.phase) ? ((cd.phase % Math.max(1, this.loopLenBeats)) + Math.max(1, this.loopLenBeats)) % Math.max(1, this.loopLenBeats) : 0;
             });
+            if (Array.isArray(td.song)) {
+                track.song.steps = td.song.filter(step => Number.isInteger(step) && track.clips[step]?.notes.length > 0).slice(0, MAX_SONG_STEPS);
+            }
             const firstNote = track.clips.flatMap((clip) => clip.notes)[0];
             track.channel = savedChannel;
             track.channelAssigned = typeof td.channelAssigned === 'boolean'
