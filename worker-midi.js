@@ -2443,7 +2443,7 @@ class MIDIRouterWorker {
                 break;
             case 'daw_remove_clip':
                 if (Number.isInteger(msg.trackIdx)) {
-                    this._removeLastClipOrTrack(msg.trackIdx);
+                    this._removeClipOrTrack(msg.trackIdx, msg.slot);
                     this._broadcastState();
                 }
                 break;
@@ -2521,19 +2521,21 @@ class MIDIRouterWorker {
         }
     }
 
-    // "-" under a track: remove its last clip; when that is the only clip,
-    // remove the whole track instead.
-    _removeLastClipOrTrack(trackIdx) {
+    // The "x" on a clip removes that clip (the last one when no slot is given); when it is the track's only
+    // clip, the whole track goes instead.
+    _removeClipOrTrack(trackIdx, slot) {
         const daw = this.daw;
         const track = daw.tracks[trackIdx];
         if (!track) return;
         if (track.clips.length > 1) {
-            const slot = track.clips.length - 1;
+            const removed = Number.isInteger(slot) ? slot : track.clips.length - 1;
+            if (daw.removeClip(trackIdx, removed) < 0) return;
             this._stopTrackPlayback(trackIdx);
             this._ledGlow.delete(trackIdx);
-            daw.removeLastClip(trackIdx);
-            this._padLedSent?.delete(`${trackIdx}:${slot}`);
-            this._refreshPadLeds(trackIdx, slot);
+            // Clips after the removed one moved up: every pad LED of the track is worked out again.
+            for (const key of [...(this._padLedSent?.keys() ?? [])]) if (key.startsWith(`${trackIdx}:`)) this._padLedSent.delete(key);
+            if (daw.recording?.track === trackIdx) this._armLed(trackIdx, daw.recording.slot);
+            this._refreshPadLeds();
             return;
         }
         if (daw.tracks.length <= 1) return;   // keep at least one track

@@ -974,7 +974,7 @@ function startServer() {
                         break;
 
                     case 'daw-remove-clip':
-                        router.worker.postMessage({ type: 'daw_remove_clip', trackIdx: message.trackIdx });
+                        router.worker.postMessage({ type: 'daw_remove_clip', trackIdx: message.trackIdx, slot: Number.isInteger(message.slot) ? message.slot : undefined });
                         break;
 
                     case 'select-preset':

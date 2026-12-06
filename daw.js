@@ -621,19 +621,25 @@ class DAWEngine {
         return track.clips.length - 1;
     }
 
-    // "-" next to "+" under a track: drop the track's last clip. Returns the removed
-    // slot index, or -1 when the track is missing or has only one clip (the caller
-    // then removes the whole track with removeTrack()).
+    // The "x" on a clip: drop that clip; later clips move up one place. Returns the removed slot index, or -1
+    // when the track or clip is missing or it is the track's only clip (the caller then removes the whole
+    // track with removeTrack()). Playback of the track is reset: the caller restarts what should play.
+    removeClip(trackIdx, slot) {
+        const track = this.tracks[trackIdx];
+        if (!track || track.clips.length <= 1 || !Number.isInteger(slot) || slot < 0 || slot >= track.clips.length) return -1;
+        if (this.recording && this.recording.track === trackIdx) {
+            if (this.recording.slot === slot) this._stopRecording();
+            else if (this.recording.slot > slot) this.recording.slot -= 1;
+        }
+        this.clipState[trackIdx] = -1;
+        track.clips.splice(slot, 1);
+        return slot;
+    }
+
+    // Drop the track's last clip (see removeClip).
     removeLastClip(trackIdx) {
         const track = this.tracks[trackIdx];
-        if (!track || track.clips.length <= 1) return -1;
-        const slot = track.clips.length - 1;
-        if (this.recording && this.recording.track === trackIdx && this.recording.slot === slot) {
-            this._stopRecording();
-        }
-        if (this.clipState[trackIdx] === slot) this.clipState[trackIdx] = -1;
-        track.clips.pop();
-        return slot;
+        return track ? this.removeClip(trackIdx, track.clips.length - 1) : -1;
     }
 
     // Remove a whole track (and its clips). Later tracks shift down by one.

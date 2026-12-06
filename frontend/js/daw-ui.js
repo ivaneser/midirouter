@@ -37,6 +37,7 @@ export class DAWUI {
         const cell = target => target?.closest?.('.session-slot[data-track]');
         grid.addEventListener('pointerdown', (e) => {
             const slot = cell(e.target);
+            if (e.target.classList?.contains('clip-remove')) return;
             if (!slot || (e.button !== undefined && e.button !== 0)) return;
             const t = Number(slot.dataset.track);
             const s = Number(slot.dataset.slot);
@@ -773,6 +774,24 @@ export class DAWUI {
                 clipStatus.className = 'clip-status';
                 clipStatus.textContent = stateLabel;
                 slot.appendChild(clipNumber);
+                // "x" in the top right corner: remove this clip (on a track's only clip: the whole track)
+                const onlyClip = clipCount <= 1;
+                const onlyTrack = this.dawState.tracks.length <= 1;
+                const remove = document.createElement('span');
+                remove.className = 'clip-remove';
+                remove.setAttribute('role', 'button');
+                remove.textContent = '\u00d7';
+                const removeTitle = !onlyClip ? `Track ${t + 1} - Remove clip ${s + 1}`
+                    : (onlyTrack ? 'Keep at least one track' : `Track ${t + 1} - Remove track`);
+                remove.title = removeTitle;
+                remove.setAttribute('aria-label', removeTitle);
+                if (onlyClip && onlyTrack) remove.classList.add('disabled');
+                remove.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    if (!remove.classList.contains('disabled')) this._send({ type: 'daw-remove-clip', trackIdx: t, slot: s });
+                });
+                slot.appendChild(remove);
                 slot.appendChild(clipStatus);
                 if (isActive && !isPending) {
                     const progress = document.createElement('span');
@@ -815,19 +834,6 @@ export class DAWUI {
             });
             addRow.appendChild(addClipBtn);
 
-            // "-" next to "+": remove the last clip; on a track's only clip, remove the whole track
-            const removeClipBtn = document.createElement('button');
-            removeClipBtn.className = 'btn-remove-clip';
-            removeClipBtn.textContent = '-';
-            const onlyTrack = this.dawState.tracks.length <= 1;
-            removeClipBtn.disabled = clipCount <= 1 && onlyTrack;
-            removeClipBtn.title = clipCount > 1
-                ? `Track ${t + 1} - Remove last clip`
-                : (onlyTrack ? 'Keep at least one track' : `Track ${t + 1} - Remove track`);
-            removeClipBtn.addEventListener('click', () => {
-                this._send({ type: 'daw-remove-clip', trackIdx: t });
-            });
-            addRow.appendChild(removeClipBtn);
             block.appendChild(addRow);
 
             grid.appendChild(block);

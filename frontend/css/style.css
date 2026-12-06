@@ -504,3 +504,9 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .calibration-status.stale { color: var(--amber); }
 .calibration-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 6px 0; }
 .calibration-row .transport-label { margin: 0; }
+
+/* "x" in the top right corner of a clip: removes the clip */
+.clip-remove { position: absolute; top: 2px; right: 2px; width: 26px; height: 26px; display: flex; align-items: center; justify-content: center; border-radius: 6px; font-size: 1.25rem; line-height: 1; color: #9fb2c1; cursor: pointer; z-index: 2; }
+.clip-remove:hover { background: #ffffff1f; color: #ffb3b9; }
+.clip-remove.disabled { opacity: .3; cursor: not-allowed; }
+.clip-remove.disabled:hover { background: none; color: #9fb2c1; }
