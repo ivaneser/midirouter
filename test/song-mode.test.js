@@ -229,3 +229,24 @@ test('pause keeps the clips and their beat, play carries on from the same beat',
         assert.equal(daw.paused, false);
     } finally { stopTimers(worker._trackPlayTimers.get(0) || {}); daw.stopTransport(); }
 });
+
+test('a note that ends where the same note starts again does not silence the next one', async () => {
+    const worker = Object.create(MIDIRouterWorker.prototype);
+    const sent = [];
+    worker._sendToSynthOutputs = m => sent.push([...m].join(','));
+    const timers = [];
+    const playback = { originMs: performance.now(), loopBeats: 8, msPerBeat: 1000, audioOffsetMs: 0, timeouts: new Set(), active: new Map(), noteOnTimers: new Set() };
+    // Timers are collected and run by hand, off first, then on: the order that used to silence the second note.
+    playback.schedule = (fn, delay) => { timers.push({ fn, delay }); };
+    worker._scheduleClipNotes(playback, { notes: [
+        { channel: 1, note: 60, velocity: 90, start: 0, dur: 1 },
+        { channel: 1, note: 60, velocity: 90, start: 1, dur: 1 },
+    ] }, 0);
+    const on1 = timers.shift(), on2 = timers.shift();
+    on1.fn();                  // first note on (schedules its off at beat 1)
+    on2.fn();                  // second note on at beat 1 ...
+    const off1 = timers.find(t => t.delay > 900 && t.delay < 1100);
+    sent.length = 0;
+    off1.fn();                 // ... and only then the first note's off arrives late
+    assert.deepEqual(sent, [], 'the late off of the first note is not sent: it would end the second');
+});

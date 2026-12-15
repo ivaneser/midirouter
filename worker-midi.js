@@ -880,8 +880,13 @@ class MIDIRouterWorker {
                     return;
                 }
                 playback.active.set(key, (playback.active.get(key) || 0) + 1);
+                // A note that ends where the same note starts again: timers of the same millisecond fire in any order,
+                // and an off that came after the next on would silence it. Only the newest on of a key may end it.
+                const generations = playback.generations ??= new Map();
+                const generation = (generations.get(key) || 0) + 1;
+                generations.set(key, generation);
                 schedule(() => {
-                    this._sendToSynthOutputs(noteOff(channel - 1, note.note));
+                    if (generations.get(key) === generation) this._sendToSynthOutputs(noteOff(channel - 1, note.note));
                     const count = playback.active.get(key) || 0;
                     if (count <= 1) playback.active.delete(key);
                     else playback.active.set(key, count - 1);
