@@ -14,6 +14,22 @@ export class PianoRoll {
         this.channel.addEventListener('change', () => { this.selectedClip = null; this.update(this.state); });
         this.clip.addEventListener('change', () => { this.selectedClip = null; this.render(); });
         this.section.addEventListener('toggle', () => this.render());
+        // Horizontal zoom in pixels per beat: a long clip scrolls sideways instead of being squeezed into the width.
+        this.zoom = Math.max(4, Math.min(160, Number(localStorage.getItem('piano-roll-zoom')) || 28));
+        const view = document.getElementById('piano-roll-view');
+        const rescale = factor => {
+            const centre = view.scrollLeft + view.clientWidth / 2;
+            const beat = this.beatAtX ? this.beatAtX(centre) : 0;
+            this.zoom = Math.max(4, Math.min(160, this.zoom * factor));
+            localStorage.setItem('piano-roll-zoom', String(this.zoom));
+            this.keepBeat = beat;
+            this.render();
+        };
+        document.getElementById('piano-roll-zoom-in')?.addEventListener('click', () => rescale(1.4));
+        document.getElementById('piano-roll-zoom-out')?.addEventListener('click', () => rescale(1 / 1.4));
+        this.follow = document.getElementById('piano-roll-follow');
+        // Scrolling by hand pauses the playhead following for a few seconds.
+        for (const type of ['wheel', 'touchstart', 'pointerdown']) view.addEventListener(type, () => { this.pauseFollowUntil = performance.now() + 4000; }, { passive: true });
         this.rootSelect = document.getElementById('piano-roll-root');
         this.scaleSelect = document.getElementById('piano-roll-scale');
         if (this.rootSelect && this.scaleSelect) {
@@ -75,6 +91,9 @@ export class PianoRoll {
         this.noteRects = [];
         const view = document.getElementById('piano-roll-view');
         const status = document.getElementById('piano-roll-status');
+        // The roll is redrawn on every state message: the scroll position is kept for the same clip.
+        const clipKey = this.clip.value;
+        const scrolled = this.renderedKey === clipKey ? { left: view.scrollLeft, top: view.scrollTop } : { left: 0, top: view.scrollTop };
         view.replaceChildren();
         const clip = this.clips?.find(c => c.key === this.clip.value);
         const keep = this.selectedKey;
@@ -94,9 +113,14 @@ export class PianoRoll {
             high = Math.min(127, high + Math.floor(extra / 2));
         }
         const beats = Math.max(1, clip.length);
-        const width = 960, left = 52, row = 18, top = 26, height = top + (high - low + 1) * row;
+        const left = 52, row = 18, top = 26, height = top + (high - low + 1) * row;
+        // At least this.zoom pixels per beat: a short clip fills the width, a long one scrolls sideways.
+        const available = Math.max(480, view.clientWidth || 960);
+        const width = Math.ceil(left + beats * Math.max(this.zoom, (available - left) / beats));
         const svg = document.createElementNS(NS, 'svg');
         svg.setAttribute('tabindex', '0');
+        svg.setAttribute('width', width);
+        svg.setAttribute('height', height);
         svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
         svg.setAttribute('aria-label', `${clip.label}, MIDI channel ${this.channel.value}, ${notes.length} notes, editable`);
         const add = (tag, attrs, text) => {
@@ -106,6 +130,19 @@ export class PianoRoll {
             svg.appendChild(el); return el;
         };
         const x = beat => left + beat / beats * (width - left);
+        // The note names stay at the left edge while the roll scrolls: they are a second svg, sticky.
+        const keys = document.createElementNS(NS, 'svg');
+        keys.setAttribute('class', 'piano-roll-keys');
+        keys.setAttribute('width', left);
+        keys.setAttribute('height', height);
+        keys.setAttribute('viewBox', `0 0 ${left} ${height}`);
+        keys.setAttribute('aria-hidden', 'true');
+        const addKey = (tag, attrs, text) => {
+            const el = document.createElementNS(NS, tag);
+            for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value);
+            if (text) el.textContent = text;
+            keys.appendChild(el); return el;
+        };
         for (let pitch = high; pitch >= low; pitch--) {
             const y = top + (high - pitch) * row;
             const allowed = isAllowed(pitch, this.root, this.scale);
@@ -114,10 +151,13 @@ export class PianoRoll {
             const dark = this.scale ? !allowed : [1, 3, 6, 8, 10].includes(pitch % 12);
             const fill = dark ? '#131b22' : '#202b34';
             add('rect', { x: 0, y, width, height: row, fill });
-            if (allowed && this.scale && (pitch - this.root) % 12 === 0) add('rect', { x: 0, y, width: left - 2, height: row, fill: '#a6d477', opacity: 0.25, 'pointer-events': 'none' });
-            add('text', { x: 5, y: y + 13, fill: allowed ? '#aab9c7' : '#5b6874', 'font-size': 11, 'pointer-events': 'none' }, noteName(pitch));
+            addKey('rect', { x: 0, y, width: left, height: row, fill });
+            if (allowed && this.scale && (pitch - this.root) % 12 === 0) addKey('rect', { x: 0, y, width: left - 2, height: row, fill: '#a6d477', opacity: 0.25 });
+            addKey('text', { x: 5, y: y + 13, fill: allowed ? '#aab9c7' : '#5b6874', 'font-size': 11 }, noteName(pitch));
         }
-        const step = Math.max(1, Math.ceil(beats / 64));
+        addKey('rect', { x: 0, y: 0, width: left, height: top, fill: '#131b22' });
+        // A beat line as often as it can be read: every beat when zoomed in, fewer when zoomed out.
+        const step = Math.max(1, Math.ceil(14 / ((width - left) / beats)));
         for (let beat = 0; beat <= beats; beat += step) {
             add('line', { x1: x(beat), x2: x(beat), y1: top, y2: height, stroke: '#3a4853' });
             add('text', { x: x(beat) + 3, y: 17, fill: '#aab9c7', 'font-size': 11 }, String(beat + 1));
@@ -145,7 +185,15 @@ export class PianoRoll {
         });
         this.playhead = add('line', { x1: left, x2: left, y1: 0, y2: height, stroke: '#ffb967', 'stroke-width': 2, 'pointer-events': 'none', visibility: 'hidden' });
         this.beatToX = x;
-        view.appendChild(svg);
+        this.beatAtX = px => (px - left) / (width - left) * beats;
+        const wrap = document.createElement('div');
+        wrap.className = 'piano-roll-wrap';
+        wrap.append(keys, svg);
+        view.appendChild(wrap);
+        this.renderedKey = clipKey;
+        view.scrollTop = scrolled.top;
+        view.scrollLeft = this.keepBeat != null ? Math.max(0, x(this.keepBeat) - view.clientWidth / 2) : scrolled.left;
+        this.keepBeat = null;
         this.updateProgress(this.positions || []);
     }
 
@@ -290,8 +338,15 @@ export class PianoRoll {
         const beat = active ? Math.max(0, Math.min(1, progress.progress)) * clip.length : 0;
         this.playhead.setAttribute('visibility', active ? 'visible' : 'hidden');
         if (active) {
-            this.playhead.setAttribute('x1', this.beatToX(beat));
-            this.playhead.setAttribute('x2', this.beatToX(beat));
+            const px = this.beatToX(beat);
+            this.playhead.setAttribute('x1', px);
+            this.playhead.setAttribute('x2', px);
+            // A long clip scrolls so the playhead stays in view (not while the user has just scrolled or drags a note).
+            const view = document.getElementById('piano-roll-view');
+            if (view && this.follow?.checked && !this.drag && performance.now() > (this.pauseFollowUntil || 0)) {
+                const visibleFrom = view.scrollLeft + 52, visibleTo = view.scrollLeft + view.clientWidth - 40;
+                if (px < visibleFrom || px > visibleTo) view.scrollLeft = Math.max(0, px - view.clientWidth * 0.25);
+            }
         }
         for (const { rect, note } of this.noteRects) {
             const sounding = active && beat >= note.start && beat < note.start + note.dur;

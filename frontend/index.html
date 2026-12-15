@@ -78,6 +78,8 @@
                     <label>Clip <select id="piano-roll-clip" aria-label="Piano roll clip"></select></label>
                     <label>Scale <select id="piano-roll-scale" aria-label="Scale"></select></label>
                     <label>Root <select id="piano-roll-root" aria-label="Scale root note"></select></label>
+                    <label>Zoom <button type="button" id="piano-roll-zoom-out" aria-label="Zoom out" title="Zoom out">&minus;</button><button type="button" id="piano-roll-zoom-in" aria-label="Zoom in" title="Zoom in">+</button></label>
+                    <label><input type="checkbox" id="piano-roll-follow" checked> Follow playhead</label>
                 </div>
                 <output id="piano-roll-position" class="piano-roll-position" aria-label="Piano roll playback position">Stopped</output>
                 <div id="piano-roll-view" class="piano-roll-view"></div>
@@ -282,10 +284,17 @@
                     <li><strong>+ after the last track</strong> — adds a track. Limits: 16 tracks, 16 clips per track.</li>
                 </ul>
 
+                <h4>🎼 Piano roll</h4>
+                <ul>
+                    <li>Pick the MIDI channel and the clip; click empty space to add a note, drag a note to move it, drag its right edge to resize, double-click (or select and press Delete) to remove it. Scale and Root fit notes to a scale.</li>
+                    <li><strong>Long clips scroll sideways</strong> — scroll with the trackpad, wheel or finger; the note names stay at the left. <strong>Zoom − / +</strong> sets how wide a beat is (kept between visits).</li>
+                    <li><strong>Follow playhead</strong> — the roll scrolls to keep the playing position in view; scrolling by hand pauses it for a few seconds. Turn it off to stay where you are.</li>
+                </ul>
+
                 <h4>🎛️ Transport</h4>
                 <ul>
-                    <li><strong>▶ Play</strong> — starts the transport: MIDI clock, metronome and playing clips. Press again to stop.</li>
-                    <li><strong>⏹ Stop</strong> — stops all playback.</li>
+                    <li><strong>▶ Play</strong> — starts the transport: MIDI clock, metronome and playing clips. Clips and songs queued while stopped all start together at that moment. Press again to stop.</li>
+                    <li><strong>⏹ Stop</strong> — stops all playback. Songs that were playing go back to their first step and wait, queued, for the next Play.</li>
                     <li><strong>Post-record</strong> — what a take does when it stops. <em>Play</em>: loops. <em>Overdub</em>: loops and each press records a new layer.</li>
                     <li><strong>Metro</strong> — toggles the click; the dropdown sets beats per bar. <strong>Tap</strong> — tap tempo.</li>
                     <li><strong>Reset</strong> — clears all clips, clears track channel assignments, restores the default tracks and clips per track, and sets Post-record to Play.</li>
@@ -293,7 +302,7 @@
 
                 <h4>💾 Sessions</h4>
                 <ul>
-                    <li><strong>Save</strong> — saves all clips, notes, BPM and mode to <code>sessions/&lt;name&gt;.json</code>.</li>
+                    <li><strong>Save</strong> — saves all clips, notes, songs, BPM and mode to <code>sessions/&lt;name&gt;.json</code>.</li>
                     <li><strong>Load</strong> — lists saved sessions to load or delete. The header shows the 3 sessions last loaded or saved, for quick load; the loaded one is green.</li>
                     <li>Routing presets (Routing → Save / 📂 Load) store routing only and are separate from sessions.</li>
                 </ul>
