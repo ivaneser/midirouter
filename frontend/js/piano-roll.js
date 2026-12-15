@@ -13,7 +13,7 @@ export class PianoRoll {
         for (let n = 1; n <= 16; n++) this.channel.add(new Option(`Ch ${n}`, String(n)));
         this.channel.addEventListener('change', () => { this.selectedClip = null; this.update(this.state); });
         this.clip.addEventListener('change', () => { this.selectedClip = null; this.render(); });
-        this.section.addEventListener('toggle', () => this.render());
+        this.section.addEventListener('toggle', () => { if (this.section.open) this.update(this.state); });
         // Horizontal zoom in pixels per beat: a long clip scrolls sideways instead of being squeezed into the width.
         this.zoom = Math.max(4, Math.min(160, Number(localStorage.getItem('piano-roll-zoom')) || 28));
         const view = document.getElementById('piano-roll-view');
@@ -63,6 +63,7 @@ export class PianoRoll {
         if (this.drag) return; // a state broadcast must not redraw under the user's pointer
         this.positions = state?.playing === false ? [] : state?.clipProgress || [];
         if (!this.section || !state) return;
+        if (!this.section.open) return;   // folded: nothing is computed or drawn until it is opened (the state is kept)
         if (this.scaleSelect && state.scaleId !== undefined) {
             this.scaleSelect.value = state.scaleId || '';
             this.rootSelect.value = String(state.scaleRoot ?? 0);
