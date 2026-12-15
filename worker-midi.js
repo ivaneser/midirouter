@@ -49,7 +49,7 @@ class MIDIRouterWorker {
         this.daw._onProgress = (beat, progress, cues = {}) => {
             if (parentPort) parentPort?.postMessage({
                 type: 'daw_progress',
-                payload: { beat, progress, loopLenBeats: this.daw.loopLenBeats, ...cues,
+                payload: { beat, progress, loopLenBeats: this.daw.loopLenBeats, ...cues, paused: !!this._pausedClips && !this.daw.playing,
                     clipProgress: this._clipPlaybackProgress() },
             });
         };
@@ -1698,7 +1698,7 @@ class MIDIRouterWorker {
             if (playback.externalClock || playback.originMs == null || !(playback.msPerBeat > 0)) continue;
             const beat = (now - playback.originMs - (playback.audioOffsetMs || 0)) / playback.msPerBeat;
             const at = ((beat % playback.loopBeats) + playback.loopBeats) % playback.loopBeats;
-            saved.push({ trackIdx, slot: playback.slot, beat: at, nextClip: playback.nextClip && !playback.nextClip.song ? playback.nextClip : null });
+            saved.push({ trackIdx, slot: playback.slot, beat: at, progress: at / playback.loopBeats, nextClip: playback.nextClip && !playback.nextClip.song ? playback.nextClip : null });
         }
         this._pausedClips = saved;
         this._stopAllClipPlayback();
@@ -2832,7 +2832,8 @@ class MIDIRouterWorker {
     }
 
     _clipPlaybackProgress(now = performance.now()) {
-        if (!this.daw.playing) return [];
+        // Paused: every clip shows the beat it stopped at (periodMs 0: the page does not move it on).
+        if (!this.daw.playing) return (this._pausedClips || []).map(c => ({ trackIdx: c.trackIdx, slot: c.slot, progress: c.progress, periodMs: 0 }));
         const result = [];
         for (const [trackIdx, playback] of this._trackPlayTimers || []) {
             if (this.daw.clipState[trackIdx] !== playback.slot) continue;

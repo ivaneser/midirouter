@@ -275,7 +275,7 @@ function handleMessage(msg) {
     if (msg.type === 'daw_state' && msg.payload?.deviceControls) deviceManager.updateDeviceControls(msg.payload.deviceControls, msg.payload.deviceControlsRev);
     if (msg.type === 'daw_state' && msg.payload?.deviceNrpns) deviceManager.updateDeviceNrpns(msg.payload.deviceNrpns);
     if (msg.type === 'daw_state' && msg.payload?.devicePresets) deviceManager.updateDevicePresets(msg.payload.devicePresets);
-    if (msg.type === 'daw_progress') pianoRoll.updateProgress(msg.payload?.playing === false ? [] : msg.payload?.clipProgress || []);
+    if (msg.type === 'daw_progress') pianoRoll.updateProgress(msg.payload?.playing === false && !msg.payload.paused ? [] : msg.payload?.clipProgress || [], !!msg.payload?.paused);
     switch (msg.type) {
         case 'system-stats':
             showSystemStats(msg.stats);

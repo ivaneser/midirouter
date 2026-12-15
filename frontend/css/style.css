@@ -313,6 +313,8 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 /* Playback position uses each clip's own loop length and playback origin. */
 .session-slot { position: relative; overflow: hidden; }
 .clip-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: #0c180d99; pointer-events: none; border-radius: 0 0 7px 7px; }
+.clip-progress.paused .clip-progress-fill { background: #ffcf80; }
+#btn-play.paused { color: #ffcf80; border-color: #ffcf80; }
 .clip-progress-fill { display: block; width: 100%; height: 100%; background: #d1f5a8; transform: scaleX(0); transform-origin: left center; transition: transform 50ms linear; }
 .session-slot.overdub .clip-progress-fill { background: #ffd4a6; }
 .synth-widget { grid-column: 1 / -1; max-width: 360px; padding: 10px; background: #141b21; border: 1px solid var(--line); border-radius: 10px; }

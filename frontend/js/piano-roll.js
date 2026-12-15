@@ -61,7 +61,8 @@ export class PianoRoll {
     update(state) {
         this.state = state;
         if (this.drag) return; // a state broadcast must not redraw under the user's pointer
-        this.positions = state?.playing === false ? [] : state?.clipProgress || [];
+        this.paused = !!state?.paused;
+        this.positions = state?.playing === false && !state?.paused ? [] : state?.clipProgress || [];
         if (!this.section || !state) return;
         if (!this.section.open) return;   // folded: nothing is computed or drawn until it is opened (the state is kept)
         if (this.scaleSelect && state.scaleId !== undefined) {
@@ -345,8 +346,9 @@ export class PianoRoll {
         });
     }
 
-    updateProgress(positions) {
+    updateProgress(positions, paused = this.paused) {
         this.positions = positions;
+        this.paused = paused;
         if (!this.section?.open || !this.playhead) return;
         const clip = this.clips?.find(c => c.key === this.clip.value);
         const progress = positions.find(p => `${p.trackIdx}:${p.slot}` === clip?.key);
@@ -367,11 +369,11 @@ export class PianoRoll {
             }
         }
         for (const { rect, note } of this.noteRects) {
-            const sounding = active && beat >= note.start && beat < note.start + note.dur;
+            const sounding = active && !this.paused && beat >= note.start && beat < note.start + note.dur;
             rect.setAttribute('fill', sounding ? '#ffcf80' : '#a6d477');
             rect.setAttribute('stroke', sounding ? '#fff1d2' : this.selected === note ? '#ffffff' : 'none');
         }
         const position = document.getElementById('piano-roll-position');
-        if (position) position.textContent = active ? `${beat.toFixed(2)} / ${clip.length} beats` : 'Stopped';
+        if (position) position.textContent = active ? `${this.paused ? 'Paused · ' : ''}${beat.toFixed(2)} / ${clip.length} beats` : 'Stopped';
     }
 }

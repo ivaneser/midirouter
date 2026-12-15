@@ -216,6 +216,9 @@ test('pause keeps the clips and their beat, play carries on from the same beat',
         assert.equal(daw.playing, false);
         assert.equal(worker._trackPlayTimers.size, 0, 'the clip stopped');
         assert.equal(daw.clipState[0], 0, 'but stays chosen');
+        const frozen = worker._clipPlaybackProgress();
+        assert.equal(frozen.length, 1, 'the progress mark stays');
+        assert.ok(Math.abs(frozen[0].progress - 0.5) < 0.03 && frozen[0].periodMs === 0, 'frozen at half of the clip');
         assert.ok(Math.abs(worker._pausedClips[0].beat - 2) < 0.1, `paused at beat ${worker._pausedClips[0].beat}`);
         worker._pausedClips[0].beat = 1;   // as if it had stopped at beat 1
         daw.startTransport();

@@ -423,7 +423,9 @@ export class DAWUI {
             this._flashPad(msg.payload);
         } else if (msg.type === 'daw_progress') {
             this._updateTransportCue(msg.payload);
-            const positions = msg.payload?.playing === false ? [] : msg.payload?.clipProgress || [];
+            const stopped = msg.payload?.playing === false && !msg.payload.paused;   // a pause keeps the marks where they stopped
+            const positions = stopped ? [] : msg.payload?.clipProgress || [];
+            this._paused = !!msg.payload?.paused;
             if (this.dawState) this.dawState.clipProgress = positions;
             this._updateClipProgress(positions);
         } else if (msg.type === 'daw_visual_event') {
@@ -539,7 +541,8 @@ export class DAWUI {
         const playBtn = document.getElementById('btn-play');
         if (playBtn) {
             const playing = !!this.dawState?.playing;
-            playBtn.textContent = playing ? '⏸ Pause' : '▶ Play';
+            playBtn.textContent = playing ? '⏸ Pause' : this.dawState?.paused ? '▶ Play · Paused' : '▶ Play';
+            playBtn.classList.toggle('paused', !!this.dawState?.paused);
             playBtn.title = playing ? 'Stop where it is; Play carries on from here' : this.dawState?.paused ? 'Carry on from where it paused' : 'Start the queued clips together';
         }
     }
@@ -964,10 +967,12 @@ export class DAWUI {
             const key = `${track.dataset.track}:${track.dataset.slot}`;
             const position = lookup.get(key);
             bar.hidden = !Number.isFinite(position?.progress);
+            bar.classList?.toggle('paused', !!(this._paused ?? this.dawState?.paused));
             if (bar.hidden) { anim.delete(key); continue; }
             const fill = bar.querySelector('.clip-progress-fill');
             const sample = Math.max(0, Math.min(1, position.progress));
             const period = Number(position.periodMs);
+            if (!(period > 0)) anim.delete(key);   // frozen (paused): nothing moves it on
             const state = anim.get(key);
             let fraction = sample;
             if (period > 0) {
