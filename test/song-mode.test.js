@@ -116,3 +116,41 @@ test('MCP song: the order is set whole, empty clips and bad numbers are left out
     assert.deepEqual(song.steps, []);
     assert.equal(started, 1, 'an empty song does not start');
 });
+
+function stoppedWorker() {
+    const worker = Object.create(MIDIRouterWorker.prototype);
+    worker._trackPlayTimers = new Map();
+    worker._ledGlow = new Map();
+    worker._pendingClipStarts = new Map();
+    worker.daw = new DAWEngine({ trackCount: 3 });
+    worker.daw.tracks.forEach(track => track.clips.forEach(clip => { clip.notes = [{ ...note }]; }));
+    worker.started = [];
+    for (const name of ['_broadcastState', '_syncPadClock', '_refreshPadLeds', '_clearStaleRecordingFeedback', '_emitVisualEvent', '_stopTrackPlayback', '_cancelPendingStart']) worker[name] = () => {};
+    worker._startTrackPlayback = (trackIdx, slot, now, options) => worker.started.push([trackIdx, slot, options?.immediate]);
+    return worker;
+}
+
+test('while the transport is stopped a clip is only queued and Play starts every queued clip together', () => {
+    const worker = stoppedWorker();
+    worker._triggerPad(0, 1, performance.now());
+    worker._triggerPad(2, 0, performance.now());
+    assert.deepEqual(worker.started, [], 'nothing sounds before Play');
+    assert.deepEqual([...worker.daw.clipState], [1, -1, 0]);
+    worker._triggerPad(2, 0, performance.now());   // pressing a queued clip again takes it out
+    assert.equal(worker.daw.clipState[2], -1);
+    worker._triggerPad(2, 1, performance.now());
+    worker._startQueuedClips();
+    assert.deepEqual(worker.started, [[0, 1, true], [2, 1, true]]);
+});
+
+test('a song made while stopped waits for Play', () => {
+    const worker = stoppedWorker();
+    const song = worker.daw.tracks[0].song;
+    song.steps = [1, 0];
+    worker._songAction(0, 'toggle');
+    assert.equal(song.mode, 'play');
+    assert.equal(worker.daw.clipState[0], 1);
+    assert.deepEqual(worker.started, []);
+    worker._startQueuedClips();
+    assert.deepEqual(worker.started, [[0, 1, true]]);
+});

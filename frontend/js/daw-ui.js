@@ -783,8 +783,11 @@ export class DAWUI {
                 const isPending = isRecording && !!this.dawState?.countInPending;
                 // A new overdub layer being recorded -> orange (the initial take stays red).
                 const isOverdubActive = isRecording && this.dawState?.recording?.mode === 'overdub';
-                const isActive = ch.playing && s === ch.activeSlot;
-                if (isPending) {
+                const isQueued = !!ch.queued && s === ch.activeSlot;   // chosen while stopped: starts with Play
+                const isActive = ch.playing && !ch.queued && s === ch.activeSlot;
+                if (isQueued && !isRecording) {
+                    cls += ' queued';
+                } else if (isPending) {
                     cls += ' pending';
                 } else if (isOverdubActive) {
                     cls += ' overdub';
@@ -796,7 +799,7 @@ export class DAWUI {
                     cls += ' idle';
                 }
                 slot.className = cls;
-                const stateLabel = ch.pendingSlot === s ? 'Queued' : isPending ? 'Count-in' : isOverdubActive ? 'Overdub' : isRecording ? 'Recording' : isActive ? (ch.stopPending ? 'Stopping' : 'Playing') : clip?.notes > 0 ? 'Ready' : 'Empty';
+                const stateLabel = isQueued && !isRecording ? 'Queued' : ch.pendingSlot === s ? 'Queued' : isPending ? 'Count-in' : isOverdubActive ? 'Overdub' : isRecording ? 'Recording' : isActive ? (ch.stopPending ? 'Stopping' : 'Playing') : clip?.notes > 0 ? 'Ready' : 'Empty';
                 const clipNumber = document.createElement('span');
                 clipNumber.className = 'clip-number';
                 clipNumber.textContent = String(s + 1).padStart(2, '0');

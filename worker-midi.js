@@ -1555,6 +1555,11 @@ class MIDIRouterWorker {
             const hasNotes = this.daw.tracks?.[trackIdx]?.clips?.[slot]?.notes?.length > 0;
             if (result.action === 'record-stop' && !hasNotes) {
                 this._stopTrackPlayback(trackIdx);
+            } else if (result.action === 'play' && !this.daw.playing && !boundarySwitch && !this._externalClockActive) {
+                // Transport stopped (and no external clock running): the clip is only queued; Play starts every queued clip together.
+                this._cancelPendingStart(trackIdx);
+                this._stopTrackPlayback(trackIdx);
+                this._lastActivated = { trackIdx, slot };
             } else {
                 // A take that was just recorded plays at once from its own beat 0.
                 // A manual launch of a stored clip waits for the next bar line, not the end of the whole loop.
@@ -1613,6 +1618,17 @@ class MIDIRouterWorker {
         this._broadcastState();
         if (visualEvent) this._emitVisualEvent(visualEvent);
         return result;
+    }
+
+    // Play: every clip queued while the transport was stopped starts now, all from their beat 0 together.
+    _startQueuedClips() {
+        const gridNow = this.daw._pressTime(performance.now());
+        this.daw.tracks.forEach((track, trackIdx) => {
+            const slot = this.daw.clipState[trackIdx];
+            if (slot < 0 || this._trackPlayTimers.has(trackIdx) || this._pendingClipStarts?.has(trackIdx)) return;
+            if (this.daw.recording?.track === trackIdx) return;
+            this._startTrackPlayback(trackIdx, slot, gridNow, { immediate: true });
+        });
     }
 
     _emitVisualEvent(event) {
@@ -2435,15 +2451,18 @@ class MIDIRouterWorker {
                 daw.setMidiClock(false);
                 this._broadcastState();
                 break;
-            case 'daw_start_transport':
-                if (!this._transportPlaying) {
+            case 'daw_start_transport': {
+                const starting = !this._transportPlaying;
+                if (starting) {
                     daw.startTransport();
                     this._transportPlaying = true;
                 }
                 if (this._externalClockActive) this._externalTransportState = true;
+                if (starting) this._startQueuedClips();
                 this._syncPadClock();
                 this._broadcastState();
                 break;
+            }
             case 'daw_start_with_countin':
                 // "Rec" from stopped state: start transport immediately (no
                 // count-in). Pressing a pad then starts the take at the next bar.
@@ -2484,6 +2503,11 @@ class MIDIRouterWorker {
                 if (daw.recording) daw._stopRecording(daw._beatAt(performance.now()));
                 this._stopAllClipPlayback();
                 daw.clipState.fill(-1);
+                // A song that was playing waits for Play again, from its first step.
+                daw.tracks.forEach((track, trackIdx) => {
+                    if (track.song.mode === 'play' && track.song.steps.length) { daw.clipState[trackIdx] = track.song.steps[0]; track.song.pos = 0; }
+                    else if (track.song.mode === 'play') track.song.mode = 'off';
+                });
                 this._refreshPadLeds();
                 this._syncPadClock();
                 this._broadcastState();
@@ -2714,6 +2738,8 @@ class MIDIRouterWorker {
             const playback = this._trackPlayTimers.get(index);
             track.stopPending = playback?.stopAtMs != null || playback?.stopAtTick != null;
             track.pendingSlot = playback?.nextClip?.slot ?? null;
+            // Chosen while the transport is stopped: waits for Play.
+            track.queued = !this.daw.playing && this.daw.clipState[index] >= 0;
         });
         state.devicePresets = this._exportDevicePresets();
         state.deviceControls = [...(this._deviceControls?.values() || [])];
