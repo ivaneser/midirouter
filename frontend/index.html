@@ -58,7 +58,7 @@
                     <button id="metronome-toggle" class="btn metronome-button" title="Toggle metronome">♪ Metronome</button>
                 </div></details>
             </div>
-            <div class="grid-heading"><h3>Clips</h3><div class="clip-legend" aria-label="Clip states"><span class="legend-ready">Ready</span><span class="legend-play">Playing</span><span class="legend-record">Recording</span></div></div>
+            <div class="grid-heading"><h3>Clips</h3><div class="clip-legend" aria-label="Clip states"><span class="legend-ready">Ready</span><span class="legend-queued" title="Chosen while the transport is stopped: starts with Play, together with the other queued clips">Queued</span><span class="legend-play">Playing</span><span class="legend-record">Recording</span></div></div>
             <!-- Session Grid -->
             <div class="session-container">
                 <div id="session-grid" class="session-grid" aria-label="Session tracks"><p class="empty-state">Connect to your router to see tracks and clips.</p></div>
@@ -268,7 +268,7 @@
                 <h4>🎹 Clips (pads)</h4>
                 <ul>
                     <li><strong>Empty clip</strong> — press to record; press again to end the take. Recording on a track stops that track's playing clip.</li>
-                    <li><strong>Stopped clip</strong> — press to play it (Play mode), or to record a new layer on top (Overdub mode).</li>
+                    <li><strong>Stopped clip</strong> — press to play it (Play mode), or to record a new layer on top (Overdub mode). While the transport is stopped the clip only turns <strong>Queued</strong> (amber, dashed): it starts with Play, together with the other queued clips. Press a queued clip again to take it out.</li>
                     <li><strong>Playing clip</strong> — Play mode: press to stop it. Overdub mode: press to record a new layer; press again to end the layer and keep looping.</li>
                     <li><strong>Long-press (≈600 ms)</strong> a recorded clip — clears it.</li>
                     <li>Pads act on press only; releasing a pad never stops a clip or a take.</li>
@@ -277,7 +277,8 @@
                 <h4>🧱 Tracks & Clips</h4>
                 <ul>
                     <li><strong>+ under a track</strong> — adds an empty clip to that track.</li>
-                    <li><strong>- under a track</strong> — removes the track's last clip. On its only clip, removes the whole track. The last remaining track is kept.</li>
+                    <li><strong>× in a clip's corner</strong> — removes that clip; the playing clip goes on. On a track's only clip, removes the whole track. The last remaining track is kept.</li>
+                    <li><strong>Song</strong> (next to +) — press, tap the clips in the order to play them, press <em>Done</em>: the track plays that order round and round (clip numbers shown below the buttons). While the transport is stopped the song is Queued and starts with Play. Press Song again to stop following it, hold it to delete the song. Pressing a clip by hand leaves the song.</li>
                     <li><strong>+ after the last track</strong> — adds a track. Limits: 16 tracks, 16 clips per track.</li>
                 </ul>
 
