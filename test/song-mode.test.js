@@ -12,6 +12,12 @@ function dawWithClips(count = 4) {
     return daw;
 }
 
+function stopTimers(playback) {
+    clearTimeout(playback.stopTimer);
+    clearTimeout(playback.prepareTimer);
+    for (const timer of playback.prepared?.timeouts || []) clearTimeout(timer);
+}
+
 function setup(song, playing = 0) {
     const now = performance.now();
     const playback = { slot: playing, originMs: now - 500, loopBeats: 4, msPerBeat: 500, audioOffsetMs: 0 };
@@ -49,7 +55,7 @@ test('a playing song queues the next step at the end of the clip and follows its
         worker._finishClipStop(0, playback);
         assert.equal(song.pos, 1);
         assert.deepEqual(launched.slice(0, 2), [0, 2]);
-    } finally { clearTimeout(playback.stopTimer); }
+    } finally { stopTimers(playback); }
 });
 
 test('a one-clip song keeps looping and a hand press leaves the song, keeping the order', () => {
@@ -66,7 +72,7 @@ test('a one-clip song keeps looping and a hand press leaves the song, keeping th
         assert.deepEqual(song.steps, [0, 3]);
         assert.equal(playback.nextClip.slot, 1, 'the clip pressed is queued, not the song step');
         assert.equal(playback.nextClip.song, undefined);
-    } finally { clearTimeout(playback.stopTimer); }
+    } finally { stopTimers(playback); }
 });
 
 test('Song button cycles off -> fill -> off when empty, and clear forgets the order', () => {
@@ -153,4 +159,39 @@ test('a song made while stopped waits for Play', () => {
     assert.deepEqual(worker.started, []);
     worker._startQueuedClips();
     assert.deepEqual(worker.started, [[0, 1, true]]);
+});
+
+test('the next clip of a song is scheduled before the boundary and taken over at it', () => {
+    const { worker, playback } = setup({ mode: 'play', steps: [0, 2], pos: 0 });
+    Object.assign(playback, { timeouts: new Set(), active: new Map() });
+    worker._sendToSynthOutputs = () => {};
+    worker._ledGlow = new Map();
+    worker._refreshPadLeds = () => {};
+    worker._cancelPendingStart = () => {};
+    try {
+        worker._queueSongStep(0, playback);
+        assert.ok(playback.prepareTimer, 'the preparation is queued');
+        worker._prepareNext(0, playback);
+        const prepared = playback.prepared;
+        assert.equal(prepared.slot, 2);
+        assert.equal(prepared.originMs, playback.stopAtMs, 'beat 0 of the next clip is the boundary');
+        assert.ok(prepared.timeouts.size > 0, 'its notes are already scheduled');
+        worker._triggerPad = (trackIdx, slot) => { worker._startTrackPlayback(trackIdx, slot); };
+        worker._finishClipStop(0, playback);
+        assert.equal(worker._trackPlayTimers.get(0), prepared, 'the prepared playback plays on, nothing is rescheduled');
+        assert.equal(playback.prepared, null);
+        stopTimers(prepared);
+    } finally { stopTimers(playback); }
+});
+
+test('a prepared clip is dropped when the song is left', () => {
+    const { worker, playback } = setup({ mode: 'play', steps: [0, 2], pos: 0 });
+    worker._sendToSynthOutputs = () => {};
+    worker._queueSongStep(0, playback);
+    worker._prepareNext(0, playback);
+    const prepared = playback.prepared;
+    worker._leaveSong(0);
+    assert.equal(playback.prepared, null);
+    assert.equal(prepared.timeouts.size, 0, 'its timers are cleared');
+    stopTimers(playback);
 });

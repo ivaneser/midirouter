@@ -2,7 +2,7 @@
 import midi from '@julusian/midi';
 import { DeviceCatalog } from './device-catalog.js';
 import { parentPort } from 'worker_threads';
-import { DAWEngine, MAX_SONG_STEPS, loopBridgedNotes, noteOn, noteOff } from './daw.js';
+import { DAWEngine, MAX_SONG_STEPS, clipSignature, loopBridgedNotes, noteOn, noteOff } from './daw.js';
 import { portIndex, PortRecord } from './port-index.js';
 import { ChannelFilter, VelocityFilter, MessageTypeFilter } from './filters.js';
 import { CCMapper } from './cc-mapper.js';
@@ -730,6 +730,18 @@ class MIDIRouterWorker {
         const clip = this.daw.tracks[trackIdx].clips[slot];
         if (!clip || clip.notes.length === 0) return;
 
+        // The song's next clip was scheduled a little before the boundary: it only has to be taken over now.
+        const ready = this._preparedNext?.get(trackIdx);
+        this._preparedNext?.delete(trackIdx);
+        if (ready && ready.slot === slot && !this._externalClockActive && this._preparedFits(ready, clip)) {
+            this._ledGlow.set(trackIdx, { slot, state: 'playing' });
+            this._refreshPadLeds(trackIdx, slot);
+            this._trackPlayTimers.set(trackIdx, ready);
+            this._queueSongStep(trackIdx, ready);
+            return;
+        }
+        if (ready) this._dropPrepared(ready);
+
         const msPerBeat = this.daw._secondsPerBeat() * 1000;
         // Each clip loops on ITS OWN length (a whole number of bars), but stays
         // phase-synchronized with the shared transport cycle (tempo + tick grid).
@@ -795,6 +807,49 @@ class MIDIRouterWorker {
 
         this._trackPlayTimers.set(trackIdx, playback);
         this._queueSongStep(trackIdx, playback);
+    }
+
+    // ---- Seamless clip switches: the next clip of a song is scheduled shortly BEFORE the boundary ----
+
+    _preparedFits(playback, clip) {
+        return playback.msPerBeat === this.daw._secondsPerBeat() * 1000 && playback.audioOffsetMs === (this.audioOffsetMs || 0)
+            && playback.sig === clipSignature(clip) && playback.loopBeats === Math.max(1, Number(clip.length) || this.daw.loopLenBeats);
+    }
+
+    _dropPrepared(playback) {
+        if (!playback) return;
+        for (const timer of playback.timeouts) clearTimeout(timer);
+        playback.timeouts.clear();
+    }
+
+    // Builds the playback of clip `slot` that begins at the boundary `stopAtMs` of the playing clip: every note is
+    // scheduled now, so at the boundary nothing is left to compute.
+    _prepareNext(trackIdx, playback) {
+        playback.prepareTimer = null;
+        const next = playback.nextClip;
+        if (!next || this._trackPlayTimers.get(trackIdx) !== playback || playback.stopAtMs == null || playback.externalClock) return;
+        const clip = this.daw.tracks[trackIdx]?.clips[next.slot];
+        if (!clip || clip.notes.length === 0) return;
+        const msPerBeat = this.daw._secondsPerBeat() * 1000;
+        const loopBeats = Math.max(1, Number(clip.length) || this.daw.loopLenBeats);
+        const fresh = { slot: next.slot, interval: null, timeouts: new Set(), active: new Map(), noteOnTimers: new Set() };
+        fresh.schedule = (fn, delay, isNoteOn = false) => {
+            const timer = setTimeout(() => {
+                fresh.timeouts.delete(timer);
+                fresh.noteOnTimers.delete(timer);
+                fn();
+            }, Math.max(0, delay));
+            fresh.timeouts.add(timer);
+            if (isNoteOn) fresh.noteOnTimers.add(timer);
+        };
+        fresh.originMs = this.daw._pressTime(playback.stopAtMs);   // the same origin a boundary switch would get
+        fresh.audioOffsetMs = this.audioOffsetMs || 0;
+        fresh.loopBeats = loopBeats;
+        fresh.msPerBeat = msPerBeat;
+        fresh.sig = clipSignature(clip);
+        this._scheduleClipNotes(fresh, clip, trackIdx);
+        this._dropPrepared(playback.prepared);
+        playback.prepared = fresh;
     }
 
     // Schedule every note of the clip against the playback's origin and tempo. `from` is a time
@@ -950,13 +1005,16 @@ class MIDIRouterWorker {
         const next = playback.nextClip;
         const song = this.daw.tracks?.[trackIdx]?.song;
         if (next?.song && song?.mode === 'play') song.pos = next.songPos;
+        if (playback.prepared && next) (this._preparedNext ??= new Map()).set(trackIdx, playback.prepared);
+        else this._dropPrepared(playback.prepared);
+        playback.prepared = null;
         this._stopTrackPlayback(trackIdx);
         if (next) {
             this._triggerPad(trackIdx, next.slot, playback.stopAtMs ?? performance.now(), { boundarySwitch: true });
             return;
         }
         this._refreshPadLeds();
-        this._broadcastState();
+        this._broadcastStateLater();
     }
 
     // ---- Song: a track plays the clips of its order one after another, round and round ----
@@ -985,6 +1043,9 @@ class MIDIRouterWorker {
         const playback = this._trackPlayTimers.get(trackIdx);
         if (playback?.nextClip?.song) {
             delete playback.nextClip;
+            clearTimeout(playback.prepareTimer);
+            this._dropPrepared(playback.prepared);
+            playback.prepared = null;
             clearTimeout(playback.stopTimer);
             delete playback.stopTimer; delete playback.stopAtMs; delete playback.stopAtTick;
         }
@@ -1049,9 +1110,11 @@ class MIDIRouterWorker {
             const origin = playback.originMs + (playback.audioOffsetMs || 0);
             const length = playback.loopBeats * playback.msPerBeat;
             playback.stopAtMs = origin + Math.max(1, Math.floor((now - origin) / length) + 1) * length;
-            playback.stopTimer = setTimeout(() => this._finishClipStop(trackIdx, playback), Math.max(0, playback.stopAtMs - performance.now()));
+            // 2 ms early when a clip follows: the old notes are released before the new ones sound.
+            playback.stopTimer = setTimeout(() => this._finishClipStop(trackIdx, playback), Math.max(0, playback.stopAtMs - performance.now() - (playback.nextClip ? 2 : 0)));
+            if (playback.nextClip) playback.prepareTimer = setTimeout(() => this._prepareNext(trackIdx, playback), Math.max(0, playback.stopAtMs - performance.now() - 600));
         }
-        this._broadcastState();
+        this._broadcastStateLater();
     }
 
     _stopTrackPlayback(trackIdx) {
@@ -1059,6 +1122,9 @@ class MIDIRouterWorker {
         const playback = this._trackPlayTimers.get(trackIdx);
         if (playback) {
             clearTimeout(playback.stopTimer);
+            clearTimeout(playback.prepareTimer);
+            this._dropPrepared(playback.prepared);
+            playback.prepared = null;
             clearInterval(playback.interval);
             for (const timer of playback.timeouts) clearTimeout(timer);
             for (const key of new Set([...playback.active.keys(), ...(playback.held || [])])) {
@@ -1615,7 +1681,7 @@ class MIDIRouterWorker {
             console.warn(`[DAW] Invalid pad target track ${trackIdx}, slot ${slot}`);
         }
         this._syncPadClock();
-        this._broadcastState();
+        if (boundarySwitch) this._broadcastStateLater(); else this._broadcastState();
         if (visualEvent) this._emitVisualEvent(visualEvent);
         return result;
     }
@@ -2736,6 +2802,13 @@ class MIDIRouterWorker {
             result.push({ trackIdx, slot: playback.slot, progress: (elapsed % length) / length, periodMs });
         }
         return result;
+    }
+
+    // The page is not urgent: a state message after a clip switch waits a moment (and several switches share one), so the
+    // notes of every track are out first.
+    _broadcastStateLater() {
+        if (this._broadcastTimer) return;
+        this._broadcastTimer = setTimeout(() => { this._broadcastTimer = null; this._broadcastState(); }, 60);
     }
 
     // `full` sends every clip's note events; otherwise only the clips that changed since they were last sent

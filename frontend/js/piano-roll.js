@@ -22,7 +22,6 @@ export class PianoRoll {
             // While following, the zoom keeps the playing position in the middle, and following goes on at once.
             const following = this.follow?.checked && this.playingBeat != null;
             const beat = following ? this.playingBeat : this.beatAtX ? this.beatAtX(centre) : 0;
-            if (following) this.pauseFollowUntil = 0;
             this.zoom = Math.max(4, Math.min(160, this.zoom * factor));
             localStorage.setItem('piano-roll-zoom', String(this.zoom));
             this.keepBeat = beat;
@@ -31,8 +30,14 @@ export class PianoRoll {
         document.getElementById('piano-roll-zoom-in')?.addEventListener('click', () => rescale(1.4));
         document.getElementById('piano-roll-zoom-out')?.addEventListener('click', () => rescale(1 / 1.4));
         this.follow = document.getElementById('piano-roll-follow');
-        // Scrolling by hand pauses the playhead following for a few seconds.
-        for (const type of ['wheel', 'touchstart', 'pointerdown']) view.addEventListener(type, () => { this.pauseFollowUntil = performance.now() + 4000; }, { passive: true });
+        // Scrolling sideways by hand turns "Follow playhead" off; scrolling up and down does not.
+        // (A scroll that left the horizontal position where the roll put it is a vertical one.)
+        this.leftSet = 0;
+        view.addEventListener('scroll', () => {
+            if (Math.abs(view.scrollLeft - this.leftSet) > 2) { this.leftSet = view.scrollLeft; if (this.follow) this.follow.checked = false; }
+        }, { passive: true });
+        // Turned on again, the roll goes back to the playing position at once.
+        this.follow?.addEventListener('change', () => { if (this.follow.checked) this.updateProgress(this.positions || []); });
         this.rootSelect = document.getElementById('piano-roll-root');
         this.scaleSelect = document.getElementById('piano-roll-scale');
         if (this.rootSelect && this.scaleSelect) {
@@ -62,6 +67,12 @@ export class PianoRoll {
             this.scaleSelect.value = state.scaleId || '';
             this.rootSelect.value = String(state.scaleRoot ?? 0);
         }
+        // The roll shows the clip that plays on its track: when a song (or a press) switches the clip, it switches too.
+        const [shownTrack, shownSlot] = (this.selectedClip ? `${this.selectedClip.track}:${this.selectedClip.slot}` : this.clip.value || '').split(':').map(Number);
+        const active = state.tracks?.[shownTrack]?.activeSlot;
+        if (Number.isInteger(shownTrack) && this.lastActive?.[shownTrack] !== undefined && this.lastActive[shownTrack] !== active && active >= 0 && active !== shownSlot
+            && state.tracks[shownTrack].clips?.[active]?.notes > 0) this.selectedClip = { track: shownTrack, slot: active };
+        this.lastActive = (state.tracks || []).map(t => t.activeSlot);
         if (this.selectedClip && !state.tracks?.[this.selectedClip.track]?.clips?.[this.selectedClip.slot]) this.selectedClip = null;
         const requested = this.selectedClip;
         if (requested) {
@@ -197,6 +208,7 @@ export class PianoRoll {
         view.scrollTop = scrolled.top;
         view.scrollLeft = this.keepBeat != null ? Math.max(0, x(this.keepBeat) - view.clientWidth / 2) : scrolled.left;
         this.keepBeat = null;
+        this.leftSet = view.scrollLeft;
         this.updateProgress(this.positions || []);
     }
 
@@ -348,9 +360,9 @@ export class PianoRoll {
             // The marker runs to the middle of the view, then the clip scrolls under it, until the clip's end meets the
             // right edge; then the marker runs on to the end. (Not while the user has just scrolled or drags a note.)
             const view = document.getElementById('piano-roll-view');
-            if (view && this.follow?.checked && !this.drag && performance.now() > (this.pauseFollowUntil || 0)) {
+            if (view && this.follow?.checked && !this.drag) {
                 const target = Math.max(0, Math.min(px - view.clientWidth / 2, view.scrollWidth - view.clientWidth));
-                if (Math.abs(view.scrollLeft - target) >= 1) view.scrollLeft = target;
+                if (Math.abs(view.scrollLeft - target) >= 1) { view.scrollLeft = target; this.leftSet = view.scrollLeft; }
             }
         }
         for (const { rect, note } of this.noteRects) {
