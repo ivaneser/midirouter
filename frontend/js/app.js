@@ -251,7 +251,21 @@ function showAudioMonitor(state) {
     monitorButton.setAttribute('aria-pressed', String(audioMonitor));
 }
 
+// The router leaves the note events of unchanged clips out of a state message; they are kept here by clip.
+const clipEvents = new Map();
+function restoreClipEvents(state) {
+    let missing = false;
+    state.tracks?.forEach((track, t) => track.clips?.forEach((clip, s) => {
+        const key = `${t}:${s}`;
+        if (clip.events) clipEvents.set(key, { sig: clip.sig, events: clip.events });
+        else if (clipEvents.get(key)?.sig === clip.sig) clip.events = clipEvents.get(key).events;
+        else { clip.events = []; if (clip.notes > 0) missing = true; }
+    }));
+    if (missing && window.app?.ws?.readyState === 1) window.app.ws.send(JSON.stringify({ type: 'daw-get' }));
+}
+
 function handleMessage(msg) {
+    if (msg.type === 'daw_state' && msg.payload) restoreClipEvents(msg.payload);
     if (msg.type === 'time-sync') return handleTimeSync(msg);
     if (msg.type === 'audio-filter' && audioFilter) audioFilter.value = msg.level;
     if (msg.type === 'audio-quality' && audioQuality) audioQuality.value = msg.quality;

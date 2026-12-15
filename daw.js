@@ -51,6 +51,16 @@ function loopBridgedNotes(notes, loopBeats, tolerance = 0.06) {
 
 export const MAX_SONG_STEPS = 64;
 
+// A cheap fingerprint of a clip's notes and length: it changes when the clip does, so the note events are
+// sent to the pages only then and not with every state message.
+export function clipSignature(clip) {
+    let hash = (clip.notes.length * 31 + Math.round((clip.length || 0) * 100)) | 0;
+    for (const n of clip.notes) {
+        for (const v of [n.channel, n.note, n.velocity, Math.round(n.start * 1000), Math.round(n.dur * 1000)]) hash = (Math.imul(hash, 31) + (v | 0)) | 0;
+    }
+    return hash >>> 0;
+}
+
 class DAWEngine {
     constructor(opts = {}) {
         this.tempo = opts.tempo || 120;          // BPM
@@ -1353,12 +1363,16 @@ class DAWEngine {
         return this._currentBeat;
     }
 
-    getState() {
+    // `wantEvents(track, slot, sig)` says whether a clip's note events go into the state (default: all of them).
+    getState(wantEvents = () => true) {
         const tracks = this.tracks.map((t, i) => ({
             channel: t.channel,
             channelAssigned: t.channelAssigned,
             slotCount: t.clips.length,
-            clips: t.clips.map(c => ({ notes: c.notes.length, length: c.length, events: c.notes.map(n => ({ ...n })) })),
+            clips: t.clips.map((c, s) => {
+                const sig = clipSignature(c);
+                return { notes: c.notes.length, length: c.length, sig, ...(wantEvents(i, s, sig) ? { events: c.notes.map(n => ({ ...n })) } : {}) };
+            }),
             playing: this.clipState[i] >= 0,
             activeSlot: this.clipState[i],
             armed: t.armed,

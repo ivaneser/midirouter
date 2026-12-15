@@ -420,7 +420,9 @@ export function createMcpServer(ctx) {
         },
         panic() { ctx.panic(); return { ok: true }; },
         daw_get_state() {
-            const state = ctx.getDawState();
+            // The note events of every clip are for the piano roll; here the number of notes is enough.
+            const stripped = state => (state?.tracks ? { ...state, tracks: state.tracks.map(t => ({ ...t, clips: t.clips?.map(({ events, sig, ...clip }) => clip) })) } : state);
+            const state = stripped(ctx.getDawState());
             if (!state?.devicePresets) return state;
             return { ...state, devicePresets: state.devicePresets.map(({ target, channel, preset, presetName }) => ({
                 target, channel, preset,

@@ -1623,12 +1623,18 @@ class MIDIRouterWorker {
     // Play: every clip queued while the transport was stopped starts now, all from their beat 0 together.
     _startQueuedClips() {
         const gridNow = this.daw._pressTime(performance.now());
-        this.daw.tracks.forEach((track, trackIdx) => {
-            const slot = this.daw.clipState[trackIdx];
-            if (slot < 0 || this._trackPlayTimers.has(trackIdx) || this._pendingClipStarts?.has(trackIdx)) return;
-            if (this.daw.recording?.track === trackIdx) return;
-            this._startTrackPlayback(trackIdx, slot, gridNow, { immediate: true });
-        });
+        this._broadcastHeld = true;
+        try {
+            this.daw.tracks.forEach((track, trackIdx) => {
+                const slot = this.daw.clipState[trackIdx];
+                if (slot < 0 || this._trackPlayTimers.has(trackIdx) || this._pendingClipStarts?.has(trackIdx)) return;
+                if (this.daw.recording?.track === trackIdx) return;
+                this._startTrackPlayback(trackIdx, slot, gridNow, { immediate: true });
+            });
+        } finally {
+            this._broadcastHeld = false;
+            if (this._broadcastDirty) { this._broadcastDirty = false; this._broadcastState(); }
+        }
     }
 
     _emitVisualEvent(event) {
@@ -2227,7 +2233,7 @@ class MIDIRouterWorker {
 
             case 'daw_request_state':
                 // Send the current DAW state when the frontend requests it
-                this._broadcastState();
+                this._broadcastState(true);
                 break;
             case 'daw_set_tempo':
                 // daw.setTempo re-times the clips that are playing (see the wrapper in the constructor): no restart.
@@ -2360,7 +2366,7 @@ class MIDIRouterWorker {
                 break;
             // A client that has no state yet (the router restarted and nothing changed since) asks for it.
             case 'daw_state_request':
-                this._broadcastState();
+                this._broadcastState(true);
                 break;
             case 'daw_metronome_beats_per_measure':
                 if (msg.bpm != null) daw.setMetronomeBeatsPerMeasure(msg.bpm);
@@ -2732,8 +2738,17 @@ class MIDIRouterWorker {
         return result;
     }
 
-    _broadcastState() {
-        const state = this.daw.getState();
+    // `full` sends every clip's note events; otherwise only the clips that changed since they were last sent
+    // (a state message is sent at every start, stop and press, and the events of all clips are ~300 KB).
+    _broadcastState(full = false) {
+        // Several clips starting together send one message, after the last of them has been scheduled.
+        if (this._broadcastHeld) { this._broadcastDirty = true; return; }
+        const sent = this._sentClipSigs ??= new Map();
+        const state = this.daw.getState((t, s, sig) => {
+            if (!full && sent.get(`${t}:${s}`) === sig) return false;
+            sent.set(`${t}:${s}`, sig);
+            return true;
+        });
         state.tracks.forEach((track, index) => {
             const playback = this._trackPlayTimers.get(index);
             track.stopPending = playback?.stopAtMs != null || playback?.stopAtTick != null;

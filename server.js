@@ -158,8 +158,13 @@ class MIDIRouterWorker {
                 break;
 
             case 'daw_state':
-                this.dawState = msg.state;
                 this._broadcast({ type: 'daw_state', payload: msg.state });
+                // The message leaves out the note events of clips that did not change: keep them for new pages.
+                msg.state.tracks?.forEach((track, t) => track.clips?.forEach((clip, s) => {
+                    const before = this.dawState?.tracks?.[t]?.clips?.[s];
+                    if (!clip.events && before?.sig === clip.sig) clip.events = before.events;
+                }));
+                this.dawState = msg.state;
                 break;
 
             case 'daw_progress':

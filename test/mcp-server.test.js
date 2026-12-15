@@ -377,3 +377,10 @@ test('daw_set_song checks the clips and sends the order to the DAW', async () =>
     assert.match((await call('daw_set_song', { track: 0, steps: [3] })).data, /does not exist/);
     assert.ok((await call('daw_set_song', { track: 5, steps: [0] })).error);
 });
+
+test('daw_get_state leaves out the note events and signatures of the clips', async () => {
+    const { call, state } = setup();
+    state.tracks = [{ clips: [{ notes: 2, length: 16, sig: 7, events: [{ note: 60 }, { note: 62 }] }] }];
+    const result = await call('daw_get_state', {});
+    assert.deepEqual(result.data.tracks[0].clips[0], { notes: 2, length: 16 });
+});

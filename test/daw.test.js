@@ -602,3 +602,22 @@ test('loopBridgedNotes: a note ending at the loop end while the same note starts
     const gap = note(60, 3, 0.5);
     assert.equal(loopBridgedNotes([startsAtLoopStart, gap], 4).size, 0);
 });
+
+test('getState leaves out the note events a page already has, and a clip signature follows its notes', async () => {
+    const { clipSignature } = await import('../daw.js');
+    const daw = new DAWEngine({ trackCount: 1 });
+    daw.tracks[0].clips[0].notes = [{ channel: 1, note: 60, velocity: 80, start: 0, dur: 1 }];
+    const first = daw.getState();
+    assert.equal(first.tracks[0].clips[0].events.length, 1);
+    const sig = first.tracks[0].clips[0].sig;
+    const light = daw.getState((t, s, current) => current !== sig);
+    assert.equal('events' in light.tracks[0].clips[0], false);
+    assert.equal(light.tracks[0].clips[0].notes, 1, 'the number of notes stays');
+    daw.tracks[0].clips[0].notes[0].note = 62;
+    assert.notEqual(clipSignature(daw.tracks[0].clips[0]), sig);
+    assert.equal(daw.getState((t, s, current) => current !== sig).tracks[0].clips[0].events[0].note, 62);
+    daw.tracks[0].clips[0].length = 8;
+    const longer = clipSignature(daw.tracks[0].clips[0]);
+    daw.tracks[0].clips[0].length = 16;
+    assert.notEqual(clipSignature(daw.tracks[0].clips[0]), longer);
+});
