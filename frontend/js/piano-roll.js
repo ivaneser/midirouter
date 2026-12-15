@@ -19,7 +19,10 @@ export class PianoRoll {
         const view = document.getElementById('piano-roll-view');
         const rescale = factor => {
             const centre = view.scrollLeft + view.clientWidth / 2;
-            const beat = this.beatAtX ? this.beatAtX(centre) : 0;
+            // While following, the zoom keeps the playing position in the middle, and following goes on at once.
+            const following = this.follow?.checked && this.playingBeat != null;
+            const beat = following ? this.playingBeat : this.beatAtX ? this.beatAtX(centre) : 0;
+            if (following) this.pauseFollowUntil = 0;
             this.zoom = Math.max(4, Math.min(160, this.zoom * factor));
             localStorage.setItem('piano-roll-zoom', String(this.zoom));
             this.keepBeat = beat;
@@ -336,6 +339,7 @@ export class PianoRoll {
         const progress = positions.find(p => `${p.trackIdx}:${p.slot}` === clip?.key);
         const active = progress && Number.isFinite(progress.progress);
         const beat = active ? Math.max(0, Math.min(1, progress.progress)) * clip.length : 0;
+        this.playingBeat = active ? beat : null;
         this.playhead.setAttribute('visibility', active ? 'visible' : 'hidden');
         if (active) {
             const px = this.beatToX(beat);
