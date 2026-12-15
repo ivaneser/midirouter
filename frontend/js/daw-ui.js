@@ -225,14 +225,15 @@ export class DAWUI {
     _initControls() {
         // Transport buttons
         const playBtn = document.getElementById('btn-play');
-        if (playBtn) playBtn.addEventListener('click', () => this._send({ type: 'daw-play' }));
+        // While the transport plays the button is Pause (stops where it is); Play carries on from there.
+        if (playBtn) playBtn.addEventListener('click', () => this._send({ type: this.dawState?.playing ? 'daw-pause' : 'daw-play' }));
         
         const stopBtn = document.getElementById('btn-stop');
         if (stopBtn) {
             // Update button text based on master-loop state: the loop is
             // active while transport plays OR a recording is in progress.
             const updateText = () => {
-                const isActive = !!(this.dawState?.playing || this.dawState?.recording != null);
+                const isActive = !!(this.dawState?.playing || this.dawState?.paused || this.dawState?.recording != null);
                 stopBtn.textContent = isActive ? 'Stop' : '● Rec';
             };
             updateText();
@@ -532,8 +533,14 @@ export class DAWUI {
         // a recording in progress (including count-in pending).
         const stopBtn = document.getElementById('btn-stop');
         if (stopBtn) {
-            const isActive = !!(this.dawState?.playing || this.dawState?.recording != null);
+            const isActive = !!(this.dawState?.playing || this.dawState?.paused || this.dawState?.recording != null);
             stopBtn.textContent = isActive ? 'Stop' : '● Rec';
+        }
+        const playBtn = document.getElementById('btn-play');
+        if (playBtn) {
+            const playing = !!this.dawState?.playing;
+            playBtn.textContent = playing ? '⏸ Pause' : '▶ Play';
+            playBtn.title = playing ? 'Stop where it is; Play carries on from here' : this.dawState?.paused ? 'Carry on from where it paused' : 'Start the queued clips together';
         }
     }
 

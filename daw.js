@@ -89,6 +89,8 @@ class DAWEngine {
         // playback scheduler state
         this.playing = false;               // global "transport play"
         this._playLoopTimer = null;
+        this.paused = false;                // the transport waits at its position (Pause); Play carries on from it
+        this._resumeElapsed = 0;            // ms of the cycle that had passed when it was paused
         this._playAnchorTime = 0;           // performance.now() at the start of the current cycle
         this._currentBeat = 0;              // beats of the current cycle [0, loopLen)
         this._lastProgressBeat = null;
@@ -1244,7 +1246,10 @@ class DAWEngine {
         if (wasCountIn) { this._countInRunning = true; }
         this.playing = true;
         this._currentBeat = 0;
-        this._playAnchorTime = performance.now();
+        // After a pause the cycle goes on from where it stopped.
+        this._playAnchorTime = performance.now() - (this.paused ? this._resumeElapsed : 0);
+        this.paused = false;
+        this._resumeElapsed = 0;
         this._lastProgressBeat = 0;
 
         // Two-bar count-in: delay the actual recording before capture.
@@ -1302,7 +1307,19 @@ class DAWEngine {
             this._midiClock.start();
         }
     }
+    // Stops the transport where it is: Play (startTransport) carries on from the same place in the cycle.
+    pauseTransport() {
+        if (!this.playing) return false;
+        const elapsed = performance.now() - this._playAnchorTime;
+        this.stopTransport();
+        this.paused = true;
+        this._resumeElapsed = elapsed;
+        return true;
+    }
+
     stopTransport() {
+        this.paused = false;
+        this._resumeElapsed = 0;
         this.playing = false;
         if (this._playLoopTimer) clearInterval(this._playLoopTimer);
         this._playLoopTimer = null;
@@ -1385,6 +1402,7 @@ class DAWEngine {
             recordMode: this.recordMode,
             // Top-level transport state (per-track `playing` is clip playback).
             playing: this.playing,
+            paused: this.paused,
             recording: this.recording ? { track: this.recording.track, slot: this.recording.slot, mode: this.recording.mode } : null,
             // True while a pad-triggered count-in is pending (recording not
             // started yet) so the UI can blink the armed slot red.

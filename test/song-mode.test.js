@@ -16,6 +16,7 @@ function stopTimers(playback) {
     clearTimeout(playback.stopTimer);
     clearTimeout(playback.prepareTimer);
     for (const timer of playback.prepared?.timeouts || []) clearTimeout(timer);
+    for (const timer of playback.timeouts || []) clearTimeout(timer);
 }
 
 function setup(song, playing = 0) {
@@ -194,4 +195,34 @@ test('a prepared clip is dropped when the song is left', () => {
     assert.equal(playback.prepared, null);
     assert.equal(prepared.timeouts.size, 0, 'its timers are cleared');
     stopTimers(playback);
+});
+
+test('pause keeps the clips and their beat, play carries on from the same beat', () => {
+    const { worker, playback, daw } = setup({ mode: 'off' });
+    const sent = [];
+    Object.assign(playback, { timeouts: new Set(), active: new Map(), noteOnTimers: new Set(), msPerBeat: 500, loopBeats: 4 });
+    playback.originMs = performance.now() - 1000;   // 2 beats in
+    worker._sendToSynthOutputs = m => sent.push(m);
+    worker.sendPanicNoteOff = () => {};
+    worker._ledGlow = new Map();
+    worker._refreshPadLeds = () => {};
+    worker._syncPadClock = () => {};
+    worker._cancelPendingStart = () => {};
+    worker._transportPlaying = true;
+    daw.startTransport();
+    worker._pauseTransport();
+    try {
+        assert.equal(daw.paused, true);
+        assert.equal(daw.playing, false);
+        assert.equal(worker._trackPlayTimers.size, 0, 'the clip stopped');
+        assert.equal(daw.clipState[0], 0, 'but stays chosen');
+        assert.ok(Math.abs(worker._pausedClips[0].beat - 2) < 0.1, `paused at beat ${worker._pausedClips[0].beat}`);
+        worker._pausedClips[0].beat = 1;   // as if it had stopped at beat 1
+        daw.startTransport();
+        worker._resumeClips();
+        const resumed = worker._trackPlayTimers.get(0);
+        const beatNow = (performance.now() - resumed.originMs - resumed.audioOffsetMs) / resumed.msPerBeat;
+        assert.ok(Math.abs(beatNow - 1) < 0.1, `resumed at beat ${beatNow}`);
+        assert.equal(daw.paused, false);
+    } finally { stopTimers(worker._trackPlayTimers.get(0) || {}); daw.stopTransport(); }
 });

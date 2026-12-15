@@ -857,6 +857,10 @@ function startServer() {
                         router.worker.postMessage({ type: 'daw_start_transport' });
                         break;
 
+                    case 'daw-pause':
+                        router.worker.postMessage({ type: 'daw_pause_transport' });
+                        break;
+
                     // Rec from stopped state: two-bar count-in, then the
                     // master loop runs (recording starts on pad press).
                     case 'daw-start-with-countin':

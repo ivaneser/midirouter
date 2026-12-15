@@ -42,7 +42,7 @@ Typical flow to build and play a session: `daw_reset` → `daw_set_layout` → `
 → `daw_set_clip` per track and slot (give `device` so the clip uses its channel) → `daw_set_tempo` → `daw_transport play`
 → optionally `daw_set_song` per track to play its clips in an order, round and round (0-based slots, e.g. `[0, 1, 1, 2]`; the page shows clip numbers from 01)
 → `daw_trigger_pad` for each clip → `daw_sessions save`.
-With the transport stopped, `daw_trigger_pad` and `daw_set_song` only queue clips (`tracks[].queued`); `daw_transport play` then starts them all together.
+With the transport stopped, `daw_trigger_pad` and `daw_set_song` only queue clips (`tracks[].queued`); `daw_transport play` then starts them all together. `daw_transport pause` stops where it is (state `paused: true`), `play` carries on from the same beat, `stop` starts over.
 | `panic` | All notes off |
 
 Multitimbral instruments appear once per added part in `list_devices`; address a part as `device: "Blofeld part 3"` (it uses that part's channel).

@@ -38,7 +38,7 @@ export const TOOLS = [
     { name: 'daw_get_state', description: 'DAW state: tempo, transport, record mode, tracks and clips; tracks[].queued is true for a clip chosen while the transport is stopped (it starts with Play); tracks[].song is the song of the track (steps are 0-based clip numbers, mode off/fill/play, pos the step playing). In devicePresets, preset is the same number as in the UI, list_presets, select_preset and daw_create_session (counted from 1).', inputSchema: obj({}) },
     { name: 'daw_set_tempo', description: 'Set DAW tempo in BPM (20-300).', inputSchema: obj({ bpm: { type: 'number', minimum: 20, maximum: 300 } }, ['bpm']) },
     { name: 'daw_set_record_mode', description: 'Record mode: none (play), replace or overdub.', inputSchema: obj({ mode: { enum: ['none', 'replace', 'overdub'] } }, ['mode']) },
-    { name: 'daw_transport', description: 'Start or stop the DAW transport.', inputSchema: obj({ action: { enum: ['play', 'stop'] } }, ['action']) },
+    { name: 'daw_transport', description: 'Start, pause or stop the DAW transport. Pause keeps the position (play carries on from it); stop starts over.', inputSchema: obj({ action: { enum: ['play', 'pause', 'stop'] } }, ['action']) },
     { name: 'daw_trigger_pad', description: 'Press a clip pad (0-based track and slot): starts/stops recording or playback according to the record mode. While the transport is stopped a pressed clip is only queued (tracks[].queued in daw_get_state) and sounds when daw_transport play starts every queued clip together. While a song plays, pressing a clip by hand ends the song (its order is kept) and switches to that clip.', inputSchema: obj({ track: { type: 'integer', minimum: 0, maximum: 15 }, slot: { type: 'integer', minimum: 0, maximum: 15 } }, ['track', 'slot']) },
     { name: 'daw_sessions', description: 'List, save, load or delete DAW sessions (clips plus instrument presets and parameter values). Saving under an existing name replaces it (overwritten: true in the answer).', inputSchema: obj({ action: { enum: ['list', 'save', 'load', 'delete'] }, name: { type: 'string' } }, ['action']) },
     { name: 'daw_reset', description: 'Reset the DAW session: stop playback and transport, erase all clips, restore the default 6 tracks x 2 clips and Play mode. Does not change device presets or channels.', inputSchema: obj({}) },
@@ -438,8 +438,8 @@ export function createMcpServer(ctx) {
             ctx.daw({ type: 'daw_set_record_mode', mode }); return { ok: true, mode };
         },
         daw_transport({ action }) {
-            if (!['play', 'stop'].includes(action)) throw new ToolError('action must be play or stop');
-            ctx.daw({ type: action === 'play' ? 'daw_start_transport' : 'daw_stop_transport' }); return { ok: true, action };
+            if (!['play', 'pause', 'stop'].includes(action)) throw new ToolError('action must be play, pause or stop');
+            ctx.daw({ type: { play: 'daw_start_transport', pause: 'daw_pause_transport', stop: 'daw_stop_transport' }[action] }); return { ok: true, action };
         },
         daw_trigger_pad({ track, slot }) {
             if (!Number.isInteger(track) || track < 0 || track > 15 || !Number.isInteger(slot) || slot < 0 || slot > 15) throw new ToolError('track 0-15, slot 0-15');
