@@ -341,11 +341,12 @@ export class PianoRoll {
             const px = this.beatToX(beat);
             this.playhead.setAttribute('x1', px);
             this.playhead.setAttribute('x2', px);
-            // A long clip scrolls so the playhead stays in view (not while the user has just scrolled or drags a note).
+            // The marker runs to the middle of the view, then the clip scrolls under it, until the clip's end meets the
+            // right edge; then the marker runs on to the end. (Not while the user has just scrolled or drags a note.)
             const view = document.getElementById('piano-roll-view');
             if (view && this.follow?.checked && !this.drag && performance.now() > (this.pauseFollowUntil || 0)) {
-                const visibleFrom = view.scrollLeft + 52, visibleTo = view.scrollLeft + view.clientWidth - 40;
-                if (px < visibleFrom || px > visibleTo) view.scrollLeft = Math.max(0, px - view.clientWidth * 0.25);
+                const target = Math.max(0, Math.min(px - view.clientWidth / 2, view.scrollWidth - view.clientWidth));
+                if (Math.abs(view.scrollLeft - target) >= 1) view.scrollLeft = target;
             }
         }
         for (const { rect, note } of this.noteRects) {
