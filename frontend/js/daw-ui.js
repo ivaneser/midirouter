@@ -542,7 +542,7 @@ export class DAWUI {
         if (playBtn) {
             const playing = !!this.dawState?.playing;
             playBtn.textContent = playing ? '⏸ Pause' : this.dawState?.paused ? '▶ Play · Paused' : '▶ Play';
-            playBtn.classList.toggle('paused', !!this.dawState?.paused);
+            playBtn.classList.toggle('pausing', playing);
             playBtn.title = playing ? 'Stop where it is; Play carries on from here' : this.dawState?.paused ? 'Carry on from where it paused' : 'Start the queued clips together';
         }
     }
