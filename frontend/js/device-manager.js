@@ -1,8 +1,8 @@
 /* === Device Manager — MIDI device management === */
 import { attachMidiKnob } from './midi-knob.js?v=26';
 import { planWidgets, createXYPad, createAdsrGraph } from './synth-widgets.js?v=5';
-import { planNrpnWidgets, createNrpnWidget } from './nrpn-widgets.js?v=22';
-import { planUniversal, createUniversalWidget, createBars, isSlider } from './universal-widgets.js?v=2';
+import { planNrpnWidgets, createNrpnWidget } from './nrpn-widgets.js?v=23';
+import { planUniversal, createUniversalWidget, createBars, isSlider } from './universal-widgets.js?v=3';
 import { connectedDevices, uniquePorts } from './connected-devices.js';
 import { groupSynthControls } from './synth-layout.js?v=24';
 import { buildStages } from './synth-stages.js?v=4';
@@ -858,8 +858,12 @@ export class DeviceManager {
                     else grid.appendChild(createNrpnWidget(plan, io));
                 }
                 const sliders = bars ? rest.filter(isSlider) : [];
+                // With bars: drop-downs (an effect's type) above its bars, switches after them.
+                const others = rest.filter(definition => !sliders.includes(definition));
+                const first = sliders.length ? others.filter(definition => Array.isArray(definition.options) && definition.type !== 'toggle') : others;
+                for (const definition of first) grid.appendChild(this._createDeviceControl(device, model, definition, part));
                 if (sliders.length) grid.appendChild(createBars(sliders, io));
-                for (const definition of rest) if (!sliders.includes(definition)) grid.appendChild(this._createDeviceControl(device, model, definition, part));
+                for (const definition of others) if (!first.includes(definition)) grid.appendChild(this._createDeviceControl(device, model, definition, part));
             };
             const stages = controls.layout ? buildStages(controls, controls.layout) : null;
             if (stages?.length) {

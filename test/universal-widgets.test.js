@@ -19,6 +19,11 @@ class El {
     appendChild(c) { this.children.push(c); return c; }
     append(...cs) { cs.forEach(c => this.appendChild(c)); }
     addEventListener(type, fn) { this.listeners[type] = fn; }
+    querySelector(sel) { const cls = sel.replace(/^\./, ''); const find = el => { for (const c of el.children) { if (c.className?.split?.(' ').includes(cls)) return c; const hit = find(c); if (hit) return hit; } return null; }; return find(this); }
+    querySelectorAll(sel) { const cls = sel.replace(/^\./, ''); return all(this, el => el !== this && el.className?.split?.(' ').includes(cls)); }
+    prepend(c) { this.children.unshift(c); }
+    replaceChildren(...cs) { this.children = cs; }
+    get offsetTop() { return 0; }
     getBoundingClientRect() { return { left: 0, top: 0, width: 100, height: 100 }; }
     set selectedIndex(v) { this._i = v; }
     get selectedIndex() { return this._i ?? 0; }
@@ -151,4 +156,18 @@ test('paired options ("X" and "X · flag") become one button per X and a switch 
     chips[2].listeners.click();
     assert.deepEqual(io.sent.at(-1), ['Mode', 34], 'the flag stays on when the mode changes');
     assert.equal(chips.at(-1).attributes['aria-pressed'], 'true');
+});
+
+test('a 16-slot matrix shows one amount bar per slot, filling from the centre', async () => {
+    const { planNrpnWidgets, createNrpnWidget } = await import('../frontend/js/nrpn-widgets.js');
+    const controls = await getControlsForModel('waldorf-blofeld');
+    const plan = planNrpnWidgets(controls.filter(c => c.section === 'matrix'), null, []).widgets.find(w => w.kind === 'matrix');
+    const values = { 'Mod 1 Amount': 69 };
+    const io = { get: d => values[d.name], set: (d, v) => { values[d.name] = v; io.sent.push([d.name, v]); }, sent: [], knob: () => { throw new Error('no knobs'); }, onChange() {} };
+    const widget = createNrpnWidget(plan, io);
+    const tracks = all(widget, el => el.className === 'nrpn-matrix-bar-track');
+    assert.equal(tracks.length, 16);
+    assert.equal(all(widget, el => el.className === 'nrpn-matrix-bar-value')[0].textContent, '+5');
+    key(tracks[1], 'ArrowLeft');
+    assert.deepEqual(io.sent.at(-1), ['Mod 2 Amount', 60], 'from the centre (64) down by 4');
 });

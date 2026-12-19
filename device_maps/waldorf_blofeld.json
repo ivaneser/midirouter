@@ -1337,7 +1337,21 @@
           {
             "title": "Effects",
             "section": "global",
-            "category": "fx"
+            "category": "fx",
+            "groups": [
+              {
+                "label": "FX 1",
+                "match": [
+                  "FX1"
+                ]
+              },
+              {
+                "label": "FX 2",
+                "match": [
+                  "FX2"
+                ]
+              }
+            ]
           }
         ]
       },
@@ -1363,7 +1377,7 @@
       },
       {
         "title": "Modulation",
-        "hint": "Drag across an LFO for its speed; the strip below sets its delay. Matrix: pick a slot knob, a source on the left and a target on the right; the knob sets how much (centre = none). Small numbers show which other slots use an entry.",
+        "hint": "Drag across an LFO for its speed; the strip below sets its delay. Matrix: pick a slot bar, a source on the left and a target on the right; the bar sets how much (centre = none). Small numbers show which other slots use an entry.",
         "modules": [
           {
             "title": "LFO 1",

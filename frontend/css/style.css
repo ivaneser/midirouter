@@ -478,8 +478,14 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .nrpn-widget.nrpn-matrix { max-width: none; }
 /* A 16-slot matrix (the Blofeld): the slot knobs in a 4 x 4 grid between the source and target lists. */
 .nrpn-matrix-many .nrpn-matrix-box { grid-template-columns: minmax(0, 1fr) minmax(0, 300px) minmax(0, 1.2fr); }
-.nrpn-matrix-many .nrpn-matrix-knobs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; align-content: start; }
-.nrpn-matrix-many .nrpn-matrix-knob { position: relative; padding: 14px 2px 4px; }
+.nrpn-matrix-many .nrpn-matrix-knobs { display: flex; flex-direction: column; gap: 3px; }
+.nrpn-matrix-bar { display: grid; grid-template-columns: 20px 1fr 34px; align-items: center; gap: 6px; padding: 2px 6px; }
+.nrpn-matrix-bar .nrpn-matrix-slot { position: static; text-align: right; }
+.nrpn-matrix-bar-track { position: relative; height: 16px; border-radius: 4px; background: #182129; border: 1px solid var(--line); cursor: ew-resize; touch-action: none; overflow: hidden; }
+.nrpn-matrix-bar-track::before { content: ''; position: absolute; left: calc(50% - 1px); top: 2px; bottom: 2px; width: 2px; background: #5b6b78; }
+.nrpn-matrix-bar-track:focus-visible { outline: 2px solid var(--accent); }
+.nrpn-matrix-bar-fill { position: absolute; top: 2px; bottom: 2px; border-radius: 3px; background: var(--accent); opacity: .85; }
+.nrpn-matrix-bar-value { font: 600 .72rem ui-monospace, Menlo, monospace; color: #d3e6bf; text-align: right; }
 .nrpn-matrix-caption { margin: 0 0 6px; color: #c9d6e0; font-size: .75rem; }
 .nrpn-matrix-slot { position: absolute; top: 2px; left: 6px; color: #8fa1b0; font-size: .625rem; font-variant-numeric: tabular-nums; }
 .nrpn-matrix-knob.unused { opacity: .45; }
@@ -583,3 +589,9 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .synth-control-bars > .synth-control { justify-self: start; }
 .uw-chip.uw-flag { margin-left: auto; border-style: dashed; }
 .uw-chip.uw-flag[aria-pressed="true"] { border-style: solid; background: #f0b45a; border-color: #f0b45a; color: #11181d; }
+/* In groups of bars, a drop-down (an effect's type) is a row like the bars: name, then the menu. */
+.synth-group:has(> .synth-control-bars) { flex: 1 1 100%; }
+.synth-control-bars > .synth-control-select { display: grid; grid-template-columns: minmax(84px, 42%) 1fr 44px; align-items: center; gap: 6px; justify-self: stretch; padding: 0; background: none; border: 0; }
+.synth-control-bars > .synth-control-select .synth-control-name { justify-self: start; text-align: left; font-size: .72rem; color: #c9d6e0; }
+.synth-control-bars > .synth-control-select select { min-height: 26px; padding: 1px 6px; font-size: .75rem; }
+.synth-control-bars > .synth-control-select .synth-control-cc { display: none; }

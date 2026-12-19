@@ -632,7 +632,9 @@ test('Blofeld controls are arranged by signal flow without dropping any control'
     assert.equal(placed.length, controls.length);
     const matrix = stages[4].modules.find(module => module.title === 'Matrix');
     assert.equal(matrix.groups[0].controls.length, 48);
-    assert.deepEqual(stages[2].modules.find(module => module.title === 'Effects').groups[0].controls.map(c => c.name), ['FX1 Mix', 'FX2 Mix', 'FX1 Type', 'FX2 Type']);
+    // Each effect's type and mix sit together.
+    assert.deepEqual(stages[2].modules.find(module => module.title === 'Effects').groups.map(g => [g.label, g.controls.map(c => c.name)]),
+        [['FX 1', ['FX1 Mix', 'FX1 Type']], ['FX 2', ['FX2 Mix', 'FX2 Type']]]);
     const filterEnv = stages[3].modules.find(module => module.title === 'Filter envelope');
     assert.deepEqual(filterEnv.groups[0].controls.map(id), [95, 'sysex 200', 96, 97, 98, 99, 100, 'sysex 196']);
     const osc1 = stages[0].modules[0];

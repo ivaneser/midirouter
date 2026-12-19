@@ -481,7 +481,7 @@ export function createLfo(plan, io) {
         fade.setAttribute('points', `${left},${midY} ${dx},${midY - amp} ${dx},${midY + amp}`);
         fade.style.display = delay > 0 ? '' : 'none';
         dot.setAttribute('cx', left + speed * (right - left));
-        dot.setAttribute('cy', midY - (depth - 0.5) * (bottom - top));
+        dot.setAttribute('cy', midY);   // the speed handle rides on the zero line
         if (marker) marker.setAttribute('cx', left + (plan.delay ? fracOf(plan.delay, state.delay) : phase) * (right - left));
         picker?.draw(state.shape);
         readout.textContent = [`Speed ${Math.round(state.rate)}`, plan.depth && `Depth ${formatValue(plan.depth, state.depth)}`,

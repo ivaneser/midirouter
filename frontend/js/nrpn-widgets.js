@@ -920,7 +920,68 @@ export function createMatrixWidget(plan, io) {
     });
 
     const knobs = html('div', 'nrpn-matrix-knobs');
+    const barSyncs = [];
+    // Many slots (the Blofeld's 16): one amount bar per slot, stacked, filling from the centre (= none).
+    const amountBar = (row, index) => {
+        const def = row.amount, min = Number(def.min ?? 0), max = Number(def.max ?? 127);
+        const zero = def.center != null ? Number(def.center) : min < 0 ? 0 : Math.round((min + max) / 2);
+        const box = html('div', 'nrpn-matrix-knob nrpn-matrix-bar');
+        const track = html('div', 'nrpn-matrix-bar-track');
+        track.tabIndex = 0;
+        track.setAttribute('role', 'slider');
+        track.setAttribute('aria-label', `Slot ${row.n} amount`);
+        const fill = html('div', 'nrpn-matrix-bar-fill');
+        track.appendChild(fill);
+        const out = html('output', 'nrpn-matrix-bar-value');
+        box.append(html('span', 'nrpn-matrix-slot', String(row.n)), track, out);
+        let value = zero;
+        const paint = () => {
+            const f = v => (v - min) / (max - min);
+            fill.style.left = `${Math.min(f(value), f(zero)) * 100}%`;
+            fill.style.width = `${Math.abs(f(value) - f(zero)) * 100}%`;
+            const shown = value - zero;
+            out.textContent = `${shown > 0 ? '+' : ''}${shown}`;
+            track.setAttribute('aria-valuenow', String(value));
+            track.setAttribute('aria-valuetext', out.textContent);
+        };
+        const set = v => {
+            v = Math.max(min, Math.min(max, Math.round(v)));
+            if (v !== value) { value = v; io.set(def, v); }
+            paint();
+        };
+        let id = null;
+        const at = event => { const r = track.getBoundingClientRect(); return r.width ? min + Math.max(0, Math.min(1, (event.clientX - r.left) / r.width)) * (max - min) : value; };
+        track.addEventListener('pointerdown', event => {
+            if (event.button !== 0) return;
+            event.preventDefault();
+            id = event.pointerId;
+            track.setPointerCapture?.(id);
+            wrap.dataset.dragging = '1';
+            set(at(event));
+        });
+        track.addEventListener('pointermove', event => { if (event.pointerId === id) set(at(event)); });
+        const end = event => { if (event.pointerId === id) { id = null; delete wrap.dataset.dragging; } };
+        track.addEventListener('pointerup', end);
+        track.addEventListener('pointercancel', end);
+        track.addEventListener('keydown', event => {
+            const step = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[event.key];
+            if (!step) return;
+            event.preventDefault();
+            set(value + step * (event.shiftKey ? 1 : 4));
+        });
+        track.addEventListener('dblclick', () => set(zero));
+        barSyncs.push(() => { const v = Number(io.get(def)); value = Number.isFinite(v) && io.get(def) !== undefined ? v : zero; paint(); });
+        paint();
+        return box;
+    };
     const knobBoxes = plan.rows.map((row, index) => {
+        if (plan.rows.length > 4) {
+            const bar = amountBar(row, index);
+            bar.addEventListener('pointerdown', () => select(index));
+            bar.addEventListener('focusin', () => select(index));
+            knobs.appendChild(bar);
+            return bar;
+        }
         const knob = io.knob(row.amount);
         knob.classList.add('nrpn-matrix-knob');
         // Just the knob: the row number is not written, the knob keeps its accessible name.
@@ -979,6 +1040,7 @@ export function createMatrixWidget(plan, io) {
             state[index].d2 = row.dest2 ? Math.round(read(io, row.dest2)) : (plan.single ? -1 : 0);   // -1: no second target
             state[index].picked = false;
         });
+        barSyncs.forEach(sync => sync());
         draw(true);
     };
     redraw();
