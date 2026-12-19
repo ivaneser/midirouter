@@ -1,7 +1,7 @@
 /* === Device Manager — MIDI device management === */
 import { attachMidiKnob } from './midi-knob.js?v=26';
 import { planWidgets, createXYPad, createAdsrGraph } from './synth-widgets.js?v=5';
-import { planNrpnWidgets, createNrpnWidget } from './nrpn-widgets.js?v=19';
+import { planNrpnWidgets, createNrpnWidget } from './nrpn-widgets.js?v=22';
 import { connectedDevices, uniquePorts } from './connected-devices.js';
 import { groupSynthControls } from './synth-layout.js?v=24';
 import { buildStages } from './synth-stages.js?v=4';
@@ -16,7 +16,8 @@ import {
     MAP_FILES,
     dropdownRaw,
     dropdownIndex,
-} from './synth-catalog.js?v=30';
+    buildSysexParamBytes,
+} from './synth-catalog.js?v=31';
 
 // Instruments without presets of their own: the user saves the CCs they set as named presets (stored on the router).
 const USER_PRESET_FILES = { 'korg-nts-1': 'korg_nts1' };
@@ -60,6 +61,10 @@ export class DeviceManager {
         // state message does not undo a knob moved since.
         this._nrpnValues = new Map();
         this._nrpnSeen = new Map();
+        // SysEx sound parameters (the Blofeld's matrix and effect types) per device+channel+parameter index,
+        // from the preset's sound dump and from what this page sent; and each model's SysEx description.
+        this._sndpValues = new Map();
+        this._sysexByModel = new Map();
         this.channels = {};
         this.programs = new Map();
         this.reportedPrograms = new Map(); // what the router last reported per `${baseKey}:${channel}`
@@ -262,6 +267,11 @@ export class DeviceManager {
         if (this.programs.get(key) !== program) return;
         this.presetNames.set(`${key}:${program}`, name);
         this.refreshPresetLabels();
+        // The device answered with its sound too: an open panel of that part shows the preset's values.
+        for (const panel of document.querySelectorAll?.('.synth-controls[data-device-id]') || []) {
+            if (panel.dataset.deviceId !== target || this.channelForKey(panel.dataset.unitKey, panel.dataset.part) !== channel) continue;
+            this.requestSound(device, panel.dataset.part ? Number(panel.dataset.part) : undefined);
+        }
     }
 
     // Controls restored by loading a session: replace the remembered values (raw CC bytes).
@@ -587,10 +597,10 @@ export class DeviceManager {
         const prefix = `${dev.id}:${this.channelForDevice(dev, part)}:`;
         for (const key of [...this._controlValues.keys()]) if (key.startsWith(prefix)) this._controlValues.delete(key);
         // The router reads the reloaded patch back; its NRPN values must reach the knobs even when they equal the old ones.
-        for (const map of [this._nrpnValues, this._nrpnSeen]) for (const key of [...map.keys()]) if (key.startsWith(prefix)) map.delete(key);
+        for (const map of [this._nrpnValues, this._nrpnSeen, this._sndpValues]) for (const key of [...map.keys()]) if (key.startsWith(prefix)) map.delete(key);
         const panel = el.querySelector('.synth-controls');
         if (!panel || keepKnobs) return;
-        for (const input of panel.querySelectorAll('[data-cc]')) {
+        for (const input of [...panel.querySelectorAll('[data-cc]'), ...panel.querySelectorAll('[data-sndp]')]) {
             if (input.type === 'range') {
                 input.value = input.dataset.start ?? input.min;
                 input.dispatchEvent(new Event('knob-sync'));
@@ -636,6 +646,8 @@ export class DeviceManager {
                 this.refreshPresetLabels();
                 this._discardControls(el, dev, part, !!el.querySelector('.synth-controls [data-nrpn]'));
                 presets.title = `Last requested preset: ${program + 1}`;
+                // A sound already known for this preset shows at once; the device's own answer follows.
+                if (el.querySelector('.synth-controls')) this.requestSound(dev, part);
             };
             groupSelect.addEventListener('change', () => {
                 groupSelect.dataset.group = groupSelect.value;
@@ -796,6 +808,7 @@ export class DeviceManager {
                 throw new Error('Control map is empty or unavailable.');
             }
             panel.replaceChildren();
+            if (controls.sysex) this._sysexByModel.set(model, controls.sysex);
             const send = (definition, value) => {
                 const bytes = buildMidiCcBytes(model, definition.cc, value, definition);
                 this._controlValues.set(`${device.id}:${this.channelForDevice(device, part)}:${definition.cc}`, bytes[2]);
@@ -813,6 +826,7 @@ export class DeviceManager {
             const io = {
                 get: definition => {
                     const channelNumber = this.channelForDevice(device, part);
+                    if (definition.cc === undefined && definition.sndp !== undefined) return this._sndpValues.get(`${device.id}:${channelNumber}:${definition.sndp}`);
                     const raw = definition.nrpn === undefined ? undefined : this._nrpnValues.get(`${device.id}:${channelNumber}:${definition.nrpn}`);
                     if (raw !== undefined) return nativeFromNrpn(definition, raw);
                     const cc = this._controlValues.get(`${device.id}:${channelNumber}:${definition.cc}`);
@@ -823,7 +837,8 @@ export class DeviceManager {
                 knob: definition => this._createDeviceControl(device, model, definition, part),
                 // A control with no NRPN (the carriers' shared envelope) is sent as its CC.
                 set: (definition, value) => {
-                    if (definition.nrpn === undefined) send(definition, value);
+                    if (definition.cc === undefined && definition.sndp !== undefined) this.sendSoundParam(device, part, model, definition.sndp, value);
+                    else if (definition.nrpn === undefined) send(definition, value);
                     else this.sendNrpn(device.id, this.channelForDevice(device, part), definition.nrpn, rawFromNative(definition, value));
                     for (const listener of changeListeners) listener(definition, value);
                 },
@@ -909,6 +924,8 @@ export class DeviceManager {
                     fill(group, widgets, rest);
                 }
             }
+            // The preset's real values (the Blofeld's sound dump) move the knobs and the matrix.
+            this.requestSound(device, part);
         } catch (error) {
             this._synthControlCache.delete(model);
             if (!itemElement.contains(panel)) return;
@@ -933,6 +950,57 @@ export class DeviceManager {
     // Knobs of controls that mirror an NRPN run over the parameter's own range and send the NRPN.
     _nrpnKnob(definition, instruction) {
         return definition.nrpn !== undefined && instruction.attrs.type === 'range';
+    }
+
+    // One sound parameter by SysEx (Sound Parameter Change), to the part of a multitimbral instrument.
+    sendSoundParam(device, part, model, param, value) {
+        const sysex = this._sysexByModel.get(model);
+        if (!sysex) return;
+        this._sndpValues.set(`${device.id}:${this.channelForDevice(device, part)}:${param}`, Math.round(value));
+        this.sendMidi(device.id, buildSysexParamBytes(sysex, param, value, part ? part - 1 : 0), part);
+    }
+
+    // Ask the router for the stored sound of the preset a device part plays (the Blofeld sends its whole sound
+    // with the name); the reply (applySoundDump) moves the knobs to the preset's values.
+    requestSound(device, part) {
+        const model = classifySynthPortName(device.name).model;
+        if (!this._sysexByModel.has(model) || window.app?.ws?.readyState !== WebSocket.OPEN) return;
+        const channel = this.channelForDevice(device, part);
+        const program = this.programs.get(`${deviceChannelKey(device.name)}:${channel}`);
+        if (program == null) return;
+        window.app.ws.send(JSON.stringify({ type: 'preset-dump', file: MAP_FILES[model], program, target: device.id, channel }));
+    }
+
+    // The sound of a preset: every control that names its place in the sound data shows that value (nothing is sent).
+    async applySoundDump({ target, channel, program, hex }) {
+        const device = this.outputs.find(d => d.id === target);
+        if (!device || typeof hex !== 'string' || this.programs.get(`${deviceChannelKey(device.name)}:${channel}`) !== program) return;
+        const model = classifySynthPortName(device.name).model;
+        const sysex = this._sysexByModel.get(model);
+        const controls = await this._synthControlCache.get(model);
+        if (!sysex || !Array.isArray(controls)) return;
+        const bytes = hex.match(/../g)?.map(pair => parseInt(pair, 16)) || [];
+        const data = bytes.slice(sysex.soundOffset ?? 0, (sysex.soundOffset ?? 0) + (sysex.soundLength ?? bytes.length));
+        for (const definition of controls) {
+            const value = definition.sndp === undefined ? undefined : data[definition.sndp];
+            if (!Number.isInteger(value)) continue;
+            if (definition.cc !== undefined) {
+                // A signed control (pan) keeps its CC meaning: the sound data holds the same 0-127 value.
+                this.applyRemoteControl({ target, channel, cc: definition.cc, value });
+                continue;
+            }
+            this._sndpValues.set(`${target}:${channel}:${definition.sndp}`, value);
+        }
+        for (const panel of document.querySelectorAll?.('.synth-controls[data-device-id]') || []) {
+            if (panel.dataset.deviceId !== target || this.channelForKey(panel.dataset.unitKey, panel.dataset.part) !== channel) continue;
+            for (const input of panel.querySelectorAll('[data-sndp]')) {
+                const value = this._sndpValues.get(`${target}:${channel}:${input.dataset.sndp}`);
+                if (value === undefined || input === document.activeElement) continue;
+                if (input.type === 'range') { input.value = String(value); input.dispatchEvent(new Event('knob-sync')); }
+                else if (input.tagName === 'SELECT') input.selectedIndex = value;
+            }
+            for (const widget of panel.querySelectorAll('.synth-widget')) widget.dispatchEvent(new Event('widget-sync'));
+        }
     }
 
     sendNrpn(deviceId, channel, nrpn, raw) {
@@ -973,7 +1041,10 @@ export class DeviceManager {
             return row;
         }
 
-        input.dataset.cc = String(definition.cc);
+        const sysexOnly = definition.cc === undefined && definition.sndp !== undefined;
+        if (sysexOnly) input.dataset.sndp = String(definition.sndp);
+        else input.dataset.cc = String(definition.cc);
+        if (Array.isArray(definition.values)) input.dataset.values = JSON.stringify(definition.values);
         if (definition.nrpn !== undefined) {
             input.dataset.nrpn = String(definition.nrpn);
             input.dataset.nrpnMin = String(definition.nrpnMin);
@@ -993,13 +1064,14 @@ export class DeviceManager {
             input.checked = false;
         }
         const valueKey = () => `${device.id}:${this.channelForDevice(device, part)}:${definition.cc}`;
-        const rawSaved = this._controlValues.get(valueKey());
+        const rawSaved = sysexOnly ? this._sndpValues.get(`${device.id}:${this.channelForDevice(device, part)}:${definition.sndp}`) : this._controlValues.get(valueKey());
         const nrpnKnob = this._nrpnKnob(definition, instruction);
         const rawNrpn = nrpnKnob ? this._nrpnValues.get(`${device.id}:${this.channelForDevice(device, part)}:${definition.nrpn}`) : undefined;
         const savedValue = nrpnKnob
             ? (rawNrpn !== undefined ? nativeFromNrpn(definition, rawNrpn) : rawSaved === undefined ? undefined : nativeFromCc(definition, rawSaved))
             : rawSaved === undefined ? undefined : rawSaved - (Number(definition.min) < 0 ? -Number(definition.min) : 0);
         const sendValue = value => {
+            if (sysexOnly) { this.sendSoundParam(device, part, model, definition.sndp, value); return; }
             if (nrpnKnob) {
                 this.sendNrpn(device.id, this.channelForDevice(device, part), definition.nrpn, rawFromNative(definition, value));
                 return;
@@ -1043,7 +1115,7 @@ export class DeviceManager {
         }
         const cc = document.createElement('span');
         cc.className = 'synth-control-cc';
-        cc.textContent = `CC ${definition.cc}`;
+        cc.textContent = sysexOnly ? 'SysEx' : `CC ${definition.cc}`;
         row.appendChild(cc);
         return row;
     }

@@ -1,6 +1,6 @@
 /* === MIDI Router — auto-connect all to all === */
 
-import { DeviceManager } from './device-manager.js?v=107';
+import { DeviceManager } from './device-manager.js?v=111';
 import { DAWUI } from './daw-ui.js?v=66';
 import { ConfigEditor } from './config-editor.js';
 import { PianoRoll } from './piano-roll.js?v=57';
@@ -288,6 +288,9 @@ function handleMessage(msg) {
             break;
         case 'preset-learned':
             deviceManager.updateLearnedPreset(msg);
+            break;
+        case 'preset-dump':
+            deviceManager.applySoundDump(msg);
             break;
         case 'favorites':
             deviceManager.updateFavorites(msg);

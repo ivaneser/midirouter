@@ -299,6 +299,23 @@ class TestElement {
         return child;
     }
 
+    prepend(child) {
+        child.parentNode = this;
+        this.children.unshift(child);
+    }
+
+    append(...children) { for (const child of children) this.appendChild(child); }
+
+    get classList() {
+        const names = () => this.className.split(/\s+/).filter(Boolean);
+        return {
+            add: (...add) => { this.className = [...new Set([...names(), ...add])].join(' '); },
+            remove: (...gone) => { this.className = names().filter(name => !gone.includes(name)).join(' '); },
+            toggle: (name, on) => { const has = names().includes(name); if (on ?? !has) { if (!has) this.className = [...names(), name].join(' '); } else this.className = names().filter(n => n !== name).join(' '); },
+            contains: name => names().includes(name),
+        };
+    }
+
     replaceChildren(...children) {
         for (const child of this.children) child.parentNode = null;
         this.children = [];
@@ -596,16 +613,21 @@ test('Blofeld is one group card with a separate card, channel and controls per p
 test('Blofeld controls are arranged by signal flow without dropping any control', async () => {
     const { buildStages } = await import('../frontend/js/synth-stages.js');
     const controls = await getControlsForModel('waldorf-blofeld');
-    assert.equal(controls.length, 71);
+    // 71 CCs, two SysEx effect types and the 16-slot matrix (source, destination, amount).
+    assert.equal(controls.length, 71 + 2 + 48);
     assert.ok(controls.layout, 'the map layout travels with the controls');
     const stages = buildStages(controls, controls.layout);
     assert.deepEqual(stages.map(stage => stage.title), ['Sound source', 'Filters', 'Amplifier and effects', 'Envelopes', 'Modulation', 'Arpeggiator']);
     const placed = stages.flatMap(stage => stage.modules.flatMap(module => module.groups.flatMap(group => group.controls)));
     const mixer = stages[0].modules.find(module => module.title === 'Mixer');
     assert.deepEqual(mixer.groups[0].controls.map(c => [c.name, c.cc]), [['Osc 1', 52], ['Osc 2', 56], ['Osc 3', 58], ['Noise', 60]]);
-    // Every CC appears exactly once (levels only in the mixer).
-    assert.deepEqual([...new Set(placed.map(c => c.cc))].sort((a, b) => a - b), controls.map(c => c.cc).sort((a, b) => a - b));
+    // Every control appears exactly once (levels only in the mixer).
+    const id = c => c.cc ?? `sysex ${c.sndp}`;
+    assert.deepEqual(placed.map(id).sort(), controls.map(id).sort());
     assert.equal(placed.length, controls.length);
+    const matrix = stages[4].modules.find(module => module.title === 'Matrix');
+    assert.equal(matrix.groups[0].controls.length, 48);
+    assert.deepEqual(stages[2].modules.find(module => module.title === 'Effects').groups[0].controls.map(c => c.name), ['FX1 Mix', 'FX2 Mix', 'FX1 Type', 'FX2 Type']);
     const filterEnv = stages[3].modules.find(module => module.title === 'Filter envelope');
     assert.deepEqual(filterEnv.groups[0].controls.map(c => c.cc), [95, 96, 97, 98, 99, 100]);
     const osc1 = stages[0].modules[0];
@@ -631,4 +653,38 @@ test('NTS-1 type dropdowns send the CC value of their zone, and read it back as 
     const plain = { min: 0, options: ['a', 'b'] };
     assert.equal(dropdownRaw(plain, 1), 1);
     assert.equal(dropdownIndex(plain, 1), 1);
+});
+
+
+test('Blofeld modulation matrix: 16 slots of SysEx parameters, drawn as one matrix with one target per slot', async () => {
+    const { buildSysexParamBytes } = await import(new URL(CATALOG_PATH, import.meta.url).href);
+    const { planNrpnWidgets } = await import('../frontend/js/nrpn-widgets.js');
+    const controls = await getControlsForModel('waldorf-blofeld');
+    const slot3 = ['Source', 'Destination', 'Amount'].map(part => controls.find(c => c.name === `Mod 3 ${part}`));
+    assert.deepEqual(slot3.map(c => c.sndp), [267, 268, 269], 'slot n starts at 261 + 3(n-1)');
+    assert.equal(slot3[0].options[16], 'Mod wheel');
+    assert.equal(slot3[1].options[20], 'Filter 1 cutoff');
+    assert.equal(slot3[2].center, 64);
+    // Sound Parameter Change to part 2: F0 3E 13 7F 20 <part> <param high> <param low> <value> F7.
+    assert.deepEqual(buildSysexParamBytes(controls.sysex, 268, 20, 1), [0xF0, 0x3E, 0x13, 0x7F, 0x20, 1, 2, 12, 20, 0xF7]);
+    const matrixControls = controls.filter(c => c.section === 'matrix');
+    const { widgets, used } = planNrpnWidgets(matrixControls, null, []);
+    assert.equal(widgets.length, 1);
+    assert.equal(widgets[0].kind, 'matrix');
+    assert.equal(widgets[0].single, true);
+    assert.equal(widgets[0].rows.length, 16);
+    assert.equal(used.size, 48, 'no matrix control is left over as a plain knob');
+});
+
+test('Blofeld knobs name their place in the sound data; type lists match the synth', async () => {
+    const controls = await getControlsForModel('waldorf-blofeld');
+    const byCc = cc => controls.find(c => c.cc === cc);
+    assert.equal(byCc(69).sndp, 78, 'filter 1 cutoff');
+    assert.equal(byCc(90).sndp, 121, 'amp volume');
+    assert.equal(byCc(68).options.length, 12, 'twelve filter types');
+    assert.deepEqual(byCc(15).options, ['Sine', 'Triangle', 'Square', 'Saw', 'Random', 'S&H']);
+    const { dropdownRaw, dropdownIndex } = await import(new URL(CATALOG_PATH, import.meta.url).href);
+    const octave = byCc(35);
+    assert.equal(dropdownRaw(octave, octave.options.indexOf("8'")), 64, "8' is the middle octave");
+    assert.equal(octave.options[dropdownIndex(octave, 52)], "16'");
 });

@@ -35,6 +35,12 @@ export class PresetStore {
         return changed;
     }
 
+    // The stored sound (raw SysEx, hex) of a preset, or null.
+    dump(file, program) {
+        if (typeof file !== 'string' || !/^[\w-]+$/.test(file) || !Number.isInteger(program) || program < 0 || program > 1023) return null;
+        return this._load(file).dumps[String(program + 1)] ?? null;
+    }
+
     _schedule() {
         if (this.timer) return;
         this.timer = setTimeout(() => this.flush(), this.delayMs);

@@ -384,3 +384,12 @@ test('daw_get_state leaves out the note events and signatures of the clips', asy
     const result = await call('daw_get_state', {});
     assert.deepEqual(result.data.tracks[0].clips[0], { notes: 2, length: 16 });
 });
+
+test('a Blofeld sound parameter without a CC (effect type) goes out as SysEx to the part', async () => {
+    const blofeld = { id: 'Waldorf Blofeld:Waldorf Blofeld MIDI 1 24:0', name: 'Waldorf Blofeld:Waldorf Blofeld MIDI 1 24:0' };
+    const parts = [{ part: 3, channel: 9 }];
+    const { call, sent } = setup({ getOutputs: () => [blofeld], getParts: () => parts, getChannel: () => 9 });
+    const set = await call('set_parameter', { device: 'blofeld part 3', parameter: 'FX2 Type', value: 'Reverb' });
+    assert.equal(set.error, undefined, set.error);
+    assert.deepEqual(sent.at(-1)[1], [0xF0, 0x3E, 0x13, 0x7F, 0x20, 2, 1, 16, 8, 0xF7], 'part 3 = location 2, parameter 144, Reverb = 8');
+});

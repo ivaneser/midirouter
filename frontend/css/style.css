@@ -476,6 +476,15 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .nrpn-matrix-knob { padding: 6px 2px; background: #0f151a; border: 2px solid transparent; border-radius: 8px; }
 .nrpn-matrix-knob.active { border-color: var(--accent); background: #1a2a1a; }
 .nrpn-widget.nrpn-matrix { max-width: none; }
+/* A 16-slot matrix (the Blofeld): the slot knobs in a 4 x 4 grid between the source and target lists. */
+.nrpn-matrix-many .nrpn-matrix-box { grid-template-columns: minmax(0, 1fr) minmax(0, 300px) minmax(0, 1.2fr); }
+.nrpn-matrix-many .nrpn-matrix-knobs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; align-content: start; }
+.nrpn-matrix-many .nrpn-matrix-knob { position: relative; padding: 14px 2px 4px; }
+.nrpn-matrix-caption { margin: 0 0 6px; color: #c9d6e0; font-size: .75rem; }
+.nrpn-matrix-slot { position: absolute; top: 2px; left: 6px; color: #8fa1b0; font-size: .625rem; font-variant-numeric: tabular-nums; }
+.nrpn-matrix-knob.unused { opacity: .45; }
+.nrpn-matrix-knob.unused.active { opacity: 1; }
+@media (max-width: 640px) { .nrpn-matrix-many .nrpn-matrix-box { grid-template-columns: 1fr; } .nrpn-matrix-many .nrpn-matrix-cell { min-height: 180px; } }
 .synth-modules > .synth-module-full { grid-column: 1 / -1; }
 /* A full-width group keeps its items at their normal size and lets them flow across the width. */
 .synth-module-full .nrpn-algo-grid { grid-template-columns: repeat(auto-fill, 84px); }

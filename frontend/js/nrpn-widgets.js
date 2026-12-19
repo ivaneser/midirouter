@@ -137,6 +137,14 @@ export function planNrpnWidgets(controls, algorithms, nrpnParams = [], algorithm
     }
     if (rows.length) { widgets.push({ kind: 'matrix', rows }); rows.forEach(row => mark([row.amount])); }
 
+    // A SysEx matrix (the Blofeld): 16 slots of source, one destination and an amount, all sound parameters.
+    const slots = [];
+    for (let n = 1; n <= 16; n++) {
+        const [source, dest1, amount] = ['Source', 'Destination', 'Amount'].map(part => byName.get(`Mod ${n} ${part}`));
+        if ([source, dest1, amount].every(c => c && c.sndp !== undefined)) slots.push({ n, amount, source, dest1 });
+    }
+    if (slots.length) { widgets.push({ kind: 'matrix', rows: slots, single: true }); slots.forEach(row => mark([row.amount, row.source, row.dest1])); }
+
     // Arpeggiator: the clock / tempo / octaves / latch row, then the direction and pattern pickers.
     const clock = take('Arp Clock')?.[0], octave = take('Arp Octave')?.[0], bpm = choice.get('Arp BPM'), latch = choice.get('Arp Latch');
     if (clock) {
@@ -868,11 +876,16 @@ export function createMatrixWidget(plan, io) {
     let redraw = () => {};
     const { wrap } = makeWrap('', defs, () => redraw());
     wrap.classList.add('nrpn-matrix');
+    if (plan.rows.length > 4) wrap.classList.add('nrpn-matrix-many');
+    // What the chosen row does, in words: "Slot 3: Env 3 → Osc 3 pitch".
+    const caption = html('div', 'nrpn-matrix-caption');
+    caption.setAttribute('aria-live', 'polite');
     const box = html('div', 'nrpn-matrix-box');
-    wrap.appendChild(box);
+    wrap.append(caption, box);
 
     const state = plan.rows.map(() => ({ src: 0, d1: 0, d2: 0 }));
     let active = 0;
+    let column0 = 'sources';   // which list is being built (the destinations of a single-destination matrix have no "none")
     const list = (options, onPick) => {
         const column = html('div', 'nrpn-matrix-list');
         column.setAttribute('role', 'listbox');
@@ -880,7 +893,7 @@ export function createMatrixWidget(plan, io) {
             const item = html('button', 'nrpn-matrix-item');
             item.type = 'button';
             item.setAttribute('role', 'option');
-            item.append(html('span', 'nrpn-matrix-text', value === 0 ? '—' : option), html('span', 'nrpn-matrix-badges'));
+            item.append(html('span', 'nrpn-matrix-text', value === 0 && !(plan.single && column0 !== 'sources') ? '—' : option), html('span', 'nrpn-matrix-badges'));
             item.addEventListener('click', () => onPick(value));
             column.appendChild(item);
             return item;
@@ -893,8 +906,11 @@ export function createMatrixWidget(plan, io) {
         io.set(plan.rows[active].source, row.src);
         draw();
     });
+    column0 = 'targets';
     const targets = list(plan.rows[0].dest1.options || [], value => {
         const row = state[active], def = plan.rows[active];
+        // One destination per slot, and its first entry is a target too (the Blofeld's Pitch).
+        if (plan.single) { row.d1 = value; row.picked = true; io.set(def.dest1, value); draw(); return; }
         if (value !== 0 && row.d1 === value) { row.d1 = 0; io.set(def.dest1, 0); }
         else if (value !== 0 && row.d2 === value && def.dest2) { row.d2 = 0; io.set(def.dest2, 0); }
         else if (value !== 0 && row.d1 === 0) { row.d1 = value; io.set(def.dest1, value); }
@@ -910,6 +926,8 @@ export function createMatrixWidget(plan, io) {
         // Just the knob: the row number is not written, the knob keeps its accessible name.
         knob.querySelector?.('.synth-control-name')?.remove();
         knob.title = `Matrix row ${row.n}`;
+        // Many slots (16): the knobs sit in a grid, each with its number.
+        if (plan.rows.length > 4) knob.prepend(html('span', 'nrpn-matrix-slot', String(row.n)));
         knob.style.setProperty('--row', DOT_COLORS[index % DOT_COLORS.length]);
         // A press or keyboard focus on the knob picks the row; the knob itself still turns as usual.
         knob.addEventListener('pointerdown', () => select(index));
@@ -931,16 +949,23 @@ export function createMatrixWidget(plan, io) {
     const draw = (scroll = false) => {
         const mine = state[active];
         const paint = (items, matches, claimed) => items.forEach((item, value) => {
-            const lit = value !== 0 && matches(value);
+            const lit = (value !== 0 || (plan.single && items === targets.items)) && matches(value);
             item.className = `nrpn-matrix-item${lit ? ' lit' : ''}`;
             item.setAttribute('aria-selected', String(lit));
             // A small number for each other row that uses this entry.
             item.querySelector('.nrpn-matrix-badges').replaceChildren(...state.flatMap((row, index) =>
-                index !== active && value !== 0 && claimed(row, value) ? [html('span', 'nrpn-matrix-badge', String(plan.rows[index].n))] : []));
+                index !== active && (value !== 0 || (plan.single && items === targets.items)) && claimed(row, value) ? [html('span', 'nrpn-matrix-badge', String(plan.rows[index].n))] : []));
         });
         paint(sources.items, value => mine.src === value, (row, value) => row.src === value);
-        paint(targets.items, value => mine.d1 === value || mine.d2 === value, (row, value) => row.d1 === value || row.d2 === value);
+        const live = row => !plan.single || row.src !== 0 || row.picked;   // a slot with no source modulates nothing
+        paint(targets.items, value => live(mine) && (mine.d1 === value || mine.d2 === value), (row, value) => live(row) && (row.d1 === value || row.d2 === value));
+        // An unused slot is dimmed.
+        knobBoxes.forEach((knob, index) => knob.classList.toggle('unused', plan.single && state[index].src === 0));
         knobBoxes.forEach((knob, index) => knob.classList.toggle('active', index === active));
+        const def = plan.rows[active], word = plan.single ? 'Slot' : 'Row';
+        const source = mine.src ? def.source.options?.[mine.src] : null;
+        const targetNames = [mine.d1, mine.d2].filter(v => v > 0 || (plan.single && v === 0)).map(v => def.dest1.options?.[v]).filter(Boolean);
+        caption.textContent = source ? `${word} ${def.n}: ${source} → ${targetNames.join(' + ') || 'no target'}` : `${word} ${def.n}: unused — pick a source on the left`;
         if (scroll) {
             reveal(sources.column, sources.items[mine.src]);
             reveal(targets.column, targets.items[mine.d1] || targets.items[mine.d2]);
@@ -951,7 +976,8 @@ export function createMatrixWidget(plan, io) {
         plan.rows.forEach((row, index) => {
             state[index].src = Math.round(read(io, row.source));
             state[index].d1 = Math.round(read(io, row.dest1));
-            state[index].d2 = row.dest2 ? Math.round(read(io, row.dest2)) : 0;
+            state[index].d2 = row.dest2 ? Math.round(read(io, row.dest2)) : (plan.single ? -1 : 0);   // -1: no second target
+            state[index].picked = false;
         });
         draw(true);
     };

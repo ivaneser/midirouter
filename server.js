@@ -1010,6 +1010,14 @@ function startServer() {
                         }
                         break;
 
+                    case 'preset-dump':
+                        // The stored sound of a preset (the Blofeld sends it with the name): the page shows its values.
+                        if (Number.isInteger(message.channel) && typeof message.target === 'string') {
+                            const hex = router.presetStore?.dump(message.file, message.program);
+                            if (hex) ws.send(JSON.stringify({ type: 'preset-dump', target: message.target, channel: message.channel, program: message.program, hex }));
+                        }
+                        break;
+
                     case 'nrpn-send':
                         // NRPN writes from a UI knob: [{ nrpn, raw }] to one channel of an output
                         if (typeof message.target === 'string' && Number.isInteger(message.channel) && message.channel >= 1 && message.channel <= 16 &&

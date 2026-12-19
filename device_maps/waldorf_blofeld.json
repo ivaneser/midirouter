@@ -40,16 +40,32 @@
       "cc": 35,
       "name": "Octave",
       "min": 0,
-      "max": 127,
+      "max": 8,
       "type": "dropdown",
       "options": [
-        "-2",
-        "-1",
-        "0",
-        "+1",
-        "+2"
+        "128'",
+        "64'",
+        "32'",
+        "16'",
+        "8'",
+        "4'",
+        "2'",
+        "1'",
+        "1/2'"
       ],
-      "category": "osc"
+      "category": "osc",
+      "sndp": 1,
+      "values": [
+        16,
+        28,
+        40,
+        52,
+        64,
+        76,
+        88,
+        100,
+        112
+      ]
     },
     {
       "cc": 36,
@@ -59,7 +75,8 @@
       "type": "slider",
       "unit": "semitones",
       "category": "osc",
-      "center": 64
+      "center": 64,
+      "sndp": 2
     },
     {
       "cc": 29,
@@ -69,7 +86,8 @@
       "type": "slider",
       "unit": "%",
       "category": "osc",
-      "center": 64
+      "center": 64,
+      "sndp": 3
     },
     {
       "cc": 30,
@@ -78,7 +96,8 @@
       "max": 127,
       "type": "slider",
       "unit": "%",
-      "category": "fm"
+      "category": "fm",
+      "sndp": 7
     },
     {
       "cc": 31,
@@ -87,7 +106,8 @@
       "max": 127,
       "type": "slider",
       "unit": "%",
-      "category": "osc"
+      "category": "osc",
+      "sndp": 8
     },
     {
       "cc": 33,
@@ -96,7 +116,8 @@
       "max": 127,
       "type": "slider",
       "unit": "%",
-      "category": "osc"
+      "category": "osc",
+      "sndp": 9
     },
     {
       "cc": 34,
@@ -105,7 +126,8 @@
       "max": 127,
       "type": "slider",
       "unit": "%",
-      "category": "mod"
+      "category": "mod",
+      "sndp": 11
     },
     {
       "cc": 52,
@@ -114,7 +136,8 @@
       "max": 127,
       "type": "slider",
       "unit": "level",
-      "category": "osc"
+      "category": "osc",
+      "sndp": 61
     }
   ],
   "controls_osc2": [
@@ -122,16 +145,32 @@
       "cc": 42,
       "name": "Octave",
       "min": 0,
-      "max": 127,
+      "max": 8,
       "type": "dropdown",
       "options": [
-        "-2",
-        "-1",
-        "0",
-        "+1",
-        "+2"
+        "128'",
+        "64'",
+        "32'",
+        "16'",
+        "8'",
+        "4'",
+        "2'",
+        "1'",
+        "1/2'"
       ],
-      "category": "osc"
+      "category": "osc",
+      "sndp": 17,
+      "values": [
+        16,
+        28,
+        40,
+        52,
+        64,
+        76,
+        88,
+        100,
+        112
+      ]
     },
     {
       "cc": 43,
@@ -141,7 +180,8 @@
       "type": "slider",
       "unit": "semitones",
       "category": "osc",
-      "center": 64
+      "center": 64,
+      "sndp": 18
     },
     {
       "cc": 37,
@@ -151,7 +191,8 @@
       "type": "slider",
       "unit": "%",
       "category": "osc",
-      "center": 64
+      "center": 64,
+      "sndp": 19
     },
     {
       "cc": 38,
@@ -160,7 +201,8 @@
       "max": 127,
       "type": "slider",
       "unit": "%",
-      "category": "fm"
+      "category": "fm",
+      "sndp": 23
     },
     {
       "cc": 39,
@@ -169,7 +211,8 @@
       "max": 127,
       "type": "slider",
       "unit": "%",
-      "category": "osc"
+      "category": "osc",
+      "sndp": 24
     },
     {
       "cc": 40,
@@ -178,7 +221,8 @@
       "max": 127,
       "type": "slider",
       "unit": "%",
-      "category": "osc"
+      "category": "osc",
+      "sndp": 25
     },
     {
       "cc": 41,
@@ -187,7 +231,8 @@
       "max": 127,
       "type": "slider",
       "unit": "%",
-      "category": "mod"
+      "category": "mod",
+      "sndp": 27
     },
     {
       "cc": 56,
@@ -196,7 +241,8 @@
       "max": 127,
       "type": "slider",
       "unit": "level",
-      "category": "osc"
+      "category": "osc",
+      "sndp": 63
     }
   ],
   "controls_osc3": [
@@ -204,16 +250,32 @@
       "cc": 44,
       "name": "Octave",
       "min": 0,
-      "max": 127,
+      "max": 8,
       "type": "dropdown",
       "options": [
-        "-2",
-        "-1",
-        "0",
-        "+1",
-        "+2"
+        "128'",
+        "64'",
+        "32'",
+        "16'",
+        "8'",
+        "4'",
+        "2'",
+        "1'",
+        "1/2'"
       ],
-      "category": "osc"
+      "category": "osc",
+      "sndp": 33,
+      "values": [
+        16,
+        28,
+        40,
+        52,
+        64,
+        76,
+        88,
+        100,
+        112
+      ]
     },
     {
       "cc": 45,
@@ -223,7 +285,8 @@
       "type": "slider",
       "unit": "semitones",
       "category": "osc",
-      "center": 64
+      "center": 64,
+      "sndp": 34
     },
     {
       "cc": 46,
@@ -232,7 +295,8 @@
       "max": 127,
       "type": "slider",
       "unit": "%",
-      "category": "osc"
+      "category": "osc",
+      "sndp": 40
     },
     {
       "cc": 47,
@@ -241,7 +305,8 @@
       "max": 127,
       "type": "slider",
       "unit": "%",
-      "category": "osc"
+      "category": "osc",
+      "sndp": 41
     },
     {
       "cc": 48,
@@ -250,7 +315,8 @@
       "max": 127,
       "type": "slider",
       "unit": "%",
-      "category": "mod"
+      "category": "mod",
+      "sndp": 43
     },
     {
       "cc": 58,
@@ -259,7 +325,8 @@
       "max": 127,
       "type": "slider",
       "unit": "level",
-      "category": "osc"
+      "category": "osc",
+      "sndp": 65
     }
   ],
   "controls_noise": [
@@ -270,7 +337,8 @@
       "max": 127,
       "type": "slider",
       "unit": "level",
-      "category": "noise"
+      "category": "noise",
+      "sndp": 67
     },
     {
       "cc": 62,
@@ -283,7 +351,8 @@
         "White",
         "Pink"
       ],
-      "category": "noise"
+      "category": "noise",
+      "sndp": 69
     }
   ],
   "controls_filter1": [
@@ -291,19 +360,24 @@
       "cc": 68,
       "name": "Type",
       "min": 0,
-      "max": 7,
+      "max": 11,
       "type": "dropdown",
       "options": [
-        "LP 12dB",
+        "Bypass",
         "LP 24dB",
-        "BP",
-        "HP 12dB",
+        "LP 12dB",
+        "BP 24dB",
+        "BP 12dB",
         "HP 24dB",
-        "Notch",
-        "Comb",
-        "Rack"
+        "HP 12dB",
+        "Notch 24dB",
+        "Notch 12dB",
+        "Comb+",
+        "Comb-",
+        "PPG LP"
       ],
-      "category": "filter"
+      "category": "filter",
+      "sndp": 77
     },
     {
       "cc": 69,
@@ -313,7 +387,8 @@
       "type": "slider",
       "unit": "freq",
       "category": "filter",
-      "primary": true
+      "primary": true,
+      "sndp": 78
     },
     {
       "cc": 70,
@@ -322,7 +397,8 @@
       "max": 127,
       "type": "slider",
       "unit": "%",
-      "category": "filter"
+      "category": "filter",
+      "sndp": 80
     },
     {
       "cc": 71,
@@ -331,7 +407,8 @@
       "max": 127,
       "type": "slider",
       "unit": "%",
-      "category": "filter"
+      "category": "filter",
+      "sndp": 81
     },
     {
       "cc": 72,
@@ -340,7 +417,8 @@
       "max": 127,
       "type": "toggle",
       "on_threshold": 64,
-      "category": "filter"
+      "category": "filter",
+      "sndp": 86
     },
     {
       "cc": 73,
@@ -350,7 +428,8 @@
       "type": "slider",
       "unit": "%",
       "category": "filter",
-      "center": 64
+      "center": 64,
+      "sndp": 87
     },
     {
       "cc": 74,
@@ -360,7 +439,8 @@
       "type": "slider",
       "unit": "%",
       "category": "filter",
-      "center": 64
+      "center": 64,
+      "sndp": 88
     },
     {
       "cc": 75,
@@ -370,7 +450,8 @@
       "type": "slider",
       "unit": "%",
       "category": "filter",
-      "center": 64
+      "center": 64,
+      "sndp": 90
     },
     {
       "cc": 76,
@@ -379,7 +460,8 @@
       "max": 127,
       "type": "slider",
       "unit": "%",
-      "category": "fm"
+      "category": "fm",
+      "sndp": 92
     }
   ],
   "controls_filter2": [
@@ -387,17 +469,24 @@
       "cc": 79,
       "name": "Type",
       "min": 0,
-      "max": 7,
+      "max": 11,
       "type": "dropdown",
       "options": [
-        "LP 12dB",
+        "Bypass",
         "LP 24dB",
-        "BP",
-        "HP 12dB",
+        "LP 12dB",
+        "BP 24dB",
+        "BP 12dB",
         "HP 24dB",
-        "Notch"
+        "HP 12dB",
+        "Notch 24dB",
+        "Notch 12dB",
+        "Comb+",
+        "Comb-",
+        "PPG LP"
       ],
-      "category": "filter"
+      "category": "filter",
+      "sndp": 97
     },
     {
       "cc": 80,
@@ -406,7 +495,8 @@
       "max": 127,
       "type": "slider",
       "unit": "freq",
-      "category": "filter"
+      "category": "filter",
+      "sndp": 98
     },
     {
       "cc": 81,
@@ -415,7 +505,8 @@
       "max": 127,
       "type": "slider",
       "unit": "%",
-      "category": "filter"
+      "category": "filter",
+      "sndp": 100
     },
     {
       "cc": 82,
@@ -424,7 +515,8 @@
       "max": 127,
       "type": "slider",
       "unit": "%",
-      "category": "filter"
+      "category": "filter",
+      "sndp": 101
     }
   ],
   "controls_env": [
@@ -435,7 +527,8 @@
       "max": 127,
       "type": "slider",
       "unit": "time",
-      "category": "env"
+      "category": "env",
+      "sndp": 199
     },
     {
       "cc": 96,
@@ -444,7 +537,8 @@
       "max": 127,
       "type": "slider",
       "unit": "time",
-      "category": "env"
+      "category": "env",
+      "sndp": 201
     },
     {
       "cc": 97,
@@ -453,7 +547,8 @@
       "max": 127,
       "type": "slider",
       "unit": "%",
-      "category": "env"
+      "category": "env",
+      "sndp": 202
     },
     {
       "cc": 98,
@@ -462,7 +557,8 @@
       "max": 127,
       "type": "slider",
       "unit": "time",
-      "category": "env"
+      "category": "env",
+      "sndp": 203
     },
     {
       "cc": 99,
@@ -471,7 +567,8 @@
       "max": 127,
       "type": "slider",
       "unit": "%",
-      "category": "env"
+      "category": "env",
+      "sndp": 204
     },
     {
       "cc": 100,
@@ -480,7 +577,8 @@
       "max": 127,
       "type": "slider",
       "unit": "time",
-      "category": "env"
+      "category": "env",
+      "sndp": 205
     },
     {
       "cc": 101,
@@ -489,7 +587,8 @@
       "max": 127,
       "type": "slider",
       "unit": "time",
-      "category": "env"
+      "category": "env",
+      "sndp": 211
     },
     {
       "cc": 102,
@@ -498,7 +597,8 @@
       "max": 127,
       "type": "slider",
       "unit": "time",
-      "category": "env"
+      "category": "env",
+      "sndp": 213
     },
     {
       "cc": 103,
@@ -507,7 +607,8 @@
       "max": 127,
       "type": "slider",
       "unit": "%",
-      "category": "env"
+      "category": "env",
+      "sndp": 214
     },
     {
       "cc": 104,
@@ -516,7 +617,8 @@
       "max": 127,
       "type": "slider",
       "unit": "time",
-      "category": "env"
+      "category": "env",
+      "sndp": 215
     },
     {
       "cc": 105,
@@ -525,7 +627,8 @@
       "max": 127,
       "type": "slider",
       "unit": "%",
-      "category": "env"
+      "category": "env",
+      "sndp": 216
     },
     {
       "cc": 106,
@@ -534,7 +637,8 @@
       "max": 127,
       "type": "slider",
       "unit": "time",
-      "category": "env"
+      "category": "env",
+      "sndp": 217
     }
   ],
   "controls_lfo": [
@@ -542,20 +646,18 @@
       "cc": 15,
       "name": "LFO1 Shape",
       "min": 0,
-      "max": 8,
+      "max": 5,
       "type": "dropdown",
       "options": [
         "Sine",
         "Triangle",
-        "Sample & Hold",
-        "Ramp Up",
-        "Down Ramp",
         "Square",
+        "Saw",
         "Random",
-        "Linear Glide",
-        "Exponential Glide"
+        "S&H"
       ],
-      "category": "lfo"
+      "category": "lfo",
+      "sndp": 160
     },
     {
       "cc": 16,
@@ -564,7 +666,8 @@
       "max": 127,
       "type": "slider",
       "unit": "rate",
-      "category": "lfo"
+      "category": "lfo",
+      "sndp": 161
     },
     {
       "cc": 18,
@@ -573,23 +676,25 @@
       "max": 127,
       "type": "slider",
       "unit": "time",
-      "category": "lfo"
+      "category": "lfo",
+      "sndp": 166
     },
     {
       "cc": 19,
       "name": "LFO2 Shape",
       "min": 0,
-      "max": 8,
+      "max": 5,
       "type": "dropdown",
       "options": [
         "Sine",
         "Triangle",
-        "Sample & Hold",
-        "Ramp Up",
-        "Down Ramp",
-        "Square"
+        "Square",
+        "Saw",
+        "Random",
+        "S&H"
       ],
-      "category": "lfo"
+      "category": "lfo",
+      "sndp": 172
     },
     {
       "cc": 20,
@@ -598,7 +703,8 @@
       "max": 127,
       "type": "slider",
       "unit": "rate",
-      "category": "lfo"
+      "category": "lfo",
+      "sndp": 173
     },
     {
       "cc": 22,
@@ -607,7 +713,8 @@
       "max": 127,
       "type": "slider",
       "unit": "time",
-      "category": "lfo"
+      "category": "lfo",
+      "sndp": 178
     }
   ],
   "controls_arp": [
@@ -680,7 +787,8 @@
       "max": 127,
       "type": "slider",
       "unit": "time",
-      "category": "glide"
+      "category": "glide",
+      "sndp": 57
     },
     {
       "cc": 50,
@@ -712,7 +820,8 @@
       "type": "slider",
       "unit": "%",
       "category": "amp",
-      "primary": true
+      "primary": true,
+      "sndp": 121
     },
     {
       "cc": 91,
@@ -722,7 +831,8 @@
       "type": "slider",
       "unit": "%",
       "category": "amp",
-      "center": 64
+      "center": 64,
+      "sndp": 122
     },
     {
       "cc": 92,
@@ -731,7 +841,8 @@
       "max": 127,
       "type": "slider",
       "unit": "%",
-      "category": "amp"
+      "category": "amp",
+      "sndp": 124
     },
     {
       "cc": 93,
@@ -740,7 +851,8 @@
       "max": 127,
       "type": "slider",
       "unit": "%",
-      "category": "fx"
+      "category": "fx",
+      "sndp": 129
     },
     {
       "cc": 94,
@@ -749,7 +861,8 @@
       "max": 127,
       "type": "slider",
       "unit": "%",
-      "category": "fx"
+      "category": "fx",
+      "sndp": 145
     },
     {
       "cc": 7,
@@ -769,6 +882,41 @@
       "type": "slider",
       "category": "mix",
       "center": 0
+    },
+    {
+      "sndp": 128,
+      "name": "FX1 Type",
+      "min": 0,
+      "max": 5,
+      "type": "dropdown",
+      "options": [
+        "Bypass",
+        "Chorus",
+        "Flanger",
+        "Phaser",
+        "Overdrive",
+        "Triple FX"
+      ],
+      "category": "fx"
+    },
+    {
+      "sndp": 144,
+      "name": "FX2 Type",
+      "min": 0,
+      "max": 8,
+      "type": "dropdown",
+      "options": [
+        "Bypass",
+        "Chorus",
+        "Flanger",
+        "Phaser",
+        "Overdrive",
+        "Triple FX",
+        "Delay",
+        "Clk.Delay",
+        "Reverb"
+      ],
+      "category": "fx"
     }
   ],
   "ui": {
@@ -944,7 +1092,7 @@
             "category": "amp"
           },
           {
-            "title": "Effects mix",
+            "title": "Effects",
             "section": "global",
             "category": "fx"
           }
@@ -972,7 +1120,7 @@
       },
       {
         "title": "Modulation",
-        "hint": "Slow movement: two LFOs, performance controllers and glide.",
+        "hint": "LFOs, performance controllers and glide, and the modulation matrix: pick a slot knob, a source on the left and a target on the right; the knob sets how much (centre = none). Small numbers show which other slots use an entry.",
         "modules": [
           {
             "title": "LFO 1",
@@ -987,6 +1135,11 @@
             "match": [
               "LFO2"
             ]
+          },
+          {
+            "title": "Matrix",
+            "section": "matrix",
+            "full": true
           },
           {
             "title": "Controllers",
@@ -1014,5 +1167,116 @@
         ]
       }
     ]
+  },
+  "sysex": {
+    "description": "Sound parameters without a CC are changed by SysEx Sound Parameter Change (SNDP): F0 3E 13 <device> 20 <location> <param high> <param low> <value> F7. location is the multi part (0 = part 1, also in single mode); param is the index in the sound data. The sound dump (reply to the preset-name request, 392 bytes) holds the same indices from byte 7 on, so the knobs can show a preset's real values.",
+    "parameterChange": [
+      240,
+      62,
+      19,
+      127,
+      32,
+      "location",
+      "high",
+      "low",
+      "value",
+      247
+    ],
+    "soundOffset": 7,
+    "soundLength": 385,
+    "matrix": {
+      "slots": 16,
+      "first": 261,
+      "sources": [
+        "Off",
+        "LFO 1",
+        "LFO 1 × Mod wheel",
+        "LFO 2",
+        "LFO 2 × Pressure",
+        "LFO 3",
+        "Filter env",
+        "Amp env",
+        "Env 3",
+        "Env 4",
+        "Keytrack",
+        "Velocity",
+        "Release velocity",
+        "Pressure",
+        "Poly pressure",
+        "Pitch bend",
+        "Mod wheel",
+        "Sustain pedal",
+        "Foot control",
+        "Breath control",
+        "Control W",
+        "Control X",
+        "Control Y",
+        "Control Z",
+        "Unison voice",
+        "Modifier 1",
+        "Modifier 2",
+        "Modifier 3",
+        "Modifier 4",
+        "Minimum",
+        "Maximum"
+      ],
+      "destinations": [
+        "Pitch",
+        "Osc 1 pitch",
+        "Osc 1 FM",
+        "Osc 1 PW / wave",
+        "Osc 2 pitch",
+        "Osc 2 FM",
+        "Osc 2 PW / wave",
+        "Osc 3 pitch",
+        "Osc 3 FM",
+        "Osc 3 PW",
+        "Osc 1 level",
+        "Osc 1 balance",
+        "Osc 2 level",
+        "Osc 2 balance",
+        "Osc 3 level",
+        "Osc 3 balance",
+        "Ring mod level",
+        "Ring mod balance",
+        "Noise level",
+        "Noise balance",
+        "Filter 1 cutoff",
+        "Filter 1 resonance",
+        "Filter 1 FM",
+        "Filter 1 drive",
+        "Filter 1 pan",
+        "Filter 2 cutoff",
+        "Filter 2 resonance",
+        "Filter 2 FM",
+        "Filter 2 drive",
+        "Filter 2 pan",
+        "Volume",
+        "LFO 1 speed",
+        "LFO 2 speed",
+        "LFO 3 speed",
+        "Filter env attack",
+        "Filter env decay",
+        "Filter env sustain",
+        "Filter env release",
+        "Amp env attack",
+        "Amp env decay",
+        "Amp env sustain",
+        "Amp env release",
+        "Env 3 attack",
+        "Env 3 decay",
+        "Env 3 sustain",
+        "Env 3 release",
+        "Env 4 attack",
+        "Env 4 decay",
+        "Env 4 sustain",
+        "Env 4 release",
+        "Modifier 1 amount",
+        "Modifier 2 amount",
+        "Modifier 3 amount",
+        "Modifier 4 amount"
+      ],
+      "note": "Slot n: source = first + 3(n-1), destination +1, amount +2 (64 = none, 0 = -64, 127 = +63)."
+    }
   }
 }

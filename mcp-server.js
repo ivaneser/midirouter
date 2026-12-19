@@ -1,4 +1,4 @@
-import { MULTITIMBRAL_PARTS, MAP_FILES } from './frontend/js/synth-catalog.js';
+import { MULTITIMBRAL_PARTS, MAP_FILES, buildSysexParamBytes } from './frontend/js/synth-catalog.js';
 import { deviceChannelKey, validMidiChannel } from './frontend/js/device-channels.js';
 import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -216,6 +216,13 @@ export function createMcpServer(ctx) {
 
     const sendControl = (output, channel, control, value) => {
         const { display, raw } = encodeControlValue(control, value);
+        // A sound parameter with no CC (the Blofeld's effect types) goes out as SysEx to the part.
+        if (control.cc === undefined && control.sndp !== undefined) {
+            const sysex = catalogFor(output).map.sysex;
+            if (!sysex) throw new ToolError(`${control.name} has no MIDI message`);
+            ctx.sendMidi(output.id, buildSysexParamBytes(sysex, control.sndp, raw, (output.part || 1) - 1));
+            return { parameter: control.name, sysex: control.sndp, value: display, raw };
+        }
         ctx.sendMidi(output.id, [0xB0 | (channel - 1), control.cc, raw]);
         ctx.noteControl(output.id, channel, control.cc, raw);
         return { parameter: control.name, cc: control.cc, value: display, raw };

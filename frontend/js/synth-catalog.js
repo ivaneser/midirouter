@@ -147,9 +147,36 @@ export async function getControlsForModel(model) {
         param.nrpnMin ??= param.min; param.nrpnMax ??= param.max;
         if (param.scale !== undefined) param.nrpnScale ??= param.scale;
     }
+    // SysEx sound parameters (the Blofeld): how to send one and where the sound dump holds them. The modulation
+    // matrix is kept compact in the map and becomes three controls per slot here.
+    if (parsed.sysex) {
+        copy.sysex = JSON.parse(JSON.stringify(parsed.sysex));
+        copy.push(...matrixControls(parsed.sysex.matrix));
+    }
     // Controls that exist only as NRPN (Performance 4) still get a knob of their own.
     for (const param of copy.nrpnParams || []) if (param.category === 'performance' && !copy.some(c => c.name === param.name)) copy.push({ ...param, section: 'cc' });
     return copy;
+}
+
+// Slot n of a SysEx modulation matrix: "Mod n Source", "Mod n Destination", "Mod n Amount" (64 = none).
+export function matrixControls(matrix) {
+    if (!matrix?.slots || !Number.isInteger(matrix.first)) return [];
+    const controls = [];
+    for (let n = 1; n <= matrix.slots; n++) {
+        const at = matrix.first + 3 * (n - 1);
+        controls.push(
+            { section: 'matrix', sndp: at, name: `Mod ${n} Source`, type: 'dropdown', min: 0, max: matrix.sources.length - 1, options: [...matrix.sources], category: 'matrix' },
+            { section: 'matrix', sndp: at + 1, name: `Mod ${n} Destination`, type: 'dropdown', min: 0, max: matrix.destinations.length - 1, options: [...matrix.destinations], category: 'matrix' },
+            { section: 'matrix', sndp: at + 2, name: `Mod ${n} Amount`, type: 'slider', min: 0, max: 127, center: 64, unit: '%', category: 'matrix' });
+    }
+    return controls;
+}
+
+// The SysEx message that sets one sound parameter: the map's template with the part (location), the
+// parameter index (high and low 7 bits) and the value filled in.
+export function buildSysexParamBytes(sysex, param, value, part = 0) {
+    const fill = { location: Math.max(0, Math.min(15, part | 0)), high: (param >> 7) & 127, low: param & 127, value: Math.max(0, Math.min(127, Math.round(Number(value)) || 0)) };
+    return (sysex?.parameterChange || []).map(b => typeof b === 'string' ? fill[b] : b);
 }
 
 /**
