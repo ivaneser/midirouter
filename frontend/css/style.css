@@ -590,8 +590,27 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .uw-chip.uw-flag { margin-left: auto; border-style: dashed; }
 .uw-chip.uw-flag[aria-pressed="true"] { border-style: solid; background: #f0b45a; border-color: #f0b45a; color: #11181d; }
 /* In groups of bars, a drop-down (an effect's type) is a row like the bars: name, then the menu. */
-.synth-group:has(> .synth-control-bars) { flex: 1 1 100%; }
+.synth-group:has(> .synth-control-bars) { flex: 1 1 260px; }
 .synth-control-bars > .synth-control-select { display: grid; grid-template-columns: minmax(84px, 42%) 1fr 44px; align-items: center; gap: 6px; justify-self: stretch; padding: 0; background: none; border: 0; }
 .synth-control-bars > .synth-control-select .synth-control-name { justify-self: start; text-align: left; font-size: .72rem; color: #c9d6e0; }
 .synth-control-bars > .synth-control-select select { min-height: 26px; padding: 1px 6px; font-size: .75rem; }
 .synth-control-bars > .synth-control-select .synth-control-cc { display: none; }
+
+/* Step pattern editor (the Blofeld's arpeggiator user steps) */
+.uw-step-palette .uw-chip { font-size: .7rem; }
+.uw-steps { display: grid; gap: 3px; overflow-x: auto; }
+.uw-step-row { display: grid; grid-template-columns: 58px minmax(360px, 1fr); align-items: stretch; gap: 6px; }
+.uw-step-label { align-self: center; font-size: .6875rem; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.uw-step-track { display: grid; grid-template-columns: repeat(var(--steps, 16), minmax(0, 1fr)); gap: 3px; touch-action: none; cursor: pointer; border-radius: 6px; }
+.uw-step-track:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.uw-step-cell { position: relative; display: grid; place-items: center; min-height: 26px; border-radius: 5px; background: #0f151a; border: 1px solid #222d36; color: #d3e6bf; font-size: .8rem; user-select: none; overflow: hidden; }
+.uw-step-numbers .uw-step-cell { min-height: 16px; background: none; border: 0; color: var(--muted); font: .625rem ui-monospace, Menlo, monospace; }
+.uw-step-kind .uw-step-cell { min-height: 30px; font-size: .95rem; }
+.uw-step-kind .uw-step-cell.rest { color: #5b6b78; }
+.uw-step-toggle .uw-step-cell { min-height: 20px; color: #f0b45a; font-size: 1rem; }
+.uw-step-toggle .uw-step-cell.on { background: #2a2416; border-color: #f0b45a66; }
+.uw-step-lane .uw-step-cell { min-height: 44px; }
+.uw-step-fill { position: absolute; left: 2px; right: 2px; border-radius: 2px; background: #5b6b78; }
+.uw-step-lane .uw-step-cell.changed .uw-step-fill { background: var(--accent); }
+.uw-step-cell.active { border-color: var(--accent); }
+.uw-step-cell.off { opacity: .35; }

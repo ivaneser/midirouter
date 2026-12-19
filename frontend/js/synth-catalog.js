@@ -153,6 +153,7 @@ export async function getControlsForModel(model) {
     if (parsed.sysex) {
         copy.sysex = JSON.parse(JSON.stringify(parsed.sysex));
         copy.push(...matrixControls(parsed.sysex.matrix));
+        copy.push(...arpStepControls(parsed.sysex.arp));
     }
     // Controls that exist only as NRPN (Performance 4) still get a knob of their own.
     for (const param of copy.nrpnParams || []) if (param.category === 'performance' && !copy.some(c => c.name === param.name)) copy.push({ ...param, section: 'cc' });
@@ -169,6 +170,19 @@ export function matrixControls(matrix) {
             { section: 'matrix', sndp: at, name: `Mod ${n} Source`, type: 'dropdown', min: 0, max: matrix.sources.length - 1, options: [...matrix.sources], category: 'matrix' },
             { section: 'matrix', sndp: at + 1, name: `Mod ${n} Destination`, type: 'dropdown', min: 0, max: matrix.destinations.length - 1, options: [...matrix.destinations], category: 'matrix' },
             { section: 'matrix', sndp: at + 2, name: `Mod ${n} Amount`, type: 'slider', min: 0, max: 127, center: 64, unit: '%', category: 'matrix' });
+    }
+    return controls;
+}
+
+/** The arpeggiator's user steps (two packed bytes per step) as two SysEx controls per step; the step editor
+ * (universal-widgets.js) unpacks their fields. */
+export function arpStepControls(arp) {
+    if (!arp?.steps || !Number.isInteger(arp.first) || !Number.isInteger(arp.second)) return [];
+    const controls = [];
+    for (let n = 1; n <= arp.steps; n++) {
+        const common = { section: 'arp', type: 'slider', min: 0, max: 127, category: 'arp', step: n, stepFields: arp.fields, stepLength: arp.lengthParam };
+        controls.push({ ...common, name: `Arp Step ${n}`, sndp: arp.first + n - 1, stepByte: 0 },
+            { ...common, name: `Arp Step ${n} Timing`, sndp: arp.second + n - 1, stepByte: 1 });
     }
     return controls;
 }

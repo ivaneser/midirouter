@@ -2,7 +2,7 @@
 import { attachMidiKnob } from './midi-knob.js?v=26';
 import { planWidgets, createXYPad, createAdsrGraph } from './synth-widgets.js?v=5';
 import { planNrpnWidgets, createNrpnWidget } from './nrpn-widgets.js?v=23';
-import { planUniversal, createUniversalWidget, createBars, isSlider } from './universal-widgets.js?v=3';
+import { planUniversal, createUniversalWidget, createBars, isSlider } from './universal-widgets.js?v=5';
 import { connectedDevices, uniquePorts } from './connected-devices.js';
 import { groupSynthControls } from './synth-layout.js?v=24';
 import { buildStages } from './synth-stages.js?v=4';
@@ -911,7 +911,8 @@ export class DeviceManager {
                                 wrap.appendChild(label);
                             }
                             const grid = document.createElement('div');
-                            grid.className = 'synth-control-grid' + (bars && own.some(isSlider) ? ' synth-control-bars' : '');
+                            // With bars, drop-downs are rows too (name, then the menu), so a group reads as one list.
+                            grid.className = 'synth-control-grid' + (bars && own.some(c => isSlider(c) || (Array.isArray(c.options) && c.type !== 'toggle')) ? ' synth-control-bars' : '');
                             fill(grid, [], own);
                             wrap.appendChild(grid);
                             card.appendChild(wrap);
@@ -970,6 +971,12 @@ export class DeviceManager {
         if (!sysex) return;
         this._sndpValues.set(`${device.id}:${this.channelForDevice(device, part)}:${param}`, Math.round(value));
         this.sendMidi(device.id, buildSysexParamBytes(sysex, param, value, part ? part - 1 : 0), part);
+        // Graphs that read this parameter (the step editor reads the pattern length) redraw; they send nothing.
+        const channel = this.channelForDevice(device, part);
+        for (const panel of document.querySelectorAll?.('.synth-controls[data-device-id]') || []) {
+            if (panel.dataset.deviceId !== device.id || this.channelForKey(panel.dataset.unitKey, panel.dataset.part) !== channel) continue;
+            for (const widget of panel.querySelectorAll('.uw-steps-widget')) widget.dispatchEvent(new Event('widget-sync'));
+        }
     }
 
     // Ask the router for the stored sound of the preset a device part plays (the Blofeld sends its whole sound

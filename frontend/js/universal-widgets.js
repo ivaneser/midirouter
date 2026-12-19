@@ -71,13 +71,15 @@ function frame(kind, title, defs, redraw) {
     return { wrap, readout };
 }
 
-/** Pointer drag on `el`: start(fx, fy) once, then move(fx, fy) (0..1, y up) until release. */
+/** Pointer drag on `el`: start(fx, fy) once, then move(fx, fy, rawY) (0..1, y up) until release; rawY is not
+ * clamped, so a drag that goes past the edge keeps counting (relative moves can reach both ends). */
 function onDrag(el, wrap, { start, move, end }) {
     let id = null;
     const at = event => {
         const box = el.getBoundingClientRect();
         if (!box.width || !box.height) return null;
-        return [clamp01((event.clientX - box.left) / box.width), clamp01(1 - (event.clientY - box.top) / box.height)];
+        const rawY = 1 - (event.clientY - box.top) / box.height;
+        return [clamp01((event.clientX - box.left) / box.width), clamp01(rawY), rawY];
     };
     el.addEventListener('pointerdown', event => {
         if (event.button !== 0 || id !== null) return;
@@ -192,6 +194,17 @@ export function planUniversal(controls) {
     const used = new Set(), widgets = [];
     const free = () => controls.filter(c => !used.has(c));
     const take = list => list.filter(Boolean).forEach(c => used.add(c));
+
+    // Step patterns: controls that carry packed step fields (the Blofeld's arpeggiator user steps).
+    const stepControls = free().filter(c => Number.isInteger(c.step) && Array.isArray(c.stepFields));
+    if (stepControls.length) {
+        const count = Math.max(...stepControls.map(c => c.step));
+        const steps = Array.from({ length: count }, (_, i) => ({ n: i + 1, bytes: stepControls.filter(c => c.step === i + 1).sort((a, b) => (a.stepByte ?? 0) - (b.stepByte ?? 0)) }));
+        const first = stepControls[0];
+        const lengthDef = Number.isInteger(first.stepLength) ? { name: 'Pattern length', sndp: first.stepLength, type: 'dropdown', min: 0, max: count - 1, options: steps.map(s => String(s.n)) } : null;
+        widgets.push({ kind: 'u-steps', steps, fields: first.stepFields, lengthDef });
+        take(stepControls);
+    }
 
     // LFOs: controls whose name says LFO, grouped by the LFO's name ("LFO1 Speed", "LFO 2 Shape").
     const lfos = new Map();
@@ -613,12 +626,12 @@ export function createFilter(plan, io) {
     };
     let grabbed = 'cutoff', fromY = 0, fromRes = 0;
     onDrag(graph, wrap, {
-        start: (fx, fy) => {
+        start: (fx, fy, rawY) => {
             const ex = Number(envDot.getAttribute('d')?.match(/^M([\d.]+)/)?.[1]);
             grabbed = plan.env && fy * H > H - bottom && fy * H < H - bottom + 14 && Math.abs(fx * W - ex) < 14 ? 'env' : 'cutoff';
-            fromY = fy; fromRes = plan.res ? fracOf(plan.res, state.res) : 0;
+            fromY = rawY; fromRes = plan.res ? fracOf(plan.res, state.res) : 0;
         },
-        move: (fx, fy) => {
+        move: (fx, fy, rawY) => {
             const x = (fx * W - left) / (right - left);
             if (grabbed === 'env') {
                 const cx = fracOf(plan.cutoff, state.cutoff);
@@ -626,8 +639,9 @@ export function createFilter(plan, io) {
                 set('env', (bipolar(plan.env) ? zeroOf(plan.env) : lo(plan.env)) + (x - cx) / span * (hi(plan.env) - lo(plan.env)));
             } else {
                 set('cutoff', fromFrac(plan.cutoff, x));
-                // Up and down moves the resonance from where it was (the peak follows the finger).
-                if (plan.res) set('res', fromFrac(plan.res, fromRes + (fy - fromY) * 1.4));
+                // Up and down moves the resonance from where it was: half the graph's height is the whole range, and
+                // the pointer may leave the graph, so 0 and the maximum are always within reach.
+                if (plan.res) set('res', fromFrac(plan.res, fromRes + (rawY - fromY) * 2));
             }
             draw();
         },
@@ -889,6 +903,142 @@ export function createBars(controls, io) {
     return wrap;
 }
 
+// ---- step pattern -------------------------------------------------------------------------------------------
+
+const STEP_GLYPHS = { normal: '●', pause: '·', previous: '↶', first: '⇤', last: '⇥', 'first+last': '⇤⇥', chord: '≡', random: '?' };
+const stepGlyph = name => STEP_GLYPHS[String(name).toLowerCase()] || String(name).slice(0, 2);
+const getField = (byte, f) => (byte >> f.shift) & ((1 << f.bits) - 1);
+const putField = (byte, f, v) => (byte & ~(((1 << f.bits) - 1) << f.shift)) | ((v & ((1 << f.bits) - 1)) << f.shift);
+
+/** A step pattern editor: a row of kinds to paint, toggles (glide) and bar lanes (accent, length, timing).
+ * Each step is one or more bytes with packed fields; drag across a lane to draw several steps at once. */
+export function createSteps(plan, io) {
+    const defs = plan.steps.flatMap(s => s.bytes);
+    const { wrap, readout } = frame('steps', 'User pattern', defs, () => load());
+    wrap.classList.add('uw-steps-widget');
+    const count = plan.steps.length;
+    const fields = plan.fields;
+    const kindField = fields.find(f => f.name === 'type' && f.options);
+    const toggles = fields.filter(f => f.bits === 1);
+    const lanes = fields.filter(f => f !== kindField && f.bits > 1);
+    const neutralBytes = [0, 1].map(b => fields.filter(f => f.byte === b).reduce((v, f) => putField(v, f, f.neutral ?? 0), 0));
+    const bytes = plan.steps.map(() => [...neutralBytes]);
+    let active = 0, length = count, brush = 0;
+    const value = (i, f) => getField(bytes[i][f.byte], f);
+    const set = (i, f, v) => {
+        const def = plan.steps[i].bytes[f.byte];
+        const next = putField(bytes[i][f.byte], f, clamp(v, 0, (1 << f.bits) - 1));
+        if (!def || next === bytes[i][f.byte]) return;
+        bytes[i][f.byte] = next;
+        io.set(def, next);
+    };
+    const title = f => f.name.charAt(0).toUpperCase() + f.name.slice(1);
+    const show = (f, v) => f.options ? f.options[v] : f.bits === 1 ? (v ? 'on' : 'off') : String(v);
+
+    // The kinds to paint with.
+    let palette = null;
+    if (kindField) {
+        palette = optionPicker({ name: 'Step kind', options: kindField.options }, { set: (d, v) => { brush = v; draw(); } }, () => {},
+            { glyphs: name => `${stepGlyph(name)} ${name}` });
+        palette.el.classList.add('uw-step-palette');
+        wrap.appendChild(palette.el);
+    }
+    const grid = html('div', 'uw-steps');
+    grid.style.setProperty('--steps', String(count));
+    wrap.appendChild(grid);
+    const numbers = html('div', 'uw-step-row uw-step-numbers');
+    numbers.appendChild(html('span', 'uw-step-label', 'Step'));
+    const numberTrack = html('div', 'uw-step-track');
+    const numberCells = plan.steps.map(s => { const c = html('span', 'uw-step-cell', String(s.n)); numberTrack.appendChild(c); return c; });
+    numbers.appendChild(numberTrack);
+    grid.appendChild(numbers);
+
+    const rows = [];
+    const row = (f, kind) => {
+        const el = html('div', `uw-step-row uw-step-${kind}`);
+        el.appendChild(html('span', 'uw-step-label', kind === 'kind' ? 'Kind' : title(f)));
+        const track = html('div', 'uw-step-track');
+        track.tabIndex = 0;
+        track.setAttribute('role', 'grid');
+        track.setAttribute('aria-label', `${kind === 'kind' ? 'Step kind' : title(f)} of each step: arrows choose a step and change it`);
+        const cells = plan.steps.map(() => {
+            const cell = html('span', 'uw-step-cell');
+            if (kind === 'lane') cell.appendChild(html('span', 'uw-step-fill'));
+            track.appendChild(cell);
+            return cell;
+        });
+        el.appendChild(track);
+        grid.appendChild(el);
+        const column = fx => clamp(Math.floor(fx * count), 0, count - 1);
+        const levels = (1 << f.bits) - 1;
+        let toggleTo = null;
+        onDrag(track, wrap, {
+            start: fx => { active = column(fx); toggleTo = kind === 'toggle' ? 1 - value(active, f) : null; },
+            move: (fx, fy) => {
+                active = column(fx);
+                if (kind === 'kind') set(active, f, brush);
+                else if (kind === 'toggle') set(active, f, toggleTo);
+                else set(active, f, Math.round(fy * levels));
+                draw();
+            },
+        });
+        track.addEventListener('keydown', event => {
+            const k = event.key;
+            if (k === 'ArrowLeft' || k === 'ArrowRight') active = clamp(active + (k === 'ArrowRight' ? 1 : -1), 0, count - 1);
+            else if (k === 'ArrowUp' || k === 'ArrowDown') {
+                if (kind === 'toggle') set(active, f, k === 'ArrowUp' ? 1 : 0);
+                else set(active, f, value(active, f) + (k === 'ArrowUp' ? 1 : -1));
+            } else if ((k === ' ' || k === 'Enter') && kind !== 'lane') set(active, f, kind === 'kind' ? brush : 1 - value(active, f));
+            else if (k === 'Delete' || k === 'Backspace') set(active, f, f.neutral ?? 0);
+            else return;
+            event.preventDefault();
+            draw();
+        });
+        track.addEventListener('dblclick', () => { set(active, f, f.neutral ?? 0); draw(); });
+        rows.push({ f, kind, cells });
+    };
+    if (kindField) row(kindField, 'kind');
+    toggles.forEach(f => row(f, 'toggle'));
+    lanes.forEach(f => row(f, 'lane'));
+
+    const draw = () => {
+        palette?.draw(brush);
+        for (const { f, kind, cells } of rows) {
+            const levels = (1 << f.bits) - 1, neutral = f.neutral ?? 0;
+            cells.forEach((cell, i) => {
+                const v = value(i, f);
+                cell.classList.toggle('off', i >= length);
+                cell.classList.toggle('active', i === active);
+                if (kind === 'kind') { cell.textContent = stepGlyph(f.options[v]); cell.title = `Step ${i + 1}: ${f.options[v]}`; cell.classList.toggle('rest', /pause/i.test(f.options[v])); }
+                else if (kind === 'toggle') { cell.textContent = v ? '⌒' : ''; cell.classList.toggle('on', !!v); cell.title = `Step ${i + 1}: ${title(f)} ${v ? 'on' : 'off'}`; }
+                else {
+                    const fill = cell.children[0], a = neutral / levels, b = v / levels;
+                    fill.style.bottom = `${Math.min(a, b) * 100}%`;
+                    fill.style.height = `${Math.max(Math.abs(b - a), 0.04) * 100}%`;
+                    cell.classList.toggle('changed', v !== neutral);
+                    cell.title = `Step ${i + 1}: ${title(f)} ${show(f, v)}`;
+                }
+            });
+        }
+        numberCells.forEach((cell, i) => { cell.classList.toggle('off', i >= length); cell.classList.toggle('active', i === active); });
+        readout.textContent = `Step ${active + 1}: ` + fields.map(f => `${f.name === 'type' ? '' : `${f.name} `}${show(f, value(active, f))}`).join(' · ')
+            + (length < count ? ` — plays ${length} of ${count}` : '');
+    };
+    const load = () => {
+        plan.steps.forEach((s, i) => s.bytes.forEach((def, b) => {
+            const v = io.get(def);
+            bytes[i][b] = v !== undefined && v !== null && Number.isFinite(Number(v)) ? Number(v) : neutralBytes[b];
+        }));
+        if (plan.lengthDef) {
+            const raw = io.get(plan.lengthDef);
+            length = Number.isFinite(Number(raw)) && raw !== undefined && raw !== null ? clamp(Number(raw) + 1, 1, count) : count;
+        }
+        draw();
+    };
+    load();
+    return wrap;
+}
+
 /** The widget for a plan from planUniversal. */
 export function createUniversalWidget(plan, io) {
     switch (plan.kind) {
@@ -897,6 +1047,7 @@ export function createUniversalWidget(plan, io) {
         case 'u-filter': return createFilter(plan, io);
         case 'u-osc': return createOscillator(plan, io);
         case 'u-levels': return createLevels(plan, io);
+        case 'u-steps': return createSteps(plan, io);
         default: return null;
     }
 }

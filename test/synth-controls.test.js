@@ -617,8 +617,9 @@ test('Blofeld is one group card with a separate card, channel and controls per p
 test('Blofeld controls are arranged by signal flow without dropping any control', async () => {
     const { buildStages } = await import('../frontend/js/synth-stages.js');
     const controls = await getControlsForModel('waldorf-blofeld');
-    // 71 CCs, SysEx effect types and envelope modes and attack levels, and the 16-slot matrix (source, destination, amount).
-    assert.equal(controls.length, 71 + 2 + 4 + 48);
+    // 71 CCs; SysEx effect types, envelope modes and attack levels, and arpeggiator settings; the 16-slot matrix
+    // (source, destination, amount) and the 16 arpeggiator steps (two bytes each).
+    assert.equal(controls.length, 71 + 2 + 4 + 10 + 48 + 32);
     assert.equal(controls.controlStyle, 'bars');
     assert.ok(controls.layout, 'the map layout travels with the controls');
     const stages = buildStages(controls, controls.layout);

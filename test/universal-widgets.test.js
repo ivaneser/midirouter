@@ -12,7 +12,7 @@ globalThis.fetch = async url => ({ ok: true, status: 200, json: async () => JSON
 
 // A small DOM: enough elements, attributes, classes and listeners for the widgets to be built and driven.
 class El {
-    constructor(tag) { this.tagName = tag; this.children = []; this.attributes = {}; this.listeners = {}; this.dataset = {}; this.style = {}; this.className = ''; this.textContent = ''; }
+    constructor(tag) { this.tagName = tag; this.children = []; this.attributes = {}; this.listeners = {}; this.dataset = {}; this.style = { setProperty(k, v) { this[k] = v; } }; this.className = ''; this.textContent = ''; }
     get classList() { const el = this; return { add: c => { el.className = `${el.className} ${c}`.trim(); }, remove: c => { el.className = el.className.split(' ').filter(x => x !== c).join(' '); }, toggle: (c, on) => { const has = el.className.split(' ').includes(c); if (on ?? !has) { if (!has) el.className = `${el.className} ${c}`.trim(); } else el.className = el.className.split(' ').filter(x => x !== c).join(' '); }, contains: c => el.className.split(' ').includes(c) }; }
     setAttribute(k, v) { this.attributes[k] = String(v); }
     getAttribute(k) { return this.attributes[k] ?? null; }
@@ -170,4 +170,54 @@ test('a 16-slot matrix shows one amount bar per slot, filling from the centre', 
     assert.equal(all(widget, el => el.className === 'nrpn-matrix-bar-value')[0].textContent, '+5');
     key(tracks[1], 'ArrowLeft');
     assert.deepEqual(io.sent.at(-1), ['Mod 2 Amount', 60], 'from the centre (64) down by 4');
+});
+
+test('the Blofeld arpeggiator steps become a step editor that packs each field into its byte', async () => {
+    const { createUniversalWidget } = await import('../frontend/js/universal-widgets.js');
+    const controls = await getControlsForModel('waldorf-blofeld');
+    const stages = buildStages(controls, controls.layout);
+    const arp = stages.find(s => s.title === 'Arpeggiator');
+    assert.deepEqual(arp.modules.map(m => m.title), ['Arpeggiator', 'Steps']);
+    assert.deepEqual(arp.modules[0].groups.map(g => g.label), ['Play', 'Notes', 'Live (CC)']);
+    const plan = planUniversal(arp.modules[1].groups.flatMap(g => g.controls));
+    assert.equal(plan.rest.length, 0);
+    const steps = plan.widgets[0];
+    assert.equal(steps.kind, 'u-steps');
+    assert.equal(steps.steps.length, 16);
+    assert.deepEqual(steps.steps[2].bytes.map(c => c.sndp), [329, 345]);
+    // Step 1 is "Chord" with glide and accent *2; step 3's second byte keeps its spare bit 3 when its timing changes.
+    const values = { 'Arp Step 1': (6 << 4) | 8 | 5, 'Arp Step 3 Timing': 76, 'Pattern length': 3 };
+    const io = fakeIo(values);
+    const widget = createUniversalWidget(steps, io);
+    const tracks = all(widget, el => el.className === 'uw-step-track');
+    const [, kinds, glide, accent, , timing] = tracks;   // the first row is the step numbers
+    const cells = track => track.children;
+    assert.equal(cells(kinds)[0].textContent, '≡');
+    assert.equal(cells(glide)[0].textContent, '⌒');
+    assert.equal(cells(kinds)[4].className.includes('off'), true, 'steps after the pattern length are dimmed');
+    // Paint "Pause" on step 2, then move to step 3 and nudge its timing later.
+    all(widget, el => el.attributes['aria-label'] === 'Step kind Pause')[0].listeners.click();
+    kinds.listeners.pointerdown({ button: 0, pointerId: 1, clientX: 9, clientY: 50, preventDefault() {} });
+    assert.deepEqual(io.sent.at(-1), ['Arp Step 2', (1 << 4) | 4], 'pause, neutral accent');
+    key(timing, 'ArrowRight');
+    key(timing, 'ArrowUp');
+    assert.deepEqual(io.sent.at(-1), ['Arp Step 3 Timing', 77], 'timing +1, length and bit 3 kept');
+    key(glide, ' ');
+    assert.deepEqual(io.sent.at(-1), ['Arp Step 3', 8 | 4], 'glide on');
+    key(accent, 'ArrowDown');
+    assert.deepEqual(io.sent.at(-1), ['Arp Step 3', 8 | 3]);
+});
+
+test('filter resonance follows the pointer past the edge of the graph, so the maximum is reachable', () => {
+    const cutoff = { name: 'Cutoff', min: 0, max: 127 }, res = { name: 'Resonance', min: 0, max: 127 };
+    const io = fakeIo({ Cutoff: 64, Resonance: 64 });
+    const filter = createFilter({ title: 'Filter', cutoff, res }, io);
+    const plot = all(filter, el => el.attributes.class === 'uw-plot')[0];
+    plot.listeners.pointerdown({ button: 0, pointerId: 7, clientX: 50, clientY: 20, preventDefault() {} });
+    plot.listeners.pointermove({ pointerId: 7, clientX: 50, clientY: 0 });
+    assert.equal(io.sent.filter(([n]) => n === 'Resonance').at(-1)[1], 115, 'up a fifth of the height moves 40% of the range: 64 + 51');
+    plot.listeners.pointermove({ pointerId: 7, clientX: 50, clientY: -60 });
+    assert.equal(io.sent.filter(([n]) => n === 'Resonance').at(-1)[1], 127, 'past the top edge');
+    plot.listeners.pointermove({ pointerId: 7, clientX: 50, clientY: 140 });
+    assert.equal(io.sent.filter(([n]) => n === 'Resonance').at(-1)[1], 0);
 });

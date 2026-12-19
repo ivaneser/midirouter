@@ -974,7 +974,8 @@
         "8 Octaves",
         "Arp Off"
       ],
-      "category": "arp"
+      "category": "arp",
+      "description": "Live control over CC."
     },
     {
       "cc": 13,
@@ -983,7 +984,8 @@
       "max": 127,
       "type": "slider",
       "unit": "steps",
-      "category": "arp"
+      "category": "arp",
+      "description": "Live control over CC."
     },
     {
       "cc": 14,
@@ -992,7 +994,226 @@
       "max": 127,
       "type": "toggle",
       "on_threshold": 64,
-      "category": "arp"
+      "category": "arp",
+      "description": "Live control over CC."
+    },
+    {
+      "name": "Arp Mode",
+      "type": "dropdown",
+      "min": 0,
+      "max": 3,
+      "sndp": 311,
+      "options": [
+        "Off",
+        "On",
+        "One Shot",
+        "Hold"
+      ],
+      "category": "arp",
+      "description": "Arpeggiator mode. One Shot plays the pattern once; Hold keeps playing after the keys are released."
+    },
+    {
+      "name": "Arp Pattern",
+      "type": "dropdown",
+      "min": 0,
+      "max": 16,
+      "sndp": 312,
+      "options": [
+        "Off",
+        "User",
+        "Pattern 1",
+        "Pattern 2",
+        "Pattern 3",
+        "Pattern 4",
+        "Pattern 5",
+        "Pattern 6",
+        "Pattern 7",
+        "Pattern 8",
+        "Pattern 9",
+        "Pattern 10",
+        "Pattern 11",
+        "Pattern 12",
+        "Pattern 13",
+        "Pattern 14",
+        "Pattern 15"
+      ],
+      "category": "arp",
+      "description": "Rhythm pattern. User plays the 16 steps below."
+    },
+    {
+      "name": "Arp Pattern Length",
+      "type": "dropdown",
+      "min": 0,
+      "max": 15,
+      "sndp": 323,
+      "options": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15",
+        "16"
+      ],
+      "category": "arp",
+      "description": "How many of the user steps play."
+    },
+    {
+      "name": "Arp Clock",
+      "type": "dropdown",
+      "min": 0,
+      "max": 43,
+      "sndp": 314,
+      "options": [
+        "1/96",
+        "1/48",
+        "1/32",
+        "1/16T",
+        "1/32.",
+        "1/16",
+        "1/8T",
+        "1/16.",
+        "1/8",
+        "1/4T",
+        "1/8.",
+        "1/4",
+        "1/2T",
+        "1/4.",
+        "1/2",
+        "1/1T",
+        "1/2.",
+        "1 bar",
+        "1.5 bars",
+        "2 bars",
+        "2.5 bars",
+        "3 bars",
+        "3.5 bars",
+        "4 bars",
+        "5 bars",
+        "6 bars",
+        "7 bars",
+        "8 bars",
+        "9 bars",
+        "10 bars",
+        "12 bars",
+        "14 bars",
+        "16 bars",
+        "18 bars",
+        "20 bars",
+        "24 bars",
+        "28 bars",
+        "32 bars",
+        "36 bars",
+        "40 bars",
+        "48 bars",
+        "64 bars",
+        "96 bars",
+        "128 bars"
+      ],
+      "category": "arp",
+      "description": "Note value of one arpeggiator step."
+    },
+    {
+      "name": "Arp Direction",
+      "type": "dropdown",
+      "min": 0,
+      "max": 3,
+      "sndp": 317,
+      "options": [
+        "Up",
+        "Down",
+        "Alt Up",
+        "Alt Down"
+      ],
+      "category": "arp",
+      "description": "Order the arpeggio runs through the held notes."
+    },
+    {
+      "name": "Arp Octaves",
+      "type": "dropdown",
+      "min": 0,
+      "max": 9,
+      "sndp": 316,
+      "options": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10"
+      ],
+      "category": "arp",
+      "description": "How many octaves the arpeggio spans."
+    },
+    {
+      "name": "Arp Note Order",
+      "type": "dropdown",
+      "min": 0,
+      "max": 5,
+      "sndp": 318,
+      "options": [
+        "As Played",
+        "Reversed",
+        "Key Lo>Hi",
+        "Key Hi>Lo",
+        "Vel Lo>Hi",
+        "Vel Hi>Lo"
+      ],
+      "category": "arp",
+      "description": "Which held note comes first."
+    },
+    {
+      "name": "Arp Velocity",
+      "type": "dropdown",
+      "min": 0,
+      "max": 6,
+      "sndp": 319,
+      "options": [
+        "Each Note",
+        "First Note",
+        "Last Note",
+        "Fix 32",
+        "Fix 64",
+        "Fix 100",
+        "Fix 127"
+      ],
+      "category": "arp",
+      "description": "Where the arpeggio notes take their velocity from."
+    },
+    {
+      "name": "Arp Reset",
+      "type": "dropdown",
+      "min": 0,
+      "max": 1,
+      "sndp": 322,
+      "options": [
+        "Off",
+        "On"
+      ],
+      "category": "arp",
+      "description": "On: the pattern starts from step 1 at each new arpeggio."
+    },
+    {
+      "name": "Arp Timing Factor",
+      "type": "slider",
+      "min": 0,
+      "max": 127,
+      "sndp": 320,
+      "category": "arp",
+      "description": "How strongly the steps’ timing offsets (early/late) are applied."
     }
   ],
   "controls_global": [
@@ -1415,11 +1636,53 @@
       },
       {
         "title": "Arpeggiator",
-        "hint": "Plays held notes as a pattern.",
+        "hint": "Plays held notes as a pattern. With Pattern set to User, the 16 steps below play: pick a step kind and click steps to paint it; drag the bars for accent, length and timing; the arc between steps is glide.",
         "modules": [
           {
             "title": "Arpeggiator",
-            "section": "arp"
+            "section": "arp",
+            "exclude": [
+              "Arp Step"
+            ],
+            "groups": [
+              {
+                "label": "Play",
+                "match": [
+                  "Arp Mode",
+                  "Arp Pattern",
+                  "Arp Clock",
+                  "Arp Pattern Length"
+                ]
+              },
+              {
+                "label": "Notes",
+                "match": [
+                  "Arp Direction",
+                  "Arp Octaves",
+                  "Arp Note Order",
+                  "Arp Velocity",
+                  "Arp Reset",
+                  "Arp Timing"
+                ]
+              },
+              {
+                "label": "Live (CC)",
+                "match": [
+                  "Range",
+                  "Length",
+                  "Active"
+                ]
+              }
+            ],
+            "full": true
+          },
+          {
+            "title": "Steps",
+            "section": "arp",
+            "match": [
+              "Arp Step"
+            ],
+            "full": true
           }
         ]
       }
@@ -1535,6 +1798,90 @@
         "Modifier 4 amount"
       ],
       "note": "Slot n: source = first + 3(n-1), destination +1, amount +2 (64 = none, 0 = -64, 127 = +63)."
+    },
+    "arp": {
+      "steps": 16,
+      "first": 327,
+      "second": 343,
+      "note": "Each step is two bytes: type (bits 4-6), glide (bit 3) and accent (bits 0-2); then length (bits 4-6) and timing (bits 0-2). Bit 3 of the second byte is kept as it is.",
+      "fields": [
+        {
+          "name": "type",
+          "byte": 0,
+          "shift": 4,
+          "bits": 3,
+          "neutral": 0,
+          "options": [
+            "Normal",
+            "Pause",
+            "Previous",
+            "First",
+            "Last",
+            "First+Last",
+            "Chord",
+            "Random"
+          ]
+        },
+        {
+          "name": "glide",
+          "byte": 0,
+          "shift": 3,
+          "bits": 1,
+          "neutral": 0
+        },
+        {
+          "name": "accent",
+          "byte": 0,
+          "shift": 0,
+          "bits": 3,
+          "neutral": 4,
+          "options": [
+            "Silent",
+            "/4",
+            "/3",
+            "/2",
+            "*1",
+            "*2",
+            "*3",
+            "*4"
+          ]
+        },
+        {
+          "name": "length",
+          "byte": 1,
+          "shift": 4,
+          "bits": 3,
+          "neutral": 4,
+          "options": [
+            "Legato",
+            "-3",
+            "-2",
+            "-1",
+            "±0",
+            "+1",
+            "+2",
+            "+3"
+          ]
+        },
+        {
+          "name": "timing",
+          "byte": 1,
+          "shift": 0,
+          "bits": 3,
+          "neutral": 4,
+          "options": [
+            "Random",
+            "-3",
+            "-2",
+            "-1",
+            "±0",
+            "+1",
+            "+2",
+            "+3"
+          ]
+        }
+      ],
+      "lengthParam": 323
     }
   }
 }
