@@ -433,11 +433,13 @@ test('DeviceManager lists devices flat; clicking a name expands its controls and
         assert.equal(sent[0].target, 'craft-output-9');
         assert.deepEqual(sent[0].data.bytes, [0xB0, 1, 42]);
 
-        const pan = findAll(panel, el => el.type === 'range' && el.dataset.cc === '32')[0];
+        // The filter envelope amount is drawn on the filter curve; the amp envelope amount stays a signed knob.
+        assert.ok(findAll(panel, el => el.className === 'synth-widget nrpn-widget uw-widget uw-filter').length >= 1, 'filter response graph');
+        const pan = findAll(panel, el => el.type === 'range' && el.dataset.cc === '51')[0];
         assert.equal(pan.value, '0', 'signed knob starts at neutral without transmitting');
         assert.equal(sent.length, 1);
         pan.listeners.input();
-        assert.deepEqual(sent[1].data.bytes, [0xB0, 32, 63], 'displayed zero sends the MIDI midpoint');
+        assert.deepEqual(sent[1].data.bytes, [0xB0, 51, 63], 'displayed zero sends the MIDI midpoint');
 
         // Collapsing removes the panel again.
         await craftName.click();
@@ -453,21 +455,22 @@ test('DeviceManager lists devices flat; clicking a name expands its controls and
         const microPanel = microItem.querySelector('.synth-controls');
         assert.ok(microPanel);
         assert.equal(sent.length, beforeOpen, 'opening MicroFreak must not modify the synth');
-        // Cutoff/resonance and the envelope are drawn as graphs; the rest stay knobs.
-        assert.equal(findAll(microPanel, el => el.className === 'midi-knob').length, 13);
+        // The filter (cutoff, resonance, envelope amount) and both envelopes (the cycling one with its hold) are graphs; the rest stay knobs.
+        assert.equal(findAll(microPanel, el => el.className === 'midi-knob').length, 11);
         assert.equal(findAll(microPanel, el => el.type === 'range' && el.dataset.cc === '23').length, 0);
-        const pad = findAll(microPanel, el => el.attributes?.class === 'synth-xy')[0];
-        assert.ok(pad, 'filter section must render the cutoff/resonance pad');
-        assert.equal(findAll(microPanel, el => el.attributes?.class === 'synth-adsr').length, 2, 'envelope + cycling envelope graphs');
+        const pad = findAll(microPanel, el => el.attributes?.class === 'uw-plot' && /^Filter/.test(el.attributes['aria-label']))[0];
+        assert.ok(pad, 'filter section must render the filter response graph');
+        assert.equal(findAll(microPanel, el => /uw-env$/.test(el.className || '')).length, 2, 'envelope + cycling envelope graphs');
         pad.listeners.keydown({ key: 'ArrowRight', shiftKey: false, preventDefault() {} });
         assert.equal(sent.at(-1).target, 'microfreak-output');
         assert.deepEqual(sent.at(-1).data.bytes, [0xB0, 23, 8]);
         pad.listeners.keydown({ key: 'ArrowUp', shiftKey: true, preventDefault() {} });
         assert.deepEqual(sent.at(-1).data.bytes, [0xB0, 83, 1]);
-        const cutoff = findAll(microPanel, el => el.type === 'range' && el.dataset.cc === '26')[0];
-        cutoff.value = '96';
-        cutoff.listeners.input();
-        assert.deepEqual(sent.at(-1).data.bytes, [0xB0, 26, 96]);
+        assert.equal(findAll(microPanel, el => el.type === 'range' && el.dataset.cc === '26').length, 0, 'the filter envelope amount is on the graph');
+        const knob = findAll(microPanel, el => el.type === 'range' && el.dataset.cc)[0];
+        knob.value = '96';
+        knob.listeners.input();
+        assert.deepEqual(sent.at(-1).data.bytes, [0xB0, Number(knob.dataset.cc), 96]);
         const hold = findAll(microPanel, el => el.type === 'checkbox')[0];
         hold.checked = true;
         hold.listeners.change();
@@ -505,10 +508,10 @@ test('DeviceManager lists devices flat; clicking a name expands its controls and
         assert.deepEqual(sent.at(-1), { type: 'select-preset', target: 'microfreak-output', channel: 16, index: 0 });
         presetButtons.find(button => button.title.startsWith('Previous preset')).listeners.click();
         assert.deepEqual(sent.at(-1), { type: 'select-preset', target: 'microfreak-output', channel: 16, index: 0 }, 'previous preset clamps at zero');
-        assert.equal(cutoff.value, '0', 'a new sound puts the knobs back to their start positions');
-        cutoff.value = '96';
-        cutoff.listeners.input();
-        assert.deepEqual(sent.at(-1).data.bytes, [0xBF, 26, 96], 'open knobs use the new channel immediately');
+        assert.equal(knob.value, knob.dataset.start, 'a new sound puts the knobs back to their start positions');
+        knob.value = '96';
+        knob.listeners.input();
+        assert.deepEqual(sent.at(-1).data.bytes, [0xBF, Number(knob.dataset.cc), 96], 'open knobs use the new channel immediately');
         hold.checked = false;
         hold.listeners.change();
         assert.deepEqual(sent.at(-1).data.bytes, [0xBF, 64, 0]);
@@ -519,8 +522,8 @@ test('DeviceManager lists devices flat; clicking a name expands its controls and
         const saved = { [deviceChannelKey('Arturia MicroFreak')]: 3 };
         manager.updateChannels(saved);
         assert.equal(channelSelect.value, '3', 'shared settings update the existing selector');
-        cutoff.listeners.input();
-        assert.deepEqual(sent.at(-1).data.bytes, [0xB2, 26, 96], 'settings from another client affect open controls');
+        knob.listeners.input();
+        assert.deepEqual(sent.at(-1).data.bytes, [0xB2, Number(knob.dataset.cc), 96], 'settings from another client affect open controls');
         assert.ok(microItem.contains(microPanel), 'settings updates keep controls open');
         const ntsItem = deviceList.children.find(el => el.children[0]?.textContent === 'NTS-1 digital kit');
         await ntsItem.children[0].click();
@@ -581,17 +584,18 @@ test('Blofeld is one group card with a separate card, channel and controls per p
 
         // Each part has its own controls; values go out on the part's channel and stay separate.
         await cards[1].children[0].click();
-        const knob3 = findAll(cards[1], el => el.type === 'range')[0];
-        knob3.value = '77';
-        knob3.listeners.input();
+        // The Blofeld's amounts are bars, not knobs.
+        assert.equal(findAll(cards[1], el => el.type === 'range' && el.dataset.cc).length, 0, 'no CC knobs');
+        const bar3 = findAll(cards[1], el => el.className === 'uw-bar-track')[0];
+        bar3.listeners.keydown({ key: 'ArrowRight', shiftKey: false, preventDefault() {} });
         assert.equal(sent.at(-1).type, 'midi-send');
         assert.equal(sent.at(-1).data.bytes[0], 0xB4, 'part 3 sends on channel 5');
-        assert.equal(sent.at(-1).data.bytes[2], 77);
+        assert.equal(sent.at(-1).data.bytes[2], 4);
         await cards[0].children[0].click();
-        const knob1 = findAll(cards[0], el => el.type === 'range')[0];
-        knob1.value = '12';
-        knob1.listeners.input();
+        const bar1 = findAll(cards[0], el => el.className === 'uw-bar-track')[0];
+        bar1.listeners.keydown({ key: 'ArrowRight', shiftKey: true, preventDefault() {} });
         assert.equal(sent.at(-1).data.bytes[0], 0xB0, 'part 1 sends on channel 1');
+        assert.equal(sent.at(-1).data.bytes[2], 1, 'part 1 keeps its own value');
 
         // Changing a part's channel is saved for that part only.
         findAll(cards[1], el => el.className === 'device-midi-channel')[0].value = '9';
@@ -613,8 +617,9 @@ test('Blofeld is one group card with a separate card, channel and controls per p
 test('Blofeld controls are arranged by signal flow without dropping any control', async () => {
     const { buildStages } = await import('../frontend/js/synth-stages.js');
     const controls = await getControlsForModel('waldorf-blofeld');
-    // 71 CCs, two SysEx effect types and the 16-slot matrix (source, destination, amount).
-    assert.equal(controls.length, 71 + 2 + 48);
+    // 71 CCs, SysEx effect types and envelope modes and attack levels, and the 16-slot matrix (source, destination, amount).
+    assert.equal(controls.length, 71 + 2 + 4 + 48);
+    assert.equal(controls.controlStyle, 'bars');
     assert.ok(controls.layout, 'the map layout travels with the controls');
     const stages = buildStages(controls, controls.layout);
     assert.deepEqual(stages.map(stage => stage.title), ['Sound source', 'Filters', 'Amplifier and effects', 'Envelopes', 'Modulation', 'Arpeggiator']);
@@ -629,7 +634,7 @@ test('Blofeld controls are arranged by signal flow without dropping any control'
     assert.equal(matrix.groups[0].controls.length, 48);
     assert.deepEqual(stages[2].modules.find(module => module.title === 'Effects').groups[0].controls.map(c => c.name), ['FX1 Mix', 'FX2 Mix', 'FX1 Type', 'FX2 Type']);
     const filterEnv = stages[3].modules.find(module => module.title === 'Filter envelope');
-    assert.deepEqual(filterEnv.groups[0].controls.map(c => c.cc), [95, 96, 97, 98, 99, 100]);
+    assert.deepEqual(filterEnv.groups[0].controls.map(id), [95, 'sysex 200', 96, 97, 98, 99, 100, 'sysex 196']);
     const osc1 = stages[0].modules[0];
     assert.deepEqual(osc1.groups.map(group => group.label), ['Pitch', 'Tone', 'FM']);
 });

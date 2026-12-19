@@ -541,3 +541,45 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 
 /* A clip chosen while the transport is stopped waits for Play */
 .session-slot.queued { background: #493d27; border-color: #c5a56b; color: #fae4ba; border-style: dashed; }
+
+/* Universal graph widgets (universal-widgets.js): envelope, LFO, filter, oscillator, faders, bars */
+.uw-widget { display: grid; gap: 6px; }
+.uw-plot { display: block; width: 100%; max-width: 460px; height: auto; touch-action: none; background: #0f151a; border-radius: 6px; cursor: crosshair; }
+.uw-plot:focus-visible, .uw-stepper:focus-visible, .uw-bar-track:focus-visible, .uw-fader-track:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.uw-plot .synth-dot.chosen { stroke: #e8f6d6; stroke-width: 2.5; }
+.uw-keyoff { stroke: #5b6b78; stroke-width: 1; stroke-dasharray: 2 3; }
+.uw-loop { fill: none; stroke: #f0b45a; stroke-width: 1.5; stroke-dasharray: 3 2; }
+.uw-fade { fill: #b4e48014; stroke: none; }
+.uw-env-line { stroke: #f0b45a; stroke-width: 2; stroke-dasharray: 4 3; }
+.uw-env-dot { fill: #f0b45a; stroke: #0f151a; stroke-width: 1.5; cursor: ew-resize; }
+.uw-pw { stroke: #f0b45a88; stroke-width: 1; stroke-dasharray: 2 2; }
+.uw-chips { display: flex; flex-wrap: wrap; gap: 3px; }
+.uw-chip { min-width: 30px; min-height: 28px; padding: 2px 7px; border-radius: 7px; font-size: .72rem; line-height: 1.1; }
+.uw-chip[aria-pressed="true"] { background: var(--accent); color: #11181d; border-color: var(--accent); }
+.uw-wave-nav { display: flex; align-items: center; gap: 4px; }
+.uw-wave-nav .uw-select, .uw-wave-name { flex: 1 1 auto; min-width: 0; text-align: center; font-size: .78rem; }
+.uw-select { min-height: 30px; padding: 2px 6px; font-size: .78rem; }
+.uw-steppers { display: grid; grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); gap: 4px; }
+.uw-stepper { display: grid; justify-items: center; gap: 1px; padding: 4px 2px; border: 1px solid var(--line); border-radius: 8px; background: #0f151a; cursor: ns-resize; touch-action: none; user-select: none; }
+.uw-stepper.dragging { border-color: var(--accent); }
+.uw-stepper-name { font-size: .625rem; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.uw-stepper-value { font: 600 .875rem/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; color: #d3e6bf; }
+.uw-faders { display: flex; gap: 10px; justify-content: space-around; padding: 2px 0; }
+.uw-fader { display: grid; justify-items: center; gap: 3px; flex: 1 1 0; min-width: 34px; }
+.uw-fader-track { position: relative; width: 22px; height: 96px; border-radius: 6px; background: #0f151a; border: 1px solid var(--line); cursor: ns-resize; touch-action: none; overflow: hidden; }
+.uw-fader-fill { position: absolute; left: 0; right: 0; bottom: 0; background: linear-gradient(to top, #6f9a46, var(--accent)); }
+.uw-fader-value { font: 600 .72rem ui-monospace, Menlo, monospace; color: #d3e6bf; }
+.uw-fader-name { font-size: .6875rem; color: var(--muted); text-align: center; }
+.uw-bars { display: grid; gap: 5px; }
+.uw-bar { display: grid; grid-template-columns: minmax(84px, 42%) 1fr 44px; align-items: center; gap: 6px; }
+.uw-bar-name { font-size: .72rem; color: #c9d6e0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.uw-bar-track { position: relative; height: 18px; border-radius: 5px; background: #0f151a; border: 1px solid var(--line); cursor: ew-resize; touch-action: none; overflow: hidden; }
+.uw-bar-track.bipolar::before { content: ''; position: absolute; left: calc(50% - 1px); top: 2px; bottom: 2px; width: 2px; background: #5b6b78; }
+.uw-bar-fill { position: absolute; top: 2px; bottom: 2px; border-radius: 3px; background: var(--accent); opacity: .85; }
+.uw-bar-value { font: 600 .72rem ui-monospace, Menlo, monospace; color: #d3e6bf; text-align: right; }
+.synth-control-bars { grid-template-columns: minmax(0, 1fr) !important; }
+.synth-control-bars > .uw-bars, .synth-control-bars > .synth-widget { grid-column: 1 / -1; }
+.synth-control-bars > .uw-widget { max-width: none; padding: 0; background: transparent; border: 0; }
+.synth-control-bars > .synth-control { justify-self: start; }
+.uw-chip.uw-flag { margin-left: auto; border-style: dashed; }
+.uw-chip.uw-flag[aria-pressed="true"] { border-style: solid; background: #f0b45a; border-color: #f0b45a; color: #11181d; }

@@ -2,6 +2,7 @@
 import { attachMidiKnob } from './midi-knob.js?v=26';
 import { planWidgets, createXYPad, createAdsrGraph } from './synth-widgets.js?v=5';
 import { planNrpnWidgets, createNrpnWidget } from './nrpn-widgets.js?v=22';
+import { planUniversal, createUniversalWidget, createBars, isSlider } from './universal-widgets.js?v=2';
 import { connectedDevices, uniquePorts } from './connected-devices.js';
 import { groupSynthControls } from './synth-layout.js?v=24';
 import { buildStages } from './synth-stages.js?v=4';
@@ -831,7 +832,8 @@ export class DeviceManager {
                     if (raw !== undefined) return nativeFromNrpn(definition, raw);
                     const cc = this._controlValues.get(`${device.id}:${channelNumber}:${definition.cc}`);
                     if (cc === undefined) return undefined;
-                    return definition.nrpn === undefined ? cc : nativeFromCc(definition, cc);
+                    // A signed control (pan) is given in its own range, as `set` takes it.
+                    return definition.nrpn === undefined ? cc - (Number(definition.min) < 0 ? -Number(definition.min) : 0) : nativeFromCc(definition, cc);
                 },
                 // A real knob for a control, for graphs that host knobs (the modulation matrix).
                 knob: definition => this._createDeviceControl(device, model, definition, part),
@@ -845,14 +847,19 @@ export class DeviceManager {
                 // Graphs that depend on another control (the operator names on the algorithm) hear about its changes here.
                 onChange: listener => { changeListeners.add(listener); },
             };
-            // Graphs first, then the remaining controls as knobs.
+            // Graphs first, then the remaining controls: amount bars (maps with "controlStyle": "bars") or knobs;
+            // drop-downs and switches stay as they are.
+            const bars = controls.controlStyle === 'bars';
             const fill = (grid, widgets, rest) => {
                 for (const plan of widgets) {
                     if (plan.kind === 'xy') grid.appendChild(createXYPad(plan, send, saved));
                     else if (plan.kind === 'adsr') grid.appendChild(createAdsrGraph(plan, send, saved));
+                    else if (plan.kind.startsWith('u-')) grid.appendChild(createUniversalWidget(plan, io));
                     else grid.appendChild(createNrpnWidget(plan, io));
                 }
-                for (const definition of rest) grid.appendChild(this._createDeviceControl(device, model, definition, part));
+                const sliders = bars ? rest.filter(isSlider) : [];
+                if (sliders.length) grid.appendChild(createBars(sliders, io));
+                for (const definition of rest) if (!sliders.includes(definition)) grid.appendChild(this._createDeviceControl(device, model, definition, part));
             };
             const stages = controls.layout ? buildStages(controls, controls.layout) : null;
             if (stages?.length) {
@@ -877,14 +884,14 @@ export class DeviceManager {
                         card.appendChild(title);
                         const moduleControls = module.groups.flatMap(group => group.controls);
                         const drawn = planNrpnWidgets(moduleControls, controls.algorithms, controls.nrpnParams, controls.find(control => control.name === 'Algorithm'));
-                        const basic = planWidgets(moduleControls.filter(control => !drawn.used.has(control)));
+                        const basic = planUniversal(moduleControls.filter(control => !drawn.used.has(control)));
                         const widgets = [...drawn.widgets, ...basic.widgets];
                         const rest = basic.rest;
                         // The modulation matrix and the LFO plots (side by side) take the whole width of the section.
                         if (module.full || drawn.widgets.some(plan => plan.kind === 'matrix' || plan.kind === 'lfo-plots')) card.className += ' synth-module-full';
                         if (widgets.length) {
                             const grid = document.createElement('div');
-                            grid.className = `synth-control-grid synth-module-widgets${drawn.widgets.length ? ' synth-module-widgets-wide' : ''}`;
+                            grid.className = `synth-control-grid synth-module-widgets${widgets.length ? ' synth-module-widgets-wide' : ''}`;
                             fill(grid, widgets, []);
                             card.appendChild(grid);
                         }
@@ -900,7 +907,7 @@ export class DeviceManager {
                                 wrap.appendChild(label);
                             }
                             const grid = document.createElement('div');
-                            grid.className = 'synth-control-grid';
+                            grid.className = 'synth-control-grid' + (bars && own.some(isSlider) ? ' synth-control-bars' : '');
                             fill(grid, [], own);
                             wrap.appendChild(grid);
                             card.appendChild(wrap);
@@ -920,7 +927,8 @@ export class DeviceManager {
                     group.className = 'synth-control-grid';
                     section.appendChild(group);
                     panel.appendChild(section);
-                    const { widgets, rest } = planWidgets(sectionControls);
+                    const { widgets, rest } = planUniversal(sectionControls);
+                    if (bars && rest.some(isSlider)) group.className += ' synth-control-bars';
                     fill(group, widgets, rest);
                 }
             }
@@ -997,7 +1005,7 @@ export class DeviceManager {
                 const value = this._sndpValues.get(`${target}:${channel}:${input.dataset.sndp}`);
                 if (value === undefined || input === document.activeElement) continue;
                 if (input.type === 'range') { input.value = String(value); input.dispatchEvent(new Event('knob-sync')); }
-                else if (input.tagName === 'SELECT') input.selectedIndex = value;
+                else if (input.tagName === 'SELECT') input.selectedIndex = dropdownIndex({ min: Number(input.dataset.min || 0), values: input.dataset.values ? JSON.parse(input.dataset.values) : null }, value);
             }
             for (const widget of panel.querySelectorAll('.synth-widget')) widget.dispatchEvent(new Event('widget-sync'));
         }
