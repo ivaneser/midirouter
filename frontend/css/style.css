@@ -222,7 +222,7 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .device-part { background: #202a33; }
 .device-part-add, .device-part-remove { min-height: 44px; padding: 4px 12px; }
 .device-part-remove { min-width: 44px; font-size: .9rem; font-weight: 500; }
-.device-midi-channel { width: 72px; min-height: 44px; font-size: .75rem; }
+.device-midi-channel { width: 84px; min-height: 44px; font-size: .75rem; }
 .device-item > .synth-controls { grid-column: 1 / -1; }
 .synth-card-name { font-weight: 600; }
 .synth-card-status { color: var(--muted); font-size: .75rem; }
