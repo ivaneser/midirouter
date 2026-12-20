@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { clipSignature, filledClips } from './daw.js';
-import { SequencerError, SequencerLink, SEQUENCERS, PATTERNS, clipProblem, enableReplies, notesOf, partType, readPatterns, restorePatterns, setPartType, status, writePatterns, TRACKS } from './device-sequencer.js';
+import { SequencerError, SequencerLink, SEQUENCERS, PATTERNS, clipProblem, enableReplies, notesOf, partType, readPatterns, restorePatterns, selectNow, setPartType, status, writePatterns, TRACKS } from './device-sequencer.js';
 
 const KEEP_COPIES = 30;
 const folderName = target => target.split(':')[0].replace(/[^\w-]+/g, '_') || 'device';
@@ -91,6 +91,19 @@ export class DeviceSequencers {
         // What the instrument plays now is not the router's clips any more.
         for (const { track } of content.tracks) this.daw.tracks.forEach((t, i) => { if (t.onDevice && t.channel === track + 1) this.daw.setOnDevice(i, null); });
         return { restored: name, tracks: content.tracks.map(t => ({ track: t.track + 1, patterns: t.patterns.map(p => p.pattern + 1) })) };
+    }
+
+    // The instrument (connected now) whose sequencer the router writes to, or undefined.
+    instrument(ports) { return ports.find(port => SEQUENCERS.includes(this.protocolOf(port))); }
+
+    // Selects a pattern (track from 1, pattern from 0) at once, outside the queue of run(): it is timed
+    // by the DAW and must not wait for a read or write in progress.
+    selectPattern(target, track, pattern) {
+        if (!SEQUENCERS.includes(this.protocolOf(target))) return false;
+        let link = this.links.get(target);
+        if (!link) this.links.set(target, link = new SequencerLink(bytes => this.send(target, bytes), this.linkOptions));
+        selectNow(link, track - 1, pattern);
+        return true;
     }
 
     async _partTypes(link, { parts }) {

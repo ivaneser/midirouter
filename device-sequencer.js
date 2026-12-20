@@ -188,6 +188,9 @@ const same = (a, b) => {
 
 const storeOf = async (link, track) => (await link.byte(AT.type(track)) === DRUM_TYPE ? { drum: true, ...stepGrid(track) } : eventList(track));
 
+// Pattern Select without waiting for an answer: while the instrument plays, the router times it to a pattern's end.
+export const selectNow = (link, track, pattern) => link.write(AT.selected(track), [pattern]);
+
 async function select(link, track, pattern) {
     await link.write(AT.selected(track), [pattern]);
     const now = await link.byte(AT.selected(track));

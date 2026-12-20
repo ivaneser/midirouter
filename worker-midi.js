@@ -37,6 +37,7 @@ const MIDI_DEBUG = process.env.MIDI_DEBUG === '1';
 // and the audio metronome, so the worker can run in tests without devices.
 // Pause between the sounds of a restored session so a busy synth does not drop one.
 const PRESET_RESTORE_GAP_MS = 300;
+const PATTERN_LEAD_MS = 20;   // an instrument's pattern change goes this long before the clip switch (_queueDevicePattern)
 // A patch dump of ~1000 CCs takes about 2.5 s; it is complete once the synth has been quiet this long.
 const NRPN_READ_QUIET_MS = 400;
 const NRPN_READ_TIMEOUT_MS = 8000;
@@ -1137,8 +1138,48 @@ class MIDIRouterWorker {
             // 2 ms early when a clip follows: the old notes are released before the new ones sound.
             playback.stopTimer = setTimeout(() => this._finishClipStop(trackIdx, playback), Math.max(0, playback.stopAtMs - performance.now() - (playback.nextClip ? 2 : 0)));
             if (playback.nextClip) playback.prepareTimer = setTimeout(() => this._prepareNext(trackIdx, playback), Math.max(0, playback.stopAtMs - performance.now() - 600));
+            if (playback.nextClip) this._queueDevicePattern(trackIdx, playback);
         }
         this._broadcastStateLater();
+    }
+
+    // ---- Tracks the instrument plays itself (device-sequencers.js): its patterns follow the DAW's clips ----
+
+    // The pattern (from 0) of the instrument that holds a clip of a track it plays: its clips with notes are patterns 1, 2, ...
+    _devicePattern(trackIdx, slot) {
+        const track = this.daw.tracks[trackIdx];
+        if (!track?.onDevice || !track.clips[slot]?.notes.length) return null;
+        const pattern = track.clips.slice(0, slot).filter(clip => clip.notes.length > 0).length;
+        return pattern < track.onDevice.length ? pattern : null;
+    }
+
+    _selectDevicePattern(trackIdx, pattern) {
+        const target = this._sequencerHub().instrument([...this.outputs.keys()]);
+        const track = this.daw.tracks[trackIdx];
+        if (!target || pattern == null || !track) return;
+        try {
+            this._sequencerHub().selectPattern(target, track.channel, pattern);
+            console.log(`[SEQUENCER] ${target}: track ${track.channel} -> pattern ${pattern + 1}`);
+        } catch (error) { console.error('[SEQUENCER] pattern select failed:', error.message); }
+    }
+
+    // A clip switch on such a track happens at the end of the clip that plays (_queueClipStop): the instrument changes its
+    // pattern at the same moment, a little before it (its next step comes with the router's clock, which is not shifted by
+    // the audio offset).
+    _queueDevicePattern(trackIdx, playback) {
+        const pattern = this._devicePattern(trackIdx, playback.nextClip.slot);
+        if (pattern == null) return;
+        const at = playback.stopAtMs - Math.max(0, this.audioOffsetMs || 0) - PATTERN_LEAD_MS;
+        playback.patternTimer = setTimeout(() => this._selectDevicePattern(trackIdx, pattern), Math.max(0, at - performance.now()));
+    }
+
+    // Before Play: every such track starts on the pattern of the clip it starts with.
+    _selectDevicePatternsForStart() {
+        this.daw.followDeviceTracks();
+        this.daw.tracks.forEach((track, trackIdx) => {
+            const slot = this.daw.clipState[trackIdx];
+            if (track.onDevice && slot >= 0) this._selectDevicePattern(trackIdx, this._devicePattern(trackIdx, slot));
+        });
     }
 
     _stopTrackPlayback(trackIdx) {
@@ -1146,6 +1187,7 @@ class MIDIRouterWorker {
         const playback = this._trackPlayTimers.get(trackIdx);
         if (playback) {
             clearTimeout(playback.stopTimer);
+            clearTimeout(playback.patternTimer);
             clearTimeout(playback.prepareTimer);
             this._dropPrepared(playback.prepared);
             playback.prepared = null;
@@ -2622,6 +2664,7 @@ class MIDIRouterWorker {
             case 'daw_start_transport': {
                 const starting = !this._transportPlaying;
                 const resuming = starting && daw.paused;
+                if (starting && !resuming) this._selectDevicePatternsForStart();
                 if (starting) {
                     daw.startTransport();
                     this._transportPlaying = true;
