@@ -1,5 +1,6 @@
 import { noteName } from './piano-roll.js';
 import { attachMidiKnob } from './midi-knob.js?v=23';
+import { scaleById, isAllowed } from './scales.js?v=2';
 
 export class MidiKeyboard {
     constructor(deviceManager) {
@@ -60,6 +61,12 @@ export class MidiKeyboard {
             if (Number(this.highC.value) < Number(this.lowC.value)) this.lowC.value = this.highC.value;
             this.render();
         });
+        // The session's scale (its controls are filled by the piano roll): with one, only its notes are keys.
+        this.scaleSelect = document.getElementById('piano-roll-scale');
+        this.rootSelect = document.getElementById('piano-roll-root');
+        for (const select of [this.scaleSelect, this.rootSelect]) for (const type of ['change', 'scale-sync']) {
+            select?.addEventListener(type, () => { this.releaseAll(); this.render(); });
+        }
         this.sustainButton = document.getElementById('keyboard-sustain');
         this.sustainButton.addEventListener('click', () => this.setSustain(!this.sustain));
         this.section.addEventListener('toggle', () => {
@@ -148,13 +155,19 @@ export class MidiKeyboard {
 
     render() {
         this.keys.replaceChildren();
-        const base = (Number(this.lowC.value) + 1) * 12;
-        const end = (Number(this.highC.value) + 1) * 12;
+        // The range runs from one octave's root note to another's: the two lists name the root (D3 ... D5 for D).
+        const scale = scaleById(this.scaleSelect?.value), root = Number(this.rootSelect?.value) || 0;
+        for (const select of [this.lowC, this.highC]) for (const option of select.options) option.text = noteName((Number(option.value) + 1) * 12 + root);
+        const base = (Number(this.lowC.value) + 1) * 12 + root;
+        const end = Math.min(127, (Number(this.highC.value) + 1) * 12 + root);
+        this.keys.classList.toggle('in-scale', !!scale);
         for (let note = base; note <= end; note++) {
+            // In a scale every key is one of its notes, side by side: nothing wrong can be played.
+            if (!isAllowed(note, root, scale)) continue;
             const button = document.createElement('button');
             button.type = 'button';
-            const black = [1, 3, 6, 8, 10].includes(note % 12);
-            button.className = `keyboard-key ${black ? 'black' : 'white'}`;
+            const black = !scale && [1, 3, 6, 8, 10].includes(note % 12);
+            button.className = `keyboard-key ${black ? 'black' : 'white'}${scale && (note - root) % 12 === 0 ? ' root' : ''}`;
             button.dataset.note = String(note);
             button.textContent = noteName(note);
             button.setAttribute('aria-label', `Play ${noteName(note)}`);

@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#101418">
     <meta name="color-scheme" content="dark">
     <title>MIDI Router · Session</title>
-    <link rel="stylesheet" href="/css/style.css?v=120">
+    <link rel="stylesheet" href="/css/style.css?v=121">
 </head>
 <body>
     <div id="app">
@@ -76,8 +76,6 @@
                 <div class="piano-roll-toolbar">
                     <label>MIDI <select id="piano-roll-channel" aria-label="Piano roll MIDI channel"></select></label>
                     <label>Clip <select id="piano-roll-clip" aria-label="Piano roll clip"></select></label>
-                    <label>Scale <select id="piano-roll-scale" aria-label="Scale"></select></label>
-                    <label>Root <select id="piano-roll-root" aria-label="Scale root note"></select></label>
                     <label title="Length of this clip in 16th steps (1-128), as a pattern of an instrument's own sequencer. Empty: whole bars">Steps <input type="number" id="piano-roll-steps" min="1" max="128" step="1" inputmode="numeric" aria-label="Clip length in 16th steps" disabled></label>
                     <label title="How often the selected note plays on each pass">Chance <select id="piano-roll-chance" aria-label="Chance of the selected note" disabled></select></label>
                     <label>Zoom <button type="button" id="piano-roll-zoom-out" aria-label="Zoom out" title="Zoom out">&minus;</button><button type="button" id="piano-roll-zoom-in" aria-label="Zoom in" title="Zoom in">+</button></label>
@@ -95,12 +93,14 @@
                 <div class="piano-roll-toolbar">
                     <label>Output <select id="keyboard-output" aria-label="Keyboard MIDI output"></select></label>
                     <label><select id="keyboard-channel" aria-label="Keyboard MIDI channel"></select></label>
-                    <label><select id="keyboard-low-c" aria-label="Keyboard lowest C"></select></label>
-                    <label><select id="keyboard-high-c" aria-label="Keyboard highest C"></select></label>
+                    <label><select id="keyboard-low-c" aria-label="Keyboard lowest note"></select></label>
+                    <label><select id="keyboard-high-c" aria-label="Keyboard highest note"></select></label>
+                    <label title="The session's scale: the keyboard keeps only its notes, the piano roll and recording fit notes to it">Scale <select id="piano-roll-scale" aria-label="Scale"></select></label>
+                    <label>Root <select id="piano-roll-root" aria-label="Scale root note"></select></label>
                     <label class="keyboard-velocity-control"><span>Velocity</span><span id="keyboard-velocity-dial" class="midi-knob"><span class="midi-knob-face" aria-hidden="true"></span><input id="keyboard-velocity" class="midi-knob-input" aria-label="Keyboard velocity" type="range" min="1" max="127" step="1" value="100"></span><output id="keyboard-velocity-value" class="midi-knob-value" for="keyboard-velocity">100</output></label>
                     <button id="keyboard-sustain" type="button" class="btn" aria-pressed="false">Sustain</button>
                 </div>
-                <p class="tab-hint">Touch or hold keys to play the selected output. Scroll sideways for more notes.</p>
+                <p class="tab-hint">Touch or hold keys to play the selected output. Scroll sideways for more notes. With a scale, the keys are only its notes; the root is marked.</p>
                 <div class="keyboard-scroll"><div id="keyboard-keys" class="keyboard-keys" aria-label="MIDI keyboard"></div></div>
             </div>
         </details>
@@ -289,7 +289,7 @@
 
                 <h4>🎼 Piano roll</h4>
                 <ul>
-                    <li>Pick the MIDI channel and the clip; click empty space to add a note, drag a note to move it, drag its right edge to resize, double-click (or select and press Delete) to remove it. Scale and Root fit notes to a scale.</li>
+                    <li>Pick the MIDI channel and the clip; click empty space to add a note, drag a note to move it, drag its right edge to resize, double-click (or select and press Delete) to remove it. Scale and Root in the Keyboard panel fit notes to a scale.</li>
                     <li><strong>Long clips scroll sideways</strong> — scroll with the trackpad, wheel or finger; the note names stay at the left. <strong>Zoom − / +</strong> sets how wide a beat is (kept between visits).</li>
                     <li><strong>Follow playhead</strong> — the marker runs to the middle of the view, then the clip scrolls under it until the clip end reaches the right edge, and the marker runs on to the end. Scrolling sideways by hand turns it off (scrolling up and down does not); tick it again to return to the playing position.</li>
                 </ul>
@@ -340,6 +340,6 @@
         <span data-stat="disk" title="Disk used"></span>
     </footer>
 
-    <script type="module" src="/js/app.js?v=124"></script>
+    <script type="module" src="/js/app.js?v=126"></script>
 </body>
 </html>

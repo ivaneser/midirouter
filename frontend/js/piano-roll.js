@@ -87,12 +87,15 @@ export class PianoRoll {
         if (this.drag) return; // a state broadcast must not redraw under the user's pointer
         this.paused = !!state?.paused;
         this.positions = state?.playing === false && !state?.paused ? [] : state?.clipProgress || [];
-        if (!this.section || !state) return;
-        if (!this.section.open) return;   // folded: nothing is computed or drawn until it is opened (the state is kept)
-        if (this.scaleSelect && state.scaleId !== undefined) {
+        if (!state) return;
+        // The scale's controls live in the Keyboard panel: they follow the session even while the roll is folded.
+        if (this.scaleSelect && state.scaleId !== undefined && (this.scaleSelect.value !== (state.scaleId || '') || this.rootSelect.value !== String(state.scaleRoot ?? 0))) {
             this.scaleSelect.value = state.scaleId || '';
             this.rootSelect.value = String(state.scaleRoot ?? 0);
+            this.scaleSelect.dispatchEvent(new Event('scale-sync'));
         }
+        if (!this.section) return;
+        if (!this.section.open) return;   // folded: nothing is computed or drawn until it is opened (the state is kept)
         // The roll shows the clip that plays on its track: when a song (or a press) switches the clip, it switches too.
         const [shownTrack, shownSlot] = (this.selectedClip ? `${this.selectedClip.track}:${this.selectedClip.slot}` : this.clip.value || '').split(':').map(Number);
         const active = state.tracks?.[shownTrack]?.activeSlot;
