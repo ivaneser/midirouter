@@ -19,10 +19,11 @@ without asking.
 
 | Place | Content |
 |---|---|
-| `library/*.json` | Ready configuration files, in git. At the start the router imports every file it has not imported before. |
+| `library/*.json` | Ready configuration files, in git. A file is imported when its instrument is connected for the first time. |
 | `device_maps/` | The devices of this router (not in git): `<id>.json` the control map with its `device` header, `presets/`, `patches/`, and `learned/` with names read from the device, corrections and favourites. |
 
-After the first import a library device is like any other: when it was removed or replaced on the router it stays so; when it
+Until then a library file takes no room in the router's memory or device list; of the imported devices, only the maps
+of those in use are kept in memory. After the import a library device is like any other: when it was removed or replaced on the router it stays so; when it
 was left as it is, it follows its file after an update. To get a removed one back, import its file from `library/`.
 To add an instrument for every router, put its exported file into `library/`. `MIDIROUTER_DEVICES` and
 `MIDIROUTER_LIBRARY` name other folders.

@@ -67,7 +67,7 @@ export const TOOLS = [
     { name: 'get_device_config_guide', description: 'How to write a device configuration file: the JSON format that teaches the router a new MIDI instrument (port names, controls with CC numbers, layout, parts, presets), with an example. Read it before import_device_config.', inputSchema: obj({}) },
     { name: 'import_device_config', description: 'Add a new instrument to the router from a configuration file (see get_device_config_guide), so it gets its panel in the UI and its parameters and presets in these tools. Nothing is sent to the instrument. Every problem in the file is reported at once. device: use the configuration for this connected port, also when its name is not listed in match. If it would replace an existing configuration, nothing is changed and the reason is returned: repeat with replace true only when the user wants that.', inputSchema: obj({ config: { type: ['object', 'string'], description: 'The configuration as an object, or the JSON text of the file' }, device: DEVICE, replace: { type: 'boolean' } }, ['config']) },
     { name: 'export_device_config', description: 'The configuration file of an instrument: a starting point for a similar one, or to keep in a library. The preset list and stored patches can be long and are left out unless presets is true (presetsLeftOut tells how many).', inputSchema: obj({ device: DEVICE, id: { type: 'string', description: 'Instead of device: the id from list_device_configs, also for an instrument that is not connected' }, presets: { type: 'boolean' } }) },
-    { name: 'list_device_configs', description: 'Instruments the router has a configuration for, with the port names they are recognized by and the connected ports that use them; also connected outputs without any.', inputSchema: obj({}) },
+    { name: 'list_device_configs', description: 'Instruments the router has a configuration for, with the port names they are recognized by and the connected ports that use them; also connected outputs without any. inLibrary: instruments whose configuration is imported by itself when they are first connected (not again after it was removed).', inputSchema: obj({}) },
     { name: 'remove_device_config', description: 'Remove the configuration of an instrument from the router. Export it first when the user may want it back.', inputSchema: obj({ id: { type: 'string' } }, ['id']) },
     { name: 'play_notes', description: 'Play timed notes on a device now. An armed DAW recording captures them. notes: [{note 0-127, start beats, duration beats, velocity 1-127}].', inputSchema: obj({
         device: DEVICE, channel: CHANNEL, bpm: { type: 'number', minimum: 20, maximum: 300 },
@@ -431,6 +431,7 @@ export function createMcpServer(ctx) {
                     id, name, match, ...(parts ? { parts: Array.isArray(parts) ? parts.map(p => p.name) : parts } : {}), connected: ports.filter(p => deviceOfPort(p)?.id === id),
                 })),
                 withoutConfig: ports.filter(p => !deviceOfPort(p)),
+                inLibrary: ctx.catalog.inLibrary(),
             };
         },
         remove_device_config({ id }) {

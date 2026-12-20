@@ -126,6 +126,7 @@ class MIDIRouterWorker {
                 this.outputs.clear();
                 msg.inputs.forEach(i => this.inputs.set(i.id, i.name));
                 msg.outputs.forEach(o => this.outputs.set(o.id, o.name));
+                try { this.portsChanged?.(); } catch (error) { console.error('[DEVICES] library import failed:', error.message); }
 
                 // Notify clients about the available ports
                 this._broadcast({
@@ -416,21 +417,29 @@ const uiLayout = new UiLayoutSettings(join(import.meta.dirname, 'ui-layout.json'
 // Audio capture/analysis tools come from mcpi (Python) and are forwarded through the same /mcp.
 // MCPI_URL="" disables forwarding.
 const deviceCatalog = new DeviceCatalog(devicesFolder());
-const fromLibrary = deviceCatalog.importLibrary(libraryFolder());
-if (fromLibrary.length) console.log(`[DEVICES] Imported from the library: ${fromLibrary.join(', ')}`);
 // A preset's profiled patch becomes the remembered NRPN values of the channel: the knobs show it without asking the synth.
 function storePatch(target, channel, index) {
     const values = deviceCatalog.storedPatch(target, index + 1);
     if (values) router.worker?.postMessage({ type: 'remember_nrpn_patch', target, channel, values });
 }
 const portNames = () => router.getPorts().outputs.map(o => o.name);
+// An instrument that is connected for the first time gets its configuration from the library.
+router.portsChanged = () => {
+    const before = deviceCatalog.devices();
+    const imported = deviceCatalog.importLibrary(libraryFolder(), portNames());
+    if (imported.length) console.log(`[DEVICES] Imported from the library: ${imported.join(', ')}`);
+    if (deviceCatalog.devices() !== before) reloadDevices();
+};
 // A device was imported or removed: the MIDI worker and every open page read the list again.
 function devicesChanged(result) {
     console.log(result ? `[DEVICES] Imported "${result.name}" (${result.controls} controls, ${result.presets} presets)` : '[DEVICES] Device removed');
+    reloadDevices();
+    router._broadcast({ type: 'devices', ...router.getPorts() });
+}
+function reloadDevices() {
     router.worker?.postMessage({ type: 'reload_devices' });
     router._broadcast({ type: 'device-configs', devices: deviceCatalog.devices() });
     for (const message of deviceLists()) router._broadcast(message);
-    router._broadcast({ type: 'devices', ...router.getPorts() });
 }
 // Starred presets and the user's own sounds, per configuration file.
 function deviceLists() {

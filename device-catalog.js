@@ -10,7 +10,7 @@ const normalize = text => String(text ?? '').toLowerCase().replace(/[^a-z0-9]+/g
 //   <id>.json          the control map, with `device` (name, port names, parts) as its header
 //   presets/<id>.json  preset names and groups       patches/<id>.json  the NRPN values of every preset
 //   learned/<id>.*     what this machine learned from the device, corrections and favourites
-// The folder belongs to the machine (not in git). Files are read once and cached.
+// The folder belongs to the machine (not in git). Only the files of instruments in use are kept in memory.
 export class DeviceCatalog {
     constructor(directory) {
         this.directory = directory;
@@ -21,12 +21,13 @@ export class DeviceCatalog {
     // Read the installed instruments again. The newest import comes first: it is used where several fit a port.
     reload() {
         this.cache.clear();
+        this.starred = new Map();
         const found = [];
         for (const name of existsSync(this.directory) ? readdirSync(this.directory).sort() : []) {
             const id = /^([\w-]+)\.json$/.exec(name)?.[1];
             if (!id) continue;
             try {
-                const { device } = this._load(this._path(id));
+                const { device } = this._read(this._path(id));   // only the header stays in memory
                 if (Array.isArray(device?.match)) found.push({ ...device, id });
             } catch (error) { console.error(`[DEVICES] ${name} cannot be read: ${error.message}`); }
         }
@@ -65,29 +66,59 @@ export class DeviceCatalog {
         this._write(this._path(id), { ...map, model: map.model ?? name, device: { id, name, match, parts, savedSounds, ...origin } });
     }
 
-    // Import every file of a folder that was not imported on this machine yet, so a new router starts with them.
-    // From then on they are devices like any other: one that was removed or replaced stays so, and one left as it
-    // was follows its file when that changes. `.library.json` remembers what was imported. Returns the ids.
-    importLibrary(folder) {
-        const statePath = join(this.directory, '.library.json');
-        let known = {};
-        try { known = JSON.parse(readFileSync(statePath, 'utf8')); } catch { /* the first start */ }
-        const done = [];
-        for (const name of existsSync(folder) ? readdirSync(folder).filter(f => f.endsWith('.json')).sort() : []) {
+    // What the files of the library are for: [{ file, version, id, name, match }]. Read once; the files themselves
+    // (names, patches) are not kept in memory.
+    _libraryIndex(folder) {
+        if (this.library?.folder === folder) return this.library.files;
+        const files = [];
+        for (const file of existsSync(folder) ? readdirSync(folder).filter(f => f.endsWith('.json')).sort() : []) {
             try {
-                const text = readFileSync(join(folder, name), 'utf8');
-                const version = createHash('sha256').update(text).digest('hex').slice(0, 16);
-                if (known[name] === version) continue;
-                const config = readDeviceConfig(text);
-                const installed = deviceById(config.id);
-                // New here and nothing of that name yet, or still exactly what this file brought earlier.
-                if (known[name] ? installed?.library === known[name] : !installed) { this._store(config, { importedAt: 0, library: version }); done.push(config.id); }
-                known[name] = version;
-            } catch (error) { console.error(`[DEVICES] ${name} cannot be imported: ${error.message}`); }
+                const text = readFileSync(join(folder, file), 'utf8');
+                const { id, name, match } = readDeviceConfig(text);
+                files.push({ file, version: createHash('sha256').update(text).digest('hex').slice(0, 16), id, name, match });
+            } catch (error) { console.error(`[DEVICES] ${file} cannot be imported: ${error.message}`); }
         }
-        if (done.length) this.reload();
-        this._write(statePath, known);
+        this.library = { folder, files };
+        return files;
+    }
+
+    // Call whenever the connected ports change. A library file is imported when its instrument is connected for the
+    // first time (`ports`: port names; left out: every file). From then on it is a device like any other: removed or
+    // replaced it stays so, and left as it was it follows its file when that changes. `.library.json` remembers
+    // the imported versions. Returns the imported ids.
+    importLibrary(folder, ports) {
+        const statePath = join(this.directory, '.library.json');
+        let saved = {};
+        try { saved = JSON.parse(readFileSync(statePath, 'utf8')); } catch { /* the first start */ }
+        const known = { ...(saved.files ?? saved) };
+        const before = JSON.stringify(known), done = [];
+        const portsOf = match => ports.filter(port => match.some(m => port.toLowerCase().includes(m)));
+        for (const { file, version, id, match } of this._libraryIndex(folder)) {
+            const installed = deviceById(id);
+            const untouched = installed && installed.library === known[file];
+            if (known[file] && !saved.files && untouched && ports && !portsOf(match).length) {
+                // Earlier versions imported the whole library at the start: undo it for what is not connected.
+                this.removeDevice(id);
+                delete known[file];
+                continue;
+            }
+            if (known[file] === version) continue;
+            // Not connected, or the user has another configuration for that port.
+            if (!known[file] && !installed && ports && portsOf(match).every(port => deviceOfPort(port))) continue;
+            if (known[file] ? untouched : !installed) {
+                try { this._store(readDeviceConfig(readFileSync(join(folder, file), 'utf8')), { importedAt: 0, library: version }); done.push(id); }
+                catch (error) { console.error(`[DEVICES] ${file} cannot be imported: ${error.message}`); continue; }
+            }
+            known[file] = version;
+        }
+        if (done.length) this.reload(); else this.cache.clear();   // maps of unplugged instruments need not stay in memory
+        if (!saved.files || JSON.stringify(known) !== before) this._write(statePath, { files: known });
         return done;
+    }
+
+    // Library files without a device here: [{ id, name, match }]. They are imported when the instrument is connected.
+    inLibrary() {
+        return (this.library?.files ?? []).filter(({ id }) => !deviceById(id)).map(({ id, name, match }) => ({ id, name, match }));
     }
 
     // Forget a device. What was learned from it stays for a later import. False when there is none.
@@ -102,7 +133,7 @@ export class DeviceCatalog {
     exportDevice(id) {
         if (!deviceById(id)) return null;
         const { device, ...map } = JSON.parse(readFileSync(this._path(id), 'utf8'));   // not the cached map: forPort adds to it
-        const shipped = this._load(this._path(id, 'presets')), patches = this._load(this._path(id, 'patches'));
+        const shipped = this._read(this._path(id, 'presets')), patches = this._read(this._path(id, 'patches'));
         const learned = this._learned(id);
         const presets = { ...shipped?.presets };
         for (const number of Object.keys({ ...presets, ...learned })) presets[number] = this._withInfo(id, number, { ...presets[number], ...learned[number] });
@@ -119,10 +150,10 @@ export class DeviceCatalog {
         try { return JSON.parse(readFileSync(join(this.directory, 'learned', `${file}.json`), 'utf8')).presets ?? {}; } catch { return {}; }
     }
 
+    _read(path) { return this.cache.get(path) ?? (existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : null); }
+
     _load(path) {
-        if (!this.cache.has(path)) {
-            this.cache.set(path, existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : null);
-        }
+        if (!this.cache.has(path)) this.cache.set(path, this._read(path));
         return this.cache.get(path);
     }
 
@@ -203,8 +234,11 @@ export class DeviceCatalog {
         if (existsSync(path)) {
             try { return [...new Set(JSON.parse(readFileSync(path, 'utf8')).numbers.filter(Number.isInteger))].sort((a, b) => a - b); } catch { return []; }
         }
-        const presets = this._load(join(this.directory, 'presets', `${file}.json`))?.presets;
-        return Object.entries(presets ?? {}).filter(([, p]) => p.tags?.includes('favorite')).map(([number]) => Number(number)).sort((a, b) => a - b);
+        if (!this.starred.has(file)) {
+            const presets = this._read(this._path(file, 'presets'))?.presets;
+            this.starred.set(file, Object.entries(presets ?? {}).filter(([, p]) => p.tags?.includes('favorite')).map(([number]) => Number(number)).sort((a, b) => a - b));
+        }
+        return this.starred.get(file);
     }
 
     // Stars or unstars one preset (1-based number); false when there is no such preset. The shipped catalog is not touched.

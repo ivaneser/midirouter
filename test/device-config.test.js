@@ -82,6 +82,43 @@ test('the library is imported once: what the user removed or replaced stays so, 
     assert.equal(deviceOfPort(FREAK).name, 'My Freak');
 });
 
+test('a library file is imported only when its instrument is connected for the first time', t => {
+    const directory = folder(t, false), catalog = new DeviceCatalog(directory);
+    const state = () => JSON.parse(readFileSync(join(directory, '.library.json'), 'utf8')).files;
+    assert.deepEqual(catalog.importLibrary(LIBRARY, []), []);
+    assert.deepEqual([catalog.devices(), state()], [[], {}]);
+    assert.ok(catalog.inLibrary().some(d => d.id === 'arturia_microfreak'));
+    assert.deepEqual(catalog.importLibrary(LIBRARY, [FREAK, 'Some Keyboard']), ['arturia_microfreak']);
+    assert.ok(catalog.forPort(FREAK).map.controls.length);
+    assert.ok(!catalog.inLibrary().some(d => d.id === 'arturia_microfreak'));
+    assert.deepEqual(catalog.importLibrary(LIBRARY, []), []);
+    assert.deepEqual(catalog.devices().map(d => d.id), ['arturia_microfreak'], 'unplugged, it stays known');
+    assert.equal(catalog.cache.size, 0, 'but its map is not kept in memory');
+    catalog.removeDevice('arturia_microfreak');
+    assert.deepEqual(new DeviceCatalog(directory).importLibrary(LIBRARY, [FREAK]), [], 'removed stays removed');
+});
+
+test('a port that already has a configuration of the user gets none from the library', t => {
+    const catalog = new DeviceCatalog(folder(t, false));
+    catalog.importDevice({ ...example(), match: ['microfreak'] });
+    assert.deepEqual(catalog.importLibrary(LIBRARY, [FREAK]), []);
+    assert.equal(deviceOfPort(FREAK).id, 'example-poly-8');
+    catalog.removeDevice('example-poly-8');
+    assert.deepEqual(catalog.importLibrary(LIBRARY, [FREAK]), ['arturia_microfreak']);
+});
+
+test('a router that had imported the whole library keeps what is connected, replaced or removed', t => {
+    const directory = folder(t), catalog = new DeviceCatalog(directory);
+    const path = join(directory, '.library.json');
+    writeFileSync(path, JSON.stringify(JSON.parse(readFileSync(path, 'utf8')).files));   // as it was written before
+    catalog.removeDevice('korg_nts1');
+    const own = catalog.exportDevice('preenfm2');
+    catalog.importDevice({ ...own, name: 'My FM' }, { replace: true });
+    catalog.importLibrary(LIBRARY, [FREAK]);
+    assert.deepEqual(catalog.devices().map(d => d.id).sort(), ['arturia_microfreak', 'preenfm2']);
+    assert.deepEqual(catalog.importLibrary(LIBRARY, [FREAK, 'Blofeld:Blofeld 20:0', 'NTS-1 digital kit']), ['waldorf_blofeld']);
+});
+
 test('a file imported for a port is used for it, also when its names do not fit', t => {
     const catalog = new DeviceCatalog(folder(t));
     const bare = example().map;   // only the control map

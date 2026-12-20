@@ -121,7 +121,7 @@ The `Dockerfile` and `docker/etc/supervisord.conf` provide a basic configuration
 
 ### Instruments
 Every instrument is described by a configuration file: see [DEVICE-CONFIG.md](DEVICE-CONFIG.md). The files in `library/` are
-imported at the first start into `device_maps/` (not in git).
+imported into `device_maps/` (not in git) when the instrument is connected for the first time.
 
 ### Automatic lookup of mapping schemas
 When there is no local JSON, the server makes a request to the GitHub API:

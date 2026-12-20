@@ -1,7 +1,6 @@
 import { mapOf } from '../testing/devices.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { flattenControls, getControlsForModel } from '../frontend/js/synth-catalog.js';
 import { planUniversal, filterKind, filterResponse, waveSample, formatValue, createBars, createFilter, createEnvelope, createOscillator } from '../frontend/js/universal-widgets.js';
 import { buildStages } from '../frontend/js/synth-stages.js';
@@ -9,7 +8,7 @@ import { buildStages } from '../frontend/js/synth-stages.js';
 const load = file => flattenControls(mapOf(file));
 const names = plan => Object.fromEntries(Object.entries(plan).filter(([k, v]) => v?.name || (k === 'title' && v)).map(([k, v]) => [k, v.name ?? v]));
 // The browser loads maps with fetch; here they come from disk.
-globalThis.fetch = async url => ({ ok: true, status: 200, json: async () => JSON.parse(readFileSync(new URL(`..${url}`, import.meta.url))) });
+globalThis.fetch = async url => ({ ok: true, status: 200, json: async () => mapOf(url.match(/([\w-]+)\.json/)[1]) });
 
 // A small DOM: enough elements, attributes, classes and listeners for the widgets to be built and driven.
 class El {
