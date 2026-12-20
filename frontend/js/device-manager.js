@@ -23,7 +23,7 @@ import {
     registerDevices,
     registeredDevices,
 } from './synth-catalog.js?v=35';
-import { configButtons } from './device-config-ui.js?v=3';
+import { configButtons } from './device-config-ui.js?v=4';
 
 // CC knob position (0-127) for a raw 14-bit NRPN value: the parameter's value (min + raw / scale, or raw
 // when it has no scale) placed in its range.
@@ -250,6 +250,7 @@ export class DeviceManager {
             select.replaceChildren(new Option(shown.length ? '—' : 'No saved presets', ''), ...shown.map(id => new Option(saved[id].name, id)));
             const chosen = this.userPresetChosen.get(select.chosenKey?.());
             select.value = chosen && shown.includes(chosen) ? chosen : '';   // a preset outside the shown group is not listed
+            select.title = saved[chosen]?.name ?? 'Your saved sounds for this instrument';
         });
     }
 
@@ -429,9 +430,12 @@ export class DeviceManager {
                 }
             }
             const catalog = this.presetCatalogs.get(baseKey) || {};
-            shown.forEach((index, position) => {
+            const label = index => {
                 const name = this.presetNames.get(`${key}:${index}`) || catalog[String(index + 1)];
-                const text = name ? `${index + 1} · ${name}` : String(index + 1);
+                return name ? `${index + 1} · ${name}` : String(index + 1);
+            };
+            shown.forEach((index, position) => {
+                const text = label(index);
                 if (select.children[position + 1].textContent !== text) select.children[position + 1].textContent = text;
             });
             select.value = program == null || !shown.includes(program) ? '' : String(program);   // a preset outside the shown group is not listed
@@ -442,7 +446,7 @@ export class DeviceManager {
                 select._star.setAttribute('aria-pressed', String(!!starred));
                 select._star.title = starred ? 'Remove this preset from favorites' : 'Add this preset to favorites';
             }
-            select.title = program == null ? 'Select a preset' : `Preset ${program + 1}`;
+            select.title = program == null ? 'Select a preset' : label(program);   // the list is narrow: the whole name on hover
         });
     }
 

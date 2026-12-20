@@ -36,7 +36,7 @@ function say(text, { error = false, lines = [], actions = [] } = {}) {
 
 async function send(text, port, replace) {
     const query = new URLSearchParams();
-    if (port) query.set('port', port);
+    query.set('port', port);
     if (replace) query.set('replace', '1');
     try {
         const response = await fetch(`${CONFIG_URL}?${query}`, { method: 'POST', body: text });
@@ -47,15 +47,14 @@ async function send(text, port, replace) {
         if (!response.ok) return say(answer.error, { error: true, lines: answer.problems });
         const count = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
         const facts = [count(answer.controls, 'control'), ...(answer.presets ? [count(answer.presets, 'preset')] : [])].join(', ');
-        const where = answer.connected.length ? '' : ` It is listed under "Not connected" until you plug it in: its port name must contain ${answer.match.map(m => `"${m}"`).join(' or ')}.`;
-        say(`"${answer.name}" is imported: ${facts}.${where}`, { lines: answer.warnings });
+        say(`"${answer.name}" is imported: ${facts}.`, { lines: answer.warnings });
     } catch (error) {
         say(`The file could not be sent to the router: ${error.message}`, { error: true });
     }
 }
 
-/** Let the user pick a file and import it; `port`: for the device with this port name. */
-export function importConfig(port) {
+// Let the user pick a file and import it for the device with this port name.
+function importConfig(port) {
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = '.json,application/json';

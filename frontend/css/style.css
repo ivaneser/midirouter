@@ -144,7 +144,6 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 /* Import and export of configuration files: in the section's title and in each device's title. */
 .device-config-buttons { display: flex; gap: 4px; flex: 0 0 auto; }
 .device-config-button { min-height: 36px; padding: 4px 10px; font-size: .75rem; font-weight: 500; }
-#btn-import-device { margin-left: auto; }
 .device-config-message { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 14px; margin-bottom: 14px; border: 1px solid var(--line); border-radius: 10px; font-size: .8125rem; overflow-wrap: anywhere; }
 .device-config-message[hidden] { display: none; }
 .device-config-message.error { border-color: #8a4450; }
@@ -159,9 +158,9 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 /* A part's volume and pan in its header: knob, with the name over the value beside it. */
 .device-mix { display: flex; gap: 10px; flex: 0 0 auto; }
 .device-part > .device-item-name { flex: 1 1 72px; }
-.device-part:has(.device-mute-solo) > .device-program-controls { flex-grow: 40; }
 .device-mix:has(.device-mute-solo) { gap: 6px; }
-.device-part > .device-program-controls { flex-grow: 5; }
+/* No wider than its content, so the free room goes to the name and the mixer stands beside the presets. */
+.device-part > .device-program-controls { flex-grow: 40; max-width: 489px; }
 .device-mix:empty { display: none; }
 /* Mute (filled while the part is muted) and solo (filled while it plays alone). */
 .device-mute-solo { display: flex; flex: 0 0 auto; order: -1; }

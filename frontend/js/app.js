@@ -1,13 +1,12 @@
 /* === MIDI Router — auto-connect all to all === */
 
-import { DeviceManager } from './device-manager.js?v=124';
+import { DeviceManager } from './device-manager.js?v=125';
 import { DAWUI } from './daw-ui.js?v=70';
 import { ConfigEditor } from './config-editor.js';
 import { PianoRoll } from './piano-roll.js?v=57';
 import { AudioListener, sliderToGain } from './audio-listener.js?v=15';
 import { attachMidiKnob } from './midi-knob.js?v=26';
 import { MidiKeyboard } from './midi-keyboard.js?v=55';
-import { importConfig } from './device-config-ui.js?v=3';
 import { SectionOrder } from './section-order.js?v=1';
 
 // Auto-detect WebSocket URL from current page location
@@ -40,10 +39,6 @@ let ws = null;
 
 // Initialize managers
 const deviceManager = new DeviceManager();
-document.getElementById('btn-import-device').addEventListener('click', event => {
-    event.preventDefault();   // the button is in the section's title: do not fold the section
-    importConfig();
-});
 const pianoRoll = new PianoRoll();
 const audioListener = new AudioListener(document.getElementById('btn-listen'), { log, retry: true });
 const midiKeyboard = new MidiKeyboard(deviceManager);

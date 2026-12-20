@@ -6,7 +6,7 @@ layout, its parts and its presets. It is one JSON file, so files can be kept in 
 The router itself knows no instrument: everything about a synth is in its file, and all instruments are equal. The files
 in [library/](library/) are only configurations that already exist.
 
-- **Page, section Devices:** *Import device* in the section's title adds a device from a file. Each device has *Import*
+- **Page, section Devices:** each connected device, also one without a configuration yet, has *Import*
   (use a file for exactly this port) and *Export*. Configurations whose device is not plugged in are under
   *Not connected*, where they can also be removed (*Remove*).
 - **MCP:** `get_device_config_guide` (this text), `import_device_config`, `export_device_config`,

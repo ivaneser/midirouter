@@ -809,6 +809,11 @@ test('SEQTRAK shows its eleven fixed tracks, each with its own controls, channel
         assert.deepEqual([numbers(1)[0], numbers(1).at(-1)], [1, 855]);
         assert.deepEqual([numbers(8)[0], numbers(8).at(-1)], [856, 1932]);
         assert.deepEqual([numbers(10)[0], numbers(10).at(-1)], [1933, 2032]);
+        assert.equal(select(8).title, 'Select a preset');
+        manager.presetCatalogs.set(select(8).dataset.baseKey, { 1753: 'A name longer than the list is wide' });
+        manager.programs.set(`${select(8).dataset.baseKey}:8`, 1752);
+        manager.refreshPresetLabels();
+        assert.equal(select(8).title, '1753 · A name longer than the list is wide', 'the whole name on hover');
         assert.equal(select(11), undefined, 'the sampler has no presets to pick');
     } finally {
         globalThis.document = previous.document;
