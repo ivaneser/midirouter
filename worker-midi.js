@@ -24,6 +24,9 @@ import { fileURLToPath } from 'url';
 import { DeviceSequencers } from './device-sequencers.js';
 import { SequencerError } from './device-sequencer.js';
 
+// A note with a chance below 100 % plays on each pass only that often.
+const skipByChance = note => note.chance > 0 && note.chance < 100 && Math.random() * 100 >= note.chance;
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
@@ -878,6 +881,11 @@ class MIDIRouterWorker {
             let nextAt = first + pass * loopMs;
             const fire = () => {
                 if (playback.stopAtMs != null && nextAt >= playback.stopAtMs) return;
+                if (!bridged.has(note) && skipByChance(note)) {   // this pass leaves the note out
+                    nextAt += loopMs;
+                    schedule(fire, nextAt - performance.now(), true);
+                    return;
+                }
                 if (!this.daw?.tracks[trackIdx]?.onDevice) this._sendToSynthOutputs(noteOn(channel - 1, note.note, note.velocity > 0 ? note.velocity : 80));
                 if (bridged.has(note)) {
                     // Its note-off would land on the next pass's note-on of the same note: leave it out.
@@ -1199,6 +1207,7 @@ class MIDIRouterWorker {
                 if (tick < event.nextOnTick) continue;
                 const first = playback.startTick + event.startTick + offsetTicks;
                 event.nextOnTick = first + (Math.floor((tick - first) / playback.loopTicks) + 1) * playback.loopTicks;
+                if (!event.bridged && skipByChance(event)) continue;   // this pass leaves the note out
                 const channel = Math.max(1, event.channel || 1);
                 const key = `${channel}:${event.note}`;
                 if (!this.daw?.tracks[trackIdx]?.onDevice) this._sendToSynthOutputs(noteOn(channel - 1, event.note, event.velocity > 0 ? event.velocity : 80));

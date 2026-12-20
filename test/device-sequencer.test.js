@@ -155,3 +155,28 @@ test('a device file names a known sequencer; MCP checks what it is given', async
     await call({ action: 'take_back', daw_tracks: [1] });
     assert.deepEqual(asked.pop(), { type: 'daw_track_from_device', trackIdx: 1 });
 });
+
+test('a note keeps its chance through the clip, the session file and the signature', async () => {
+    const { clipSignature } = await import('../daw.js');
+    const daw = new DAWEngine();
+    daw.setClipNotes(0, 0, [{ note: 60, start: 0, dur: 0.5, velocity: 90, chance: 40 }, { note: 62, start: 1, dur: 0.5, velocity: 90, chance: 100 }], 1);
+    const clip = daw.tracks[0].clips[0];
+    assert.deepEqual(clip.notes.map(n => n.chance), [40, undefined], '100 % is the default and is not kept');
+    const other = new DAWEngine();
+    other.loadData(JSON.parse(JSON.stringify(daw.toData())));
+    assert.equal(other.tracks[0].clips[0].notes[0].chance, 40);
+    const before = clipSignature(clip);
+    clip.notes[0].chance = 50;
+    assert.notEqual(clipSignature(clip), before);
+});
+
+test('a drum note goes to the instrument with the nearest of its eight chances; other tracks report what they leave out', async t => {
+    const { synth, run } = setup(t);
+    const notes = [100, 90, 70, 40, 10].map((probability, i) => ({ note: 60, start: i, dur: 0.25, velocity: 100, chance: probability }));
+    await run('write', { track: 1, pattern: 1, beats: 8, notes });
+    assert.deepEqual(synth.patterns[0][0].map(e => e.level || 0), [0, 1, 2, 5, 7]);
+    const read = await run('read', { track: 1 });
+    assert.deepEqual(read.patterns[0].notes.map(n => n.chance ?? 100), [100, 88, 75, 38, 13]);
+    const synthTrack = await run('write', { track: 8, pattern: 1, beats: 4, notes: [{ note: 60, start: 0, dur: 1, velocity: 100, chance: 50 }] });
+    assert.equal(synthTrack.written[0].chanceLeftOut, 1);
+});

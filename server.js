@@ -962,6 +962,7 @@ function startServer() {
                             const velocity = Number.isInteger(n.velocity) ? Math.max(1, Math.min(127, n.velocity)) : 100;
                             const note = { note: n.note, start: n.start, dur: n.dur, velocity };
                             if (Number.isInteger(n.channel) && n.channel >= 1 && n.channel <= 16) note.channel = n.channel;
+                            if (Number.isInteger(n.chance) && n.chance >= 1 && n.chance < 100) note.chance = n.chance;
                             clean.push(note);
                         }
                         router.worker.postMessage({ type: 'daw_set_clip', trackIdx, slot, notes: clean, keepLength: true });

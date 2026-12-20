@@ -32,6 +32,7 @@ export class VirtualSeqtrak {
             const t = m & 15;
             if (t > 6 || !this.isDrum(t)) return null;
             const e = this.events(t).find(x => Math.floor((x[0] << 7 | x[1]) / 120) === l);
+            if ((m & 0x70) === 0x60) return [e?.level || 0];   // the step's probability level
             return e ? [e[3], e[4], e.retrigger || 0, (e[0] << 7 | e[1]) % 120, e[6], e[7]] : [];
         }
         const t = this._roll(h, m, 0x75, 7) ?? this._roll(h, m, 0x25, 0);
@@ -51,6 +52,7 @@ export class VirtualSeqtrak {
                 list.push([tick >> 7, tick & 127, 0, d[1], this.corrupt ? 1 : d[2], 0, d[3], d[4]]);
             } else if ((m & 0x70) === 0x10 && at >= 0 && l === 0) { const tick = d[0] * 120 + d[1]; list[at][0] = tick >> 7; list[at][1] = tick & 127; }
             else if ((m & 0x70) === 0x10 && at >= 0 && l === 3) list[at].retrigger = d[1];
+            else if ((m & 0x70) === 0x10 && at >= 0 && l === 4) list[at].level = d[1];
             sort(list);
         } else if (h === 0x72 || h === 0x22) { const e = d.slice(); if (this.corrupt) e[4] = 1; const list = this.events((h === 0x72 ? 7 : 0) + (m >> 4)); list.push(e); sort(list); }
         else if (h === 1 && l === 0x37) this.patterns[m & 15][d[0]] = [];

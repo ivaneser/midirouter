@@ -16,6 +16,11 @@ export const TICKS_PER_BEAT = 480, TICKS_PER_STEP = 120, MAX_STEPS = 128, PATTER
 // list. Measured on a SEQTRAK by its audio output: list notes at tick 60 sounded half a step late, drum notes on time.
 const CENTRE = 60;
 const centreOf = drum => (drum ? CENTRE : 0);
+// A drum step plays with a chance: one of eight levels, 0-7 on the wire. Measured on a SEQTRAK by its audio (every step of a
+// pattern at one level, about 145 steps a level): 146, 133, 111, 96, 71, 54, 32 and 20 hits, so level n plays (8 - n) / 8 of
+// the time. A chance becomes the nearest level. Event lists (synths, DX, sampler) have no chance.
+export const LEVEL_CHANCE = [100, 88, 75, 63, 50, 38, 25, 13];
+const levelOf = chance => LEVEL_CHANCE.reduce((best, value, level) => (Math.abs(value - chance) < Math.abs(LEVEL_CHANCE[best] - chance) ? level : best), 0);
 const GAP_MS = 2, REPLY_MS = 250, TRIES = 4, MAX_EVENTS = 1024;
 const DRUM_TYPE = 1, MAX_GATE = 16383;
 const HEAD = [0xf0, 0x43], MODEL = [0x7f, 0x1c, 0x0c];
@@ -104,7 +109,9 @@ const stepGrid = track => ({
         const events = [];
         for (let step = 0; step < steps; step++) {
             const d = await link.read([0x70, 0x40 | track, step]);
-            if (d.length >= 6) events.push({ tick: step * TICKS_PER_STEP + d[3], note: d[0], velocity: d[1], gate: from14(d[4], d[5]), retrigger: d[2] });
+            if (d.length < 6) continue;
+            const level = await link.byte([0x70, 0x60 | track, step]);
+            events.push({ tick: step * TICKS_PER_STEP + d[3], note: d[0], velocity: d[1], gate: from14(d[4], d[5]), retrigger: d[2], level });
         }
         return events;
     },
@@ -113,6 +120,7 @@ const stepGrid = track => ({
         await link.write([0x70, track, 0], [step, e.note, e.velocity, ...to14(e.gate)]);
         if (micro !== CENTRE) await link.write([0x70, 0x10 | track, 0], [step, micro]);
         if (e.retrigger) await link.write([0x70, 0x10 | track, 3], [step, e.retrigger]);
+        if (e.level) await link.write([0x70, 0x10 | track, 4], [step, e.level]);
     },
 });
 
@@ -135,7 +143,7 @@ const eventList = track => {
 };
 
 const same = (a, b) => {
-    const keys = list => list.map(e => (e.raw ?? [...to14(e.tick), 0, e.note, e.velocity, 0, ...to14(e.gate)]).filter((_, i) => i !== 5).join() + `,${e.retrigger || 0}`).sort();
+    const keys = list => list.map(e => (e.raw ?? [...to14(e.tick), 0, e.note, e.velocity, 0, ...to14(e.gate)]).filter((_, i) => i !== 5).join() + `,${e.retrigger || 0},${e.level || 0}`).sort();
     const [x, y] = [keys(a), keys(b)];
     return x.length === y.length && x.every((k, i) => k === y[i]);
 };
@@ -153,19 +161,25 @@ async function select(link, track, pattern) {
 // Clip notes (beats) as events of a pattern of `steps` steps. A drum track has one note in a step: the first stays.
 export function eventsOf(notes, steps, drum) {
     const events = [], taken = new Set();
-    let dropped = 0;
+    let dropped = 0, noChance = 0;
     for (const n of [...notes].sort((a, b) => a.start - b.start || b.velocity - a.velocity)) {
         const tick = Math.min(steps * TICKS_PER_STEP - 1, Math.round(n.start * TICKS_PER_BEAT) + centreOf(drum));
         const step = Math.floor(tick / TICKS_PER_STEP);
         if (drum && taken.has(step)) { dropped++; continue; }
         taken.add(step);
-        events.push({ tick, note: n.note, velocity: Math.max(1, Math.min(127, n.velocity || 80)), gate: Math.max(1, Math.min(MAX_GATE, Math.round(n.dur * TICKS_PER_BEAT))) });
+        const event = { tick, note: n.note, velocity: Math.max(1, Math.min(127, n.velocity || 80)), gate: Math.max(1, Math.min(MAX_GATE, Math.round(n.dur * TICKS_PER_BEAT))) };
+        if (n.chance < 100) {
+            if (drum) event.level = levelOf(n.chance);
+            else noChance++;
+        }
+        events.push(event);
     }
-    return { events, dropped };
+    return { events, dropped, noChance };
 }
 
 export const notesOf = events => events.filter(e => !e.raw || e.raw[2] === 0).map(e => ({
     note: e.note, velocity: e.velocity, start: Math.max(0, Math.round((e.tick - centreOf(!e.raw)) / TICKS_PER_BEAT * 1000) / 1000), dur: Math.round(e.gate / TICKS_PER_BEAT * 1000) / 1000,
+    ...(e.level ? { chance: LEVEL_CHANCE[e.level] } : {}),
 }));
 
 // Why a set of clips cannot go into one track, or null. `length` is in beats.
@@ -259,10 +273,10 @@ export async function writePatterns(link, tracks, { tempo, keep }) {
             const store = stores.get(track);
             for (const clip of clips) {
                 const steps = Math.max(1, Math.round(clip.length * 4));
-                const { events, dropped } = eventsOf(clip.notes, steps, store.drum);
+                const { events, dropped, noChance } = eventsOf(clip.notes, steps, store.drum);
                 if (await link.byte(AT.project) !== backup.project) throw new SequencerError('Another project was chosen on the instrument during the writing');
                 await putContent(link, track, store, { pattern: clip.pattern, steps, events });
-                written.push({ track: track + 1, pattern: clip.pattern + 1, steps, notes: events.length, ...(dropped ? { dropped } : {}) });
+                written.push({ track: track + 1, pattern: clip.pattern + 1, steps, notes: events.length, ...(dropped ? { dropped } : {}), ...(noChance ? { chanceLeftOut: noChance } : {}) });
             }
             await select(link, track, clips[0].pattern);
         }

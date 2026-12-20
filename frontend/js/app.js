@@ -3,7 +3,7 @@
 import { DeviceManager } from './device-manager.js?v=125';
 import { DAWUI } from './daw-ui.js?v=71';
 import { ConfigEditor } from './config-editor.js';
-import { PianoRoll } from './piano-roll.js?v=57';
+import { PianoRoll } from './piano-roll.js?v=59';
 import { AudioListener, sliderToGain } from './audio-listener.js?v=15';
 import { attachMidiKnob } from './midi-knob.js?v=26';
 import { MidiKeyboard } from './midi-keyboard.js?v=55';

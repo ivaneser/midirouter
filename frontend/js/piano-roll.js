@@ -1,5 +1,8 @@
 import { SCALES, scaleById, isAllowed, nearestAllowed } from './scales.js?v=2';
 
+// The chances a note can have, in percent: the levels of the step probability of an instrument's own sequencer.
+const CHANCES = [100, 88, 75, 63, 50, 38, 25, 13];
+
 const NS = 'http://www.w3.org/2000/svg';
 const pitches = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
 export function noteName(note) { return `${pitches[note % 12]}${Math.floor(note / 12) - 1}`; }
@@ -38,6 +41,17 @@ export class PianoRoll {
         }, { passive: true });
         // Turned on again, the roll goes back to the playing position at once.
         this.follow?.addEventListener('change', () => { if (this.follow.checked) this.updateProgress(this.positions || []); });
+        // The chance of the selected note. The steps are those an instrument's own sequencer can keep (see device-sequencer.js).
+        this.chance = document.getElementById('piano-roll-chance');
+        for (const value of CHANCES) this.chance?.add(new Option(`${value} %`, String(value)));
+        this.chance?.addEventListener('change', () => {
+            const clip = this.clips?.find(c => c.key === this.clip.value);
+            if (!this.selected || !clip?.all.includes(this.selected)) return;
+            const value = Number(this.chance.value);
+            if (value < 100) this.selected.chance = value; else delete this.selected.chance;
+            this.commit(clip);
+            this.render();
+        });
         this.rootSelect = document.getElementById('piano-roll-root');
         this.scaleSelect = document.getElementById('piano-roll-scale');
         if (this.rootSelect && this.scaleSelect) {
@@ -243,6 +257,12 @@ export class PianoRoll {
     select(note) {
         this.selected = note;
         this.selectedKey = note ? { channel: note.channel, note: note.note, start: note.start } : null;
+        if (this.chance) {
+            this.chance.disabled = !note;
+            const value = note?.chance ?? 100;
+            if (![...this.chance.options].some(o => Number(o.value) === value)) this.chance.add(new Option(`${value} %`, String(value)));
+            this.chance.value = String(value);
+        }
     }
 
     paintNote({ rect, note, title }, g) {
@@ -251,8 +271,10 @@ export class PianoRoll {
         rect.setAttribute('y', g.top + (g.high - note.note) * g.row + 2);
         rect.setAttribute('width', Math.max(2, note.dur * wide));
         rect.setAttribute('opacity', 0.45 + (note.velocity || 80) / 127 * 0.55);
-        rect.setAttribute('stroke', this.selected === note ? '#ffffff' : 'none');
-        title.textContent = `${noteName(note.note)} · Beat ${note.start + 1} · ${note.dur} beats · Velocity ${note.velocity}`;
+        const chance = note.chance < 100;
+        rect.setAttribute('stroke', this.selected === note ? '#ffffff' : chance ? '#ffd27a' : 'none');
+        rect.setAttribute('stroke-dasharray', chance && this.selected !== note ? '3 2' : 'none');
+        title.textContent = `${noteName(note.note)} · Beat ${note.start + 1} · ${note.dur} beats · Velocity ${note.velocity}${chance ? ` · Chance ${note.chance} %` : ''}`;
     }
 
     beginDrag(e, entry, clip, g, svg) {
@@ -342,7 +364,7 @@ export class PianoRoll {
             type: 'daw-edit-clip',
             trackIdx: clip.track,
             slot: clip.slot,
-            notes: clip.all.map(n => ({ note: n.note, start: n.start, dur: n.dur, velocity: n.velocity, channel: n.channel })),
+            notes: clip.all.map(n => ({ note: n.note, start: n.start, dur: n.dur, velocity: n.velocity, channel: n.channel, ...(n.chance < 100 ? { chance: n.chance } : {}) })),
         });
     }
 
@@ -371,7 +393,7 @@ export class PianoRoll {
         for (const { rect, note } of this.noteRects) {
             const sounding = active && !this.paused && beat >= note.start && beat < note.start + note.dur;
             rect.setAttribute('fill', sounding ? '#ffcf80' : '#a6d477');
-            rect.setAttribute('stroke', sounding ? '#fff1d2' : this.selected === note ? '#ffffff' : 'none');
+            rect.setAttribute('stroke', sounding ? '#fff1d2' : this.selected === note ? '#ffffff' : note.chance < 100 ? '#ffd27a' : 'none');
         }
         const position = document.getElementById('piano-roll-position');
         if (position) position.textContent = active ? `${this.paused ? 'Paused · ' : ''}${beat.toFixed(2)} / ${clip.length} beats` : 'Stopped';

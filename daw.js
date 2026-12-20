@@ -20,6 +20,10 @@ const DEFAULT_TRACK_COUNT = 6;      // 6 tracks by default (MIDI channels 1..6)
 const MAX_TRACKS = 16;              // one track per MIDI channel
 const MAX_SLOTS_PER_TRACK = 16;
 
+// The chance a note plays on a pass, in percent: notes keep it only below 100.
+export const noteChance = value => (Number.isFinite(value) && value < 100 ? Math.max(1, Math.round(value)) : null);
+const withChance = (note, value) => { const chance = noteChance(value); if (chance) note.chance = chance; return note; };
+
 // Round note start/duration to the nearest hundredth of a beat.
 function roundBeats(x) {
     return Math.round(x * 100) / 100;
@@ -56,7 +60,7 @@ export const MAX_SONG_STEPS = 64;
 export function clipSignature(clip) {
     let hash = (clip.notes.length * 31 + Math.round((clip.length || 0) * 100)) | 0;
     for (const n of clip.notes) {
-        for (const v of [n.channel, n.note, n.velocity, Math.round(n.start * 1000), Math.round(n.dur * 1000)]) hash = (Math.imul(hash, 31) + (v | 0)) | 0;
+        for (const v of [n.channel, n.note, n.velocity, Math.round(n.start * 1000), Math.round(n.dur * 1000), n.chance ?? 100]) hash = (Math.imul(hash, 31) + (v | 0)) | 0;
     }
     return hash >>> 0;
 }
@@ -605,9 +609,9 @@ class DAWEngine {
         const clip = track?.clips[slot];
         if (!clip) return null;
         if (this.recording && this.recording.track === trackIdx && this.recording.slot === slot) this._stopRecording();
-        clip.notes = notes.map(n => ({
+        clip.notes = notes.map(n => withChance({
             channel: Number.isInteger(n.channel) ? n.channel : channel, note: n.note, velocity: n.velocity, start: roundBeats(n.start), dur: roundBeats(Math.max(0.125, n.dur)),
-        }));
+        }, n.chance));
         const end = clip.notes.reduce((max, n) => Math.max(max, n.start + n.dur), 0);
         const bar = Math.max(1, this._metronomeBeatsPerMeasure);
         const wanted = Number.isInteger(bars) ? bars * bar : (this.masterLoopBars != null ? this.loopLenBeats : 0);
@@ -1476,10 +1480,10 @@ class DAWEngine {
                 clips: t.clips.map((c) => ({
                     length: c.length,
                     phase: c.phase || 0,
-                    notes: c.notes.map((n) => ({
+                    notes: c.notes.map((n) => withChance({
                         channel: n.channel, note: n.note, velocity: n.velocity,
                         start: n.start, dur: n.dur,
-                    })),
+                    }, n.chance)),
                 })),
             })),
         };
@@ -1544,13 +1548,13 @@ class DAWEngine {
                 if (!clip || !cd || !Array.isArray(cd.notes)) return;
                 clip.notes = cd.notes
                     .filter((n) => n && Number.isFinite(n.note) && Number.isFinite(n.start))
-                    .map((n) => ({
+                    .map((n) => withChance({
                         channel: Math.max(1, Math.min(16, Math.trunc(n.channel || 1))),
                         note: Math.max(0, Math.min(127, Math.trunc(n.note))),
                         velocity: Math.max(1, Math.min(127, Math.trunc(n.velocity || 80))),
                         start: roundBeats(Math.max(0, n.start)),
                         dur: roundBeats(Math.max(0.125, Number.isFinite(n.dur) ? n.dur : 0.25)),
-                    }));
+                    }, n.chance));
                 // normalize the length to a whole number of bars
                 clip.length = this._snapToBars(Number.isFinite(cd.length) ? cd.length : 0);
                 clip.phase = Number.isFinite(cd.phase) ? ((cd.phase % Math.max(1, this.loopLenBeats)) + Math.max(1, this.loopLenBeats)) % Math.max(1, this.loopLenBeats) : 0;

@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#101418">
     <meta name="color-scheme" content="dark">
     <title>MIDI Router · Session</title>
-    <link rel="stylesheet" href="/css/style.css?v=116">
+    <link rel="stylesheet" href="/css/style.css?v=117">
 </head>
 <body>
     <div id="app">
@@ -78,6 +78,7 @@
                     <label>Clip <select id="piano-roll-clip" aria-label="Piano roll clip"></select></label>
                     <label>Scale <select id="piano-roll-scale" aria-label="Scale"></select></label>
                     <label>Root <select id="piano-roll-root" aria-label="Scale root note"></select></label>
+                    <label title="How often the selected note plays on each pass">Chance <select id="piano-roll-chance" aria-label="Chance of the selected note" disabled></select></label>
                     <label>Zoom <button type="button" id="piano-roll-zoom-out" aria-label="Zoom out" title="Zoom out">&minus;</button><button type="button" id="piano-roll-zoom-in" aria-label="Zoom in" title="Zoom in">+</button></label>
                     <label><input type="checkbox" id="piano-roll-follow" checked> Follow playhead</label>
                 </div>
@@ -338,6 +339,6 @@
         <span data-stat="disk" title="Disk used"></span>
     </footer>
 
-    <script type="module" src="/js/app.js?v=119"></script>
+    <script type="module" src="/js/app.js?v=121"></script>
 </body>
 </html>
