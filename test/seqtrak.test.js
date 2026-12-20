@@ -1,0 +1,76 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+import { DeviceCatalog } from '../device-catalog.js';
+import { createMcpServer } from '../mcp-server.js';
+import { PresetNames, bankSelectMessages, presetPosition } from '../preset-names.js';
+import { FIXED_PARTS, controlsForPart } from '../frontend/js/synth-catalog.js';
+import { buildStages } from '../frontend/js/synth-stages.js';
+import { planUniversal, formatValue } from '../frontend/js/universal-widgets.js';
+
+const MAPS = fileURLToPath(new URL('../device_maps', import.meta.url));
+const PORT = { id: 'SEQTRAK:SEQTRAK MIDI 1 40:0', name: 'SEQTRAK:SEQTRAK MIDI 1 40:0' };
+const catalog = new DeviceCatalog(MAPS);
+const { map, presets } = catalog.forPort(PORT.name);
+const named = name => map.controls.find(c => c.name === name);
+
+test('every SEQTRAK control is placed once on every track that has it', () => {
+    assert.equal(new Set(map.controls.map(c => c.cc)).size, map.controls.length, 'no CC twice');
+    for (let part = 1; part <= 11; part++) {
+        const own = controlsForPart(map.controls, part);
+        const placed = buildStages(own, map.ui).flatMap(s => s.modules).flatMap(m => m.groups).flatMap(g => g.controls.map(c => c.name));
+        assert.deepEqual([...placed].sort(), own.map(c => c.name).sort(), `track ${part}`);
+    }
+});
+
+test('SEQTRAK gets the filter and envelope graphs, and shows values in its own units', () => {
+    const kinds = planUniversal(controlsForPart(map.controls, 8)).widgets.map(w => w.kind);
+    assert.deepEqual(kinds.sort(), ['u-env', 'u-filter']);
+    assert.equal(formatValue(named('EQ Low'), 88), '+12 dB');
+    assert.equal(formatValue(named('EQ High'), 63), '-0.5 dB');
+    assert.equal(formatValue(named('Drum Pitch'), 40), '-24 st');
+    assert.equal(formatValue(named('Filter Cutoff'), 64), '0');
+});
+
+test('SEQTRAK sounds: all 2032 are named, and each track covers exactly its engine', () => {
+    assert.equal(Object.keys(presets.presets).length, 2032);
+    const engines = { drum: FIXED_PARTS['yamaha-seqtrak'][0], synth: FIXED_PARTS['yamaha-seqtrak'][7], dx: FIXED_PARTS['yamaha-seqtrak'][9] };
+    for (const [number, preset] of Object.entries(presets.presets)) {
+        const [first, last] = engines[preset.tags[0]].presets;
+        assert.ok(number >= first && number <= last && preset.name && preset.group, `${number} ${preset.name}`);
+    }
+});
+
+test('a SEQTRAK sound is chosen with both bank selects and a program change', () => {
+    const bank = new PresetNames(MAPS).bankInfo(PORT.name);
+    // The documented example: sound 858 on Synth 1 is CC 0 = 63, CC 32 = 6, program 89.
+    assert.deepEqual(bankSelectMessages(bank, 8, 857), [[0xB7, 0, 63], [0xB7, 32, 6]]);
+    assert.equal(presetPosition(bank, 857).program, 89);
+});
+
+test('MCP: SEQTRAK tracks have their own parameters and sounds; project controls go to channel 1', async () => {
+    const sent = [], selected = [];
+    const server = createMcpServer({
+        catalog, getOutputs: () => [PORT], getChannel: (name, part) => part || 1,
+        getParts: () => FIXED_PARTS['yamaha-seqtrak'].map((track, i) => ({ part: i + 1, channel: i + 1, track: track.name })),
+        getDawState: () => ({}), presetName: () => null, sendMidi: (id, bytes) => sent.push(bytes), noteControl: (id, channel, cc) => sent.push(`note ch${channel} cc${cc}`),
+        selectPreset: (id, channel, index) => selected.push([channel, index]), waitPresetName: async () => null, setPart: () => assert.fail('tracks are fixed'),
+    });
+    const call = async (name, args) => {
+        const { result } = (await server.handlePost({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })).body;
+        return { error: result.isError, data: result.isError ? result.content[0].text : JSON.parse(result.content[0].text) };
+    };
+    const devices = (await call('list_devices', {})).data;
+    assert.deepEqual(devices.map(d => [d.part, d.track]).slice(6, 8), [[7, 'Perc 2'], [8, 'Synth 1']]);
+    await call('set_parameter', { device: 'seqtrak part 8', parameter: 'Filter Cutoff', value: 100 });
+    await call('set_parameter', { device: 'seqtrak part 8', parameter: 'Reverb 1', value: 5 });
+    assert.deepEqual(sent, [[0xB7, 74, 100], 'note ch8 cc74', [0xB0, 110, 5], 'note ch1 cc110']);
+    assert.ok((await call('set_parameter', { device: 'seqtrak part 1', parameter: 'ARP Template', value: 'Up' })).error, 'a drum track has no arpeggiator');
+    assert.equal((await call('select_preset', { device: 'seqtrak part 8', preset: 858 })).data.name, 'Acid3');
+    assert.deepEqual(selected, [[8, 857]]);
+    assert.match((await call('select_preset', { device: 'seqtrak part 1', preset: 858 })).data, /Kick plays presets 1-855/);
+    assert.ok((await call('select_preset', { device: 'seqtrak', channel: 11, preset: 1 })).error);
+    assert.equal((await call('list_presets', { device: 'seqtrak part 10' })).data.total, 100);
+    assert.equal((await call('list_presets', { device: 'seqtrak part 11' })).data.total, 0);
+    assert.ok((await call('set_device_part', { device: 'seqtrak', part: 1, channel: 5 })).error);
+});

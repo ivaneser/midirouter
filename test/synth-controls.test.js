@@ -41,6 +41,7 @@ function stubFetch() {
         ),
         'arturia_microfreak.json': readFileSync(join(__dirname, MAP_DIR, 'arturia_microfreak.json'), 'utf-8'),
         'waldorf_blofeld.json': readFileSync(join(__dirname, MAP_DIR, 'waldorf_blofeld.json'), 'utf-8'),
+        'yamaha_seqtrak.json': readFileSync(join(__dirname, MAP_DIR, 'yamaha_seqtrak.json'), 'utf-8'),
     };
 
     globalThis.fetch = async (url) => {
@@ -695,4 +696,56 @@ test('Blofeld knobs name their place in the sound data; type lists match the syn
     const octave = byCc(35);
     assert.equal(dropdownRaw(octave, octave.options.indexOf("8'")), 64, "8' is the middle octave");
     assert.equal(octave.options[dropdownIndex(octave, 52)], "16'");
+});
+
+test('SEQTRAK shows its eleven fixed tracks, each with its own controls, channel and sounds', async () => {
+    const previous = { document: globalThis.document, window: globalThis.window, WebSocket: globalThis.WebSocket };
+    const deviceList = new TestElement('div');
+    const sent = [];
+    globalThis.document = {
+        getElementById: id => (id === 'device-list' ? deviceList : null),
+        createElement: tag => new TestElement(tag),
+        createElementNS: (ns, tag) => new TestElement(tag),
+        querySelectorAll: selector => findAll(deviceList, el => el.className === selector.slice(1)),
+    };
+    globalThis.WebSocket = { OPEN: 1 };
+    globalThis.window = { app: { ws: { readyState: 1, send: value => sent.push(JSON.parse(value)) } } };
+    try {
+        const manager = new DeviceManager();
+        manager.updatePorts([], [{ id: 'seq', name: 'SEQTRAK:SEQTRAK MIDI 1 40:0' }]);
+        manager.updateChannels({});
+        const group = deviceList.children[0];
+        const cards = findAll(group, el => el.className === 'device-item device-part connected');
+        assert.deepEqual(cards.map(card => card.children[0].textContent),
+            ['Kick', 'Snare', 'Clap', 'Hat 1', 'Hat 2', 'Perc 1', 'Perc 2', 'Synth 1', 'Synth 2', 'DX', 'Sampler']);
+        const channels = findAll(group, el => el.className === 'device-midi-channel');
+        assert.deepEqual(channels.map(select => Number(select.value)), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+        assert.ok(channels.every(select => select.disabled), 'the tracks cannot change channel');
+        assert.equal(findAll(group, el => /device-part-(add|remove)/.test(el.className)).length, 0);
+
+        const open = async n => { await cards[n - 1].children[0].click(); return findAll(cards[n - 1], el => /^uw-bar-track\b/.test(el.className || '')); };
+        const name = track => track.attributes['aria-label'];
+        const press = track => track.listeners.keydown({ key: 'ArrowRight', shiftKey: true, preventDefault() {} });
+        const kick = await open(1), dx = await open(10);
+        assert.ok(kick.some(t => name(t) === 'Drum Pitch') && !kick.some(t => /Amount|ARP|Portamento/.test(name(t))));
+        assert.ok(dx.some(t => name(t) === 'Amount') && !dx.some(t => name(t) === 'Drum Pitch'));
+        press(dx.find(t => name(t) === 'Amount'));
+        assert.deepEqual(sent.at(-1).data.bytes, [0xB9, 117, 65], 'a track control goes to the track');
+        press(dx.find(t => name(t) === 'Master FX 2'));
+        assert.deepEqual(sent.at(-1).data.bytes, [0xB0, 105, 1], 'a project control goes to channel 1 from any track');
+
+        // Each track offers only the sounds of its engine.
+        manager.presetCounts.set('seqtrak:seqtrak midi 1 port:0', 2032);
+        const select = n => findAll(cards[n - 1], el => el.className === 'device-program-name')[0];
+        manager.refreshPresetLabels();
+        const numbers = n => select(n).children.slice(1).map(option => Number(option.value) + 1);
+        assert.deepEqual([numbers(1)[0], numbers(1).at(-1)], [1, 855]);
+        assert.deepEqual([numbers(8)[0], numbers(8).at(-1)], [856, 1932]);
+        assert.deepEqual([numbers(10)[0], numbers(10).at(-1)], [1933, 2032]);
+        assert.equal(select(11), undefined, 'the sampler has no presets to pick');
+    } finally {
+        globalThis.document = previous.document;
+        globalThis.window = previous.window;
+        globalThis.WebSocket = previous.WebSocket;
+    }
 });

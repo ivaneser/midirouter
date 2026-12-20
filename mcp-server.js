@@ -1,4 +1,4 @@
-import { MULTITIMBRAL_PARTS, MAP_FILES, buildSysexParamBytes } from './frontend/js/synth-catalog.js';
+import { MULTITIMBRAL_PARTS, FIXED_PARTS, MAP_FILES, buildSysexParamBytes, controlsForPart, fixedPart } from './frontend/js/synth-catalog.js';
 import { deviceChannelKey, validMidiChannel } from './frontend/js/device-channels.js';
 import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -119,11 +119,12 @@ export function createMcpServer(ctx) {
     };
     const catalogFor = output => {
         const entry = ctx.catalog.forPort(output.name);
-        if (!entry) throw new ToolError(`no control map for "${output.name}" (supported: Craft Synth, NTS-1 digital kit, MicroFreak)`);
+        if (!entry) throw new ToolError(`no control map for "${output.name}" (supported: Craft Synth, NTS-1 digital kit, MicroFreak, Blofeld, PreenFM2, SEQTRAK)`);
         return entry;
     };
     // A preset given by number or catalog name -> its 1-based global number.
-    const presetNumber = (output, preset) => {
+    // A fixed track (found by its part or channel) takes only the presets of its own engine.
+    const presetNumber = (output, preset, channel) => {
         const entry = ctx.catalog.forPort(output.name);
         let number = preset;
         if (typeof preset === 'string' && !/^\d+$/.test(preset.trim())) {
@@ -135,6 +136,9 @@ export function createMcpServer(ctx) {
         number = Number(number);
         const limit = entry?.map.presetName?.programs ?? 128;
         if (!Number.isInteger(number) || number < 1 || number > limit) throw new ToolError(`preset must be 1-${limit}`);
+        const track = fixedPart(output.name, output.part ?? channel);
+        if (track && !track.presets) throw new ToolError(`${track.name} has no presets to select`);
+        if (track && (number < track.presets[0] || number > track.presets[1])) throw new ToolError(`${track.name} plays presets ${track.presets[0]}-${track.presets[1]} only`);
         return number;
     };
     // Notes as the tools take them -> as the DAW stores them.
@@ -175,7 +179,7 @@ export function createMcpServer(ctx) {
                 // A synth holds one sound per channel.
                 if ([...taken.values()].includes(channel)) throw new ToolError(`"${output.name}" is listed twice for channel ${channel}`);
                 taken.set(part, channel);
-                const number = entry.preset === undefined ? null : presetNumber(output, entry.preset);
+                const number = entry.preset === undefined ? null : presetNumber(output, entry.preset, channel);
                 return { output, part, channel, number };
             } catch (error) { throw new ToolError(`instrument ${i + 1}: ${error.message}`); }
         });
@@ -223,6 +227,7 @@ export function createMcpServer(ctx) {
             ctx.sendMidi(output.id, buildSysexParamBytes(sysex, control.sndp, raw, (output.part || 1) - 1));
             return { parameter: control.name, sysex: control.sndp, value: display, raw };
         }
+        channel = control.channel ?? channel;   // a control of the whole instrument has a channel of its own
         ctx.sendMidi(output.id, [0xB0 | (channel - 1), control.cc, raw]);
         ctx.noteControl(output.id, channel, control.cc, raw);
         return { parameter: control.name, cc: control.cc, value: display, raw };
@@ -253,7 +258,7 @@ export function createMcpServer(ctx) {
                     const nrpn = nrpnControls(entry?.map).length;
                     return { id: o.id, name: o.name, ...(part ? { part, device: `${o.name} part ${part}` } : {}), model: entry?.map.model ?? null, channel, preset: currentPreset(unit, channel)?.preset ?? null, presetName: currentPreset(unit, channel)?.name ?? null, controls: entry?.map.controls.length ?? 0, ...(nrpn ? { nrpnControls: nrpn } : {}), presetCatalog: Boolean(entry?.presets) };
                 };
-                if (MULTITIMBRAL_PARTS[entry?.model]) return ctx.getParts(o.name).map(({ part }) => info({ ...o, part }, part));
+                if (MULTITIMBRAL_PARTS[entry?.model]) return ctx.getParts(o.name).map(({ part, track }) => ({ ...info({ ...o, part }, part), ...(track ? { track, controls: controlsForPart(entry.map.controls, part).length } : {}) }));
                 return [info(o)];
             });
         },
@@ -264,9 +269,9 @@ export function createMcpServer(ctx) {
             const raw = rawValues(output, channel);
             return {
                 device: output.name, model: map.model, channel,
-                parameters: map.controls.filter(c => !category || c.category === category).map(c => ({
+                parameters: controlsForPart(map.controls, output.part).filter(c => !category || c.category === category).map(c => ({
                     name: c.name, cc: c.cc, type: c.type, category: c.category, min: c.min, max: c.max, unit: c.unit,
-                    options: c.options, description: c.description, zones: c.zones, value: decodeControlValue(c, raw.get(c.cc)) ?? null,
+                    options: c.options, description: c.description, zones: c.zones, value: decodeControlValue(c, (c.channel ? rawValues(output, c.channel) : raw).get(c.cc)) ?? null,
                 })),
             };
         },
@@ -276,7 +281,7 @@ export function createMcpServer(ctx) {
             const { map } = catalogFor(output);
             const raw = rawValues(output, ch);
             const values = {};
-            for (const c of map.controls) if (raw.has(c.cc)) values[c.name] = decodeControlValue(c, raw.get(c.cc));
+            for (const c of controlsForPart(map.controls, output.part)) if (!c.channel && raw.has(c.cc)) values[c.name] = decodeControlValue(c, raw.get(c.cc));
             const raws = nrpnValues(output, ch);
             const nrpn = {};
             if (raws.size) for (const c of nrpnControls(map)) {
@@ -343,7 +348,7 @@ export function createMcpServer(ctx) {
         set_parameter({ device, parameter, value, channel }) {
             const output = resolve(device);
             const ch = channelFor(output, channel);
-            return { device: output.name, channel: ch, ...sendControl(output, ch, findControl(catalogFor(output).map.controls, parameter), value) };
+            return { device: output.name, channel: ch, ...sendControl(output, ch, findControl(controlsForPart(catalogFor(output).map.controls, output.part ?? (FIXED_PARTS[catalogFor(output).model] && ch)), parameter), value) };
         },
         set_parameters({ device, values, channel }) {
             const output = resolve(device);
@@ -352,7 +357,7 @@ export function createMcpServer(ctx) {
             const entries = Object.entries(values || {});
             if (!entries.length) throw new ToolError('values is empty');
             // Resolve every parameter before sending so a typo does not leave a half-applied sound.
-            const planned = entries.map(([ref, value]) => [findControl(map.controls, ref), value]);
+            const planned = entries.map(([ref, value]) => [findControl(controlsForPart(map.controls, output.part ?? (FIXED_PARTS[catalogFor(output).model] && ch)), ref), value]);
             planned.forEach(([control, value]) => encodeControlValue(control, value));
             return { device: output.name, channel: ch, applied: planned.map(([control, value]) => sendControl(output, ch, control, value)) };
         },
@@ -363,6 +368,7 @@ export function createMcpServer(ctx) {
             const wanted = String(query ?? '').toLowerCase();
             const all = Object.entries(entry.presets.presets)
                 .map(([number, p]) => ({ preset: Number(number), name: p.name, group: p.group, tags: p.tags, description: p.description }))
+                .filter(p => !output.part || !fixedPart(output.name, output.part) || (p.preset >= (fixedPart(output.name, output.part).presets?.[0] ?? Infinity) && p.preset <= fixedPart(output.name, output.part).presets[1]))
                 .filter(p => !group || String(p.group ?? '').toLowerCase() === String(group).toLowerCase())
                 .filter(p => !wanted || `${p.name} ${(p.tags || []).join(' ')} ${p.description || ''}`.toLowerCase().includes(wanted));
             return { device: output.name, total: all.length, offset, presets: all.slice(offset, offset + limit) };
@@ -395,7 +401,7 @@ export function createMcpServer(ctx) {
             const output = resolve(device);
             const ch = channelFor(output, channel);
             const entry = ctx.catalog.forPort(output.name);
-            const number = presetNumber(output, preset);
+            const number = presetNumber(output, preset, ch);
             const index = number - 1;
             ctx.selectPreset(output.id, ch, index);
             const reported = await ctx.waitPresetName(output.id, ch, index, 1500);
@@ -671,6 +677,7 @@ export function createMcpServer(ctx) {
         set_device_part({ device, part, channel, remove }) {
             const output = resolveOutput(outputs(), device);
             if (!MULTITIMBRAL_PARTS[ctx.catalog.forPort(output.name)?.model]) throw new ToolError(`"${output.name}" is not multitimbral`);
+            if (fixedPart(output.name, 1)) throw new ToolError(`the tracks of "${output.name}" are fixed: track N is always on channel N`);
             if (!ctx.setPart(output.name, part, remove ? undefined : channel, !!remove)) throw new ToolError('part must be 1-16' + (remove ? '' : ' and channel 1-16 is required'));
             return { device: output.name, part, channel: remove ? null : channel, removed: !!remove, parts: ctx.getParts(output.name) };
         },

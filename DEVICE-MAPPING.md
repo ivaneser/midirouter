@@ -33,6 +33,7 @@ Open **Devices & sync**, then tap the instrument's name.
 | Craft Synth | `craft-synth` | `modal_craft_synth_v2.json` | 39 |
 | NTS-1 digital kit | `korg-nts-1` | `korg_nts1.json` | 29 |
 | Arturia MicroFreak | `arturia-microfreak` | `arturia_microfreak.json` | 21 |
+| Yamaha SEQTRAK | `yamaha-seqtrak` | `yamaha_seqtrak.json` | 39 (each track shows its own) |
 
 Detection is case-insensitive. MicroFreak also accepts spaced/hyphenated names;
 MiniFreak is a different instrument and is not matched. Unsupported and input-only
@@ -70,6 +71,15 @@ for `[PRESET] reply ... REJECTED` and adjust `presetName.reply.nameOffset` in th
 share one pending request, so quickly switching several parts can leave the earlier names blank.
 The map's dropdowns send the option index as the CC value; check them against the Blofeld's CC
 chart before relying on them. MCP addresses a part as `device: "Blofeld part 3"`.
+
+## Fixed tracks (Yamaha SEQTRAK)
+
+The SEQTRAK's 11 tracks always exist and track N always listens on MIDI channel N, so its card lists
+them by name with no add, remove or channel choice (`FIXED_PARTS` in `synth-catalog.js`). Each track
+offers only its engine's presets: drums 1-855, synths 856-1932, DX 1933-2032; the sampler has none.
+In its map a control with `parts` exists on those tracks only, and one with `channel` belongs to the
+whole project and is sent on that channel from any track. `displayScale` is what one step is worth in
+the shown unit. MCP addresses a track as `device: "SEQTRAK part 8"`.
 
 ## Control-map schema
 

@@ -1,0 +1,179 @@
+{
+  "manufacturer": "Yamaha",
+  "model": "SEQTRAK",
+  "type": "groovebox: 7 drum tracks, 2 synths, FM synth, sampler",
+  "midi_version": "1.0",
+  "presetName": {
+    "match": [
+      "seqtrak"
+    ],
+    "programs": 2032,
+    "bankSelectCc": 32,
+    "bankSelectPrefix": [
+      {
+        "cc": 0,
+        "value": 63
+      }
+    ]
+  },
+  "note": "Track N always listens on MIDI channel N. A control with \"parts\" exists on those tracks only; one with \"channel\" is for the whole project and is sent on that channel. Every Program Change needs both Bank Selects (CC 0 = 63, CC 32 = bank).",
+  "source": "Yamaha SEQTRAK Data List (OS V2.00) and User Guide, as transcribed in github.com/jaeggerr/seqtrak-docs (MIT) and checked against midi.guide/d/yamaha/seqtrak",
+  "controls": [
+    {"cc": 7, "name": "Track Volume", "type": "slider", "min": 0, "max": 127, "category": "mix", "description": "Track volume", "default": 100},
+    {"cc": 10, "name": "Track Pan", "type": "slider", "min": 1, "max": 127, "category": "mix", "description": "Track pan: left, centre, right", "center": 64},
+    {"cc": 23, "name": "Mute", "type": "toggle", "min": 0, "max": 127, "category": "mix", "description": "Mutes the track (the SEQTRAK does not report its own mute button)", "on_threshold": 64},
+    {"cc": 24, "name": "Solo", "type": "dropdown", "min": 0, "max": 11, "category": "mix", "description": "Solo one track of the whole project", "options": ["Off", "Kick", "Snare", "Clap", "Hat 1", "Hat 2", "Perc 1", "Perc 2", "Synth 1", "Synth 2", "DX", "Sampler"], "channel": 1},
+    {"cc": 25, "name": "Drum Pitch", "type": "slider", "min": 40, "max": 88, "category": "voice", "description": "Pitch of the drum sound", "unit": "semitones", "parts": [1, 2, 3, 4, 5, 6, 7], "center": 64},
+    {"cc": 26, "name": "Voice Mode", "type": "dropdown", "min": 0, "max": 2, "category": "voice", "description": "One note, several notes, or a chord per key", "default": 1, "options": ["Mono", "Poly", "Chord"], "parts": [8, 9, 10]},
+    {"cc": 65, "name": "Portamento", "type": "dropdown", "min": 0, "max": 1, "category": "voice", "description": "Glide between notes (Voice Mode: Mono)", "options": ["Off", "On"], "parts": [8, 9, 10]},
+    {"cc": 5, "name": "Portamento Time", "type": "slider", "min": 0, "max": 127, "category": "voice", "description": "Glide time (Voice Mode: Mono)", "unit": "time", "parts": [8, 9, 10]},
+    {"cc": 64, "name": "Sustain Pedal", "type": "toggle", "min": 0, "max": 127, "category": "voice", "description": "Sustain pedal", "on_threshold": 64, "parts": [8, 9, 10, 11]},
+    {"cc": 11, "name": "Expression", "type": "slider", "min": 0, "max": 127, "category": "voice", "description": "Expression: volume on top of Track Volume", "default": 127},
+    {"cc": 74, "name": "Filter Cutoff", "type": "slider", "min": 0, "max": 127, "category": "filter", "description": "Cutoff, as an offset from the sound (centre = the sound's own)", "primary": true, "center": 64},
+    {"cc": 71, "name": "Filter Resonance", "type": "slider", "min": 0, "max": 127, "category": "filter", "description": "Resonance, as an offset from the sound (centre = the sound's own)", "center": 64},
+    {"cc": 73, "name": "EG Attack", "type": "slider", "min": 0, "max": 127, "category": "env", "description": "Attack time, as an offset from the sound (centre = the sound's own)", "center": 64},
+    {"cc": 75, "name": "EG Decay/Release", "type": "slider", "min": 0, "max": 127, "category": "env", "description": "Decay and release time, as an offset from the sound (centre = the sound's own)", "center": 64},
+    {"cc": 21, "name": "EQ Low", "type": "slider", "min": 40, "max": 88, "category": "eq", "description": "Low shelf gain, -12 to +12 dB", "unit": "dB", "displayScale": 0.5, "center": 64},
+    {"cc": 20, "name": "EQ High", "type": "slider", "min": 40, "max": 88, "category": "eq", "description": "High shelf gain, -12 to +12 dB", "unit": "dB", "displayScale": 0.5, "center": 64},
+    {"cc": 116, "name": "FM Algorithm", "type": "dropdown", "min": 0, "max": 11, "category": "fm", "description": "How the four operators modulate each other", "options": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"], "parts": [10]},
+    {"cc": 117, "name": "FM Modulation Amount", "type": "slider", "min": 0, "max": 127, "category": "fm", "description": "Brightness of the FM sound", "label": "Amount", "parts": [10], "center": 64},
+    {"cc": 118, "name": "FM Modulator Frequency", "type": "slider", "min": 0, "max": 127, "category": "fm", "description": "Pitch ratio of the modulators", "label": "Frequency", "parts": [10], "center": 64},
+    {"cc": 119, "name": "FM Modulator Feedback", "type": "slider", "min": 0, "max": 127, "category": "fm", "description": "Feedback: towards noise", "label": "Feedback", "parts": [10], "center": 64},
+    {"cc": 27, "name": "ARP Template", "type": "dropdown", "min": 0, "max": 15, "category": "arp", "description": "Arpeggio pattern", "options": ["Off", "Up", "Up 2 Oct", "Down", "Down 2 Oct", "Random", "Random 2 Oct", "Up/Down A", "Up/Down A 2 Oct", "Up/Down B", "Up/Down B 2 Oct", "Thumb Up", "Unison", "Chord 1", "Chord 2", "As Played"], "parts": [8, 9, 10]},
+    {"cc": 29, "name": "ARP Speed", "type": "dropdown", "min": 0, "max": 9, "category": "arp", "description": "Arpeggio speed against the tempo", "default": 3, "options": ["200%", "150%", "133%", "100%", "75%", "66%", "50%", "38%", "33%", "25%"], "parts": [8, 9, 10]},
+    {"cc": 28, "name": "ARP Gate", "type": "slider", "min": 0, "max": 127, "category": "arp", "description": "Length of the arpeggio notes: 0 to 200 %, centre 100 %", "default": 64, "parts": [8, 9, 10]},
+    {"cc": 91, "name": "Reverb Send", "type": "slider", "min": 0, "max": 127, "category": "send", "description": "How much of the track goes to the reverb"},
+    {"cc": 94, "name": "Delay Send", "type": "slider", "min": 0, "max": 127, "category": "send", "description": "How much of the track goes to the delay"},
+    {"cc": 107, "name": "Track FX 1", "type": "slider", "min": 0, "max": 127, "category": "trackfx", "description": "Slider 1 of the track's own effect; what it changes depends on the effect chosen on the SEQTRAK"},
+    {"cc": 108, "name": "Track FX 2", "type": "slider", "min": 0, "max": 127, "category": "trackfx", "description": "Slider 2 of the track's own effect; what it changes depends on the effect chosen on the SEQTRAK"},
+    {"cc": 109, "name": "Track FX 3", "type": "slider", "min": 0, "max": 127, "category": "trackfx", "description": "Slider 3 of the track's own effect; what it changes depends on the effect chosen on the SEQTRAK"},
+    {"cc": 102, "name": "Master FX 1 · 1", "type": "slider", "min": 0, "max": 127, "category": "projectfx", "description": "Whole project: master effect 1, slider 1; what it changes depends on the effect chosen on the SEQTRAK", "channel": 1},
+    {"cc": 103, "name": "Master FX 1 · 2", "type": "slider", "min": 0, "max": 127, "category": "projectfx", "description": "Whole project: master effect 1, slider 2; what it changes depends on the effect chosen on the SEQTRAK", "channel": 1},
+    {"cc": 104, "name": "Master FX 1 · 3", "type": "slider", "min": 0, "max": 127, "category": "projectfx", "description": "Whole project: master effect 1, slider 3; what it changes depends on the effect chosen on the SEQTRAK", "channel": 1},
+    {"cc": 105, "name": "Master FX 2", "type": "slider", "min": 0, "max": 127, "category": "projectfx", "description": "Whole project: master effect 2; what it changes depends on the effect chosen on the SEQTRAK", "channel": 1},
+    {"cc": 106, "name": "Master FX 3", "type": "slider", "min": 0, "max": 127, "category": "projectfx", "description": "Whole project: master effect 3; what it changes depends on the effect chosen on the SEQTRAK", "channel": 1},
+    {"cc": 110, "name": "Reverb 1", "type": "slider", "min": 0, "max": 127, "category": "projectfx", "description": "Whole project: the send reverb, slider 1; what it changes depends on the effect chosen on the SEQTRAK", "channel": 1},
+    {"cc": 111, "name": "Reverb 2", "type": "slider", "min": 0, "max": 127, "category": "projectfx", "description": "Whole project: the send reverb, slider 2; what it changes depends on the effect chosen on the SEQTRAK", "channel": 1},
+    {"cc": 112, "name": "Reverb 3", "type": "slider", "min": 0, "max": 127, "category": "projectfx", "description": "Whole project: the send reverb, slider 3; what it changes depends on the effect chosen on the SEQTRAK", "channel": 1},
+    {"cc": 113, "name": "Delay 1", "type": "slider", "min": 0, "max": 127, "category": "projectfx", "description": "Whole project: the send delay, slider 1; what it changes depends on the effect chosen on the SEQTRAK", "channel": 1},
+    {"cc": 114, "name": "Delay 2", "type": "slider", "min": 0, "max": 127, "category": "projectfx", "description": "Whole project: the send delay, slider 2; what it changes depends on the effect chosen on the SEQTRAK", "channel": 1},
+    {"cc": 115, "name": "Delay 3", "type": "slider", "min": 0, "max": 127, "category": "projectfx", "description": "Whole project: the send delay, slider 3; what it changes depends on the effect chosen on the SEQTRAK", "channel": 1}
+  ],
+  "ui": {
+    "controlStyle": "bars",
+    "stages": [
+      {
+        "title": "Track",
+        "modules": [
+          {
+            "title": "Mix",
+            "categories": [
+              "mix"
+            ]
+          },
+          {
+            "title": "Voice",
+            "categories": [
+              "voice"
+            ]
+          }
+        ]
+      },
+      {
+        "title": "Tone",
+        "modules": [
+          {
+            "title": "FM",
+            "categories": [
+              "fm"
+            ]
+          },
+          {
+            "title": "Filter",
+            "categories": [
+              "filter"
+            ]
+          },
+          {
+            "title": "Envelope",
+            "categories": [
+              "env"
+            ]
+          },
+          {
+            "title": "EQ",
+            "categories": [
+              "eq"
+            ]
+          }
+        ]
+      },
+      {
+        "title": "Arpeggiator",
+        "modules": [
+          {
+            "title": "Arpeggiator",
+            "categories": [
+              "arp"
+            ]
+          }
+        ]
+      },
+      {
+        "title": "Effects",
+        "modules": [
+          {
+            "title": "Sends",
+            "categories": [
+              "send"
+            ]
+          },
+          {
+            "title": "Track effect",
+            "categories": [
+              "trackfx"
+            ]
+          }
+        ]
+      },
+      {
+        "title": "Whole project",
+        "modules": [
+          {
+            "title": "Master effects",
+            "categories": [
+              "projectfx"
+            ],
+            "match": [
+              "Master FX"
+            ]
+          },
+          {
+            "title": "Reverb and delay",
+            "categories": [
+              "projectfx"
+            ],
+            "match": [
+              "Reverb",
+              "Delay"
+            ],
+            "groups": [
+              {
+                "label": "Reverb",
+                "match": [
+                  "Reverb"
+                ]
+              },
+              {
+                "label": "Delay",
+                "match": [
+                  "Delay"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -21,6 +21,7 @@ import { serveWebRtcOffer } from './audio-webrtc.js';
 import { createUpstream } from './mcp-upstream.js';
 import { SystemStats } from './system-stats.js';
 import { deviceChannelKey } from './frontend/js/device-channels.js';
+import { FIXED_PARTS, classifySynthPortName, fixedPart } from './frontend/js/synth-catalog.js';
 import { PresetStore } from './preset-store.js';
 import { UserPresetStore } from './user-presets.js';
 
@@ -424,8 +425,10 @@ const mcp = createMcpServer({
     catalog: deviceCatalog,
     presetInfoChanged: (file, number, info) => router._broadcast({ type: 'preset-info', file, number, group: info.group }),
     getOutputs: () => router.getPorts().outputs,
-    getChannel: (name, part) => deviceChannels.channels[part ? `${deviceChannelKey(name)}#${part}` : deviceChannelKey(name)] || part || 1,
+    getChannel: (name, part) => fixedPart(name, part) ? Number(part) : deviceChannels.channels[part ? `${deviceChannelKey(name)}#${part}` : deviceChannelKey(name)] || part || 1,
     getParts: name => {
+        const fixed = FIXED_PARTS[classifySynthPortName(name).model];
+        if (fixed) return fixed.map((track, i) => ({ part: i + 1, channel: i + 1, track: track.name }));
         const prefix = `${deviceChannelKey(name)}#`;
         return Object.entries(deviceChannels.channels).filter(([key]) => key.startsWith(prefix))
             .map(([key, channel]) => ({ part: Number(key.slice(prefix.length)), channel })).sort((a, b) => a.part - b.part);

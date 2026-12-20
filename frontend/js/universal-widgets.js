@@ -5,7 +5,7 @@
 // Values go through `io`: io.get(def) gives a control's value (sliders in their own min..max, drop-downs as the
 // raw value the synth takes, toggles 0/127) or undefined when unknown; io.set(def, value) sends one.
 
-import { dropdownIndex, dropdownRaw } from './synth-catalog.js?v=31';
+import { dropdownIndex, dropdownRaw } from './synth-catalog.js?v=32';
 
 const NS = 'http://www.w3.org/2000/svg';
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -51,10 +51,11 @@ export function formatValue(d, v) {
     if (!d) return '';
     if (isDropdown(d)) return optionName(d, v);
     if (isToggle(d)) return v > 0 ? 'On' : 'Off';
-    const shown = bipolar(d) ? v - zeroOf(d) : v;
+    // `displayScale`: what one step is worth in the unit shown (an EQ gain of 0.5 dB per step).
+    const shown = (bipolar(d) ? v - zeroOf(d) : v) * (d.displayScale ?? 1);
     const sign = bipolar(d) && shown > 0 ? '+' : '';
-    const unit = d.unit === 'semitones' ? ' st' : '';
-    return `${sign}${Math.round(shown)}${unit}`;
+    const unit = d.unit === 'semitones' ? ' st' : d.unit === 'dB' ? ' dB' : '';
+    return `${sign}${d.displayScale ? shown : Math.round(shown)}${unit}`;
 }
 const label = d => d.label || d.name;
 
@@ -355,7 +356,7 @@ export function createEnvelope(plan, io) {
             h.classList.toggle('chosen', k === chosen);
         }
         const parts = [['A', 'attack'], ['H', 'hold'], ['D', 'decay'], ['S', 'sustain'], ...(mode.extended ? [['D2', 'decay2'], ['S2', 'sustain2']] : []), ['R', 'release']]
-            .filter(([, k]) => plan[k]).map(([n, k]) => `${n} ${Math.round(state[k])}`);
+            .filter(([, k]) => plan[k]).map(([n, k]) => `${n} ${formatValue(plan[k], state[k])}`);
         readout.textContent = parts.join(' · ');
         modePicker?.draw(state.mode);
     };
@@ -614,7 +615,7 @@ export function createFilter(plan, io) {
         }
         envLine.style.display = envDot.style.display = plan.env ? '' : 'none';
         picker?.draw(state.type);
-        readout.textContent = [`Cutoff ${Math.round(state.cutoff)}`, plan.res && `Res ${Math.round(state.res)}`,
+        readout.textContent = [`Cutoff ${formatValue(plan.cutoff, state.cutoff)}`, plan.res && `Res ${formatValue(plan.res, state.res)}`,
             plan.env && `Env ${formatValue(plan.env, state.env)}`, plan.type && !picker && `${label(plan.type)} ${Math.round(state.type)}`].filter(Boolean).join(' · ');
     };
     const set = (k, value) => {

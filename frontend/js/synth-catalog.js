@@ -1,5 +1,5 @@
 /**
- * Synthesizer catalog for Craft Synth, Korg NTS-1, Arturia MicroFreak, Waldorf Blofeld and PreenFM2 ports.
+ * Synthesizer catalog for Craft Synth, Korg NTS-1, Arturia MicroFreak, Waldorf Blofeld, PreenFM2 and Yamaha SEQTRAK ports.
  * Provides port classification, authoritative control-map loading, and safe MIDI
  * CC payload construction for the expandable synth cards.
  *
@@ -28,11 +28,35 @@ export const MAP_FILES = {
     'arturia-microfreak': 'arturia_microfreak',
     'waldorf-blofeld': 'waldorf_blofeld',
     'preenfm2': 'preenfm2',
+    'yamaha-seqtrak': 'yamaha_seqtrak',
 };
 
 // Multitimbral instruments: each part listens on its own MIDI channel and is shown as its own
 // card under the instrument.
-export const MULTITIMBRAL_PARTS = { 'waldorf-blofeld': 16, 'preenfm2': 4 };
+export const MULTITIMBRAL_PARTS = { 'waldorf-blofeld': 16, 'preenfm2': 4, 'yamaha-seqtrak': 11 };
+
+// Instruments whose parts are fixed tracks: all of them always exist, track N listens on MIDI channel N
+// (it cannot be changed), and each takes only the presets of its own engine ([first, last], counted from 1;
+// null = its sounds are not chosen by preset).
+const DRUMS = [1, 855], SYNTH = [856, 1932], FM = [1933, 2032];
+export const FIXED_PARTS = {
+    'yamaha-seqtrak': [
+        { name: 'Kick', presets: DRUMS }, { name: 'Snare', presets: DRUMS }, { name: 'Clap', presets: DRUMS },
+        { name: 'Hat 1', presets: DRUMS }, { name: 'Hat 2', presets: DRUMS }, { name: 'Perc 1', presets: DRUMS },
+        { name: 'Perc 2', presets: DRUMS }, { name: 'Synth 1', presets: SYNTH }, { name: 'Synth 2', presets: SYNTH },
+        { name: 'DX', presets: FM }, { name: 'Sampler', presets: null },
+    ],
+};
+
+/** The fixed track a part is ({ name, presets }), or undefined for parts the user adds and names by number. */
+export function fixedPart(portName, part) {
+    return FIXED_PARTS[classifySynthPortName(portName).model]?.[Number(part) - 1];
+}
+
+/** The controls one part has: a control may list the `parts` (tracks) it exists on. */
+export function controlsForPart(controls, part) {
+    return part ? controls.filter(c => !c.parts || c.parts.includes(Number(part))) : controls;
+}
 
 // A map lists its controls in `controls`, or split over several `controls_<section>` arrays.
 export function flattenControls(map) {
@@ -79,6 +103,10 @@ export function classifySynthPortName(name) {
 
     if (look.includes('blofeld')) {
         return { supported: true, model: 'waldorf-blofeld' };
+    }
+
+    if (look.includes('seqtrak')) {
+        return { supported: true, model: 'yamaha-seqtrak' };
     }
 
     return { supported: false, model: null };

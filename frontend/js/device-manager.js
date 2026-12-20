@@ -2,7 +2,7 @@
 import { attachMidiKnob } from './midi-knob.js?v=26';
 import { planWidgets, createXYPad, createAdsrGraph } from './synth-widgets.js?v=5';
 import { planNrpnWidgets, createNrpnWidget } from './nrpn-widgets.js?v=23';
-import { planUniversal, createUniversalWidget, createBars, isSlider } from './universal-widgets.js?v=5';
+import { planUniversal, createUniversalWidget, createBars, isSlider } from './universal-widgets.js?v=6';
 import { connectedDevices, uniquePorts } from './connected-devices.js';
 import { groupSynthControls } from './synth-layout.js?v=24';
 import { buildStages } from './synth-stages.js?v=4';
@@ -14,11 +14,14 @@ import {
     getControlsForModel,
     renderControlDefinition,
     MULTITIMBRAL_PARTS,
+    FIXED_PARTS,
+    fixedPart,
+    controlsForPart,
     MAP_FILES,
     dropdownRaw,
     dropdownIndex,
     buildSysexParamBytes,
-} from './synth-catalog.js?v=31';
+} from './synth-catalog.js?v=32';
 
 // Instruments without presets of their own: the user saves the CCs they set as named presets (stored on the router).
 const USER_PRESET_FILES = { 'korg-nts-1': 'korg_nts1' };
@@ -118,9 +121,11 @@ export class DeviceManager {
     }
 
     // Presets (0-based programs) of a device that belong to a group; every program for "All" or when groups are unknown.
-    programsInGroup(baseKey, group, count = this.presetCounts.get(baseKey) || 128, favoritesOnly = false) {
+    // `range` ([first, last] preset numbers) keeps a track to the sounds its engine plays.
+    programsInGroup(baseKey, group, count = this.presetCounts.get(baseKey) || 128, favoritesOnly = false, range = null) {
         const groups = this.presetGroups.get(baseKey);
         let list = Array.from({ length: count }, (_, index) => index);
+        if (range) list = list.filter(index => index + 1 >= range[0] && index + 1 <= range[1]);
         if (group && groups) list = list.filter(index => groups[String(index + 1)] === group);
         const starred = favoritesOnly ? this.favorites.get(this.presetFiles.get(baseKey)) : null;
         return favoritesOnly ? list.filter(index => starred?.has(index + 1)) : list;
@@ -328,9 +333,11 @@ export class DeviceManager {
             if (nrpn !== undefined) for (const map of [this._nrpnValues, this._nrpnSeen]) map.delete(`${target}:${channel}:${nrpn}`);
         }
         for (const panel of document.querySelectorAll?.('.synth-controls[data-device-id]') || []) {
-            if (panel.dataset.deviceId !== target || this.channelForKey(panel.dataset.unitKey, panel.dataset.part) !== channel) continue;
-            this._syncWidgets(panel, pair => Number(pair.cc) === Number(cc));
+            if (panel.dataset.deviceId !== target) continue;
+            this._syncWidgets(panel, pair => Number(pair.cc) === Number(cc));   // they read their own channel's value again
+            const panelChannel = this.channelForKey(panel.dataset.unitKey, panel.dataset.part);
             for (const input of panel.querySelectorAll(`[data-cc="${Number(cc)}"]`)) {
+                if (Number(input.dataset.channel || panelChannel) !== channel) continue;
                 const min = Number(input.dataset.min || 0);
                 const display = input.dataset.nrpn !== undefined ? nativeFromCc(input.dataset, value) : value - (min < 0 ? -min : 0);
                 if (input.type === 'range') {
@@ -390,8 +397,9 @@ export class DeviceManager {
             const groups = this.presetGroups.get(select.dataset.baseKey);
             select.hidden = !groups;
             if (!groups || select.dataset.filled === String(Object.keys(groups).length)) return;
+            const range = select._range;
             select.dataset.filled = String(Object.keys(groups).length);
-            const names = [...new Set(Object.values(groups))].sort((a, b) => a.localeCompare(b));
+            const names = [...new Set(Object.entries(groups).filter(([number]) => !range || (number >= range[0] && number <= range[1])).map(([, name]) => name))].sort((a, b) => a.localeCompare(b));
             select.replaceChildren(new Option('All', ''), ...names.map(name => new Option(name, name)));
             select.value = select.dataset.group || '';
         });
@@ -403,7 +411,7 @@ export class DeviceManager {
             const groups = this.presetGroups.get(baseKey);
             const group = groups ? select.dataset.group || '' : '';
             const favoritesOnly = select.dataset.favorites === '1';
-            const shown = this.programsInGroup(baseKey, group, count, favoritesOnly);
+            const shown = this.programsInGroup(baseKey, group, count, favoritesOnly, select._range);
             const signature = `${count}|${group}|${favoritesOnly}|${this.favoritesVersion}|${shown.length}|${shown[0]}|${shown[shown.length - 1]}`;
             if (select._signature !== signature) {
                 select._signature = signature;
@@ -442,12 +450,13 @@ export class DeviceManager {
         this.channels = { ...channels };
         if (partsChanged) this.render();   // a part was added or removed
         document.querySelectorAll?.('.device-midi-channel').forEach(select => {
-            select.value = String(this.channels[select.dataset.deviceKey] || 1);
+            select.value = String(this.channelForKey(select.dataset.deviceKey, select.dataset.part));
         });
         this.refreshPresetLabels();
     }
 
     channelForDevice(device, part) {
+        if (fixedPart(device.name, part)) return Number(part);   // track N always listens on channel N
         return this.channelForKey(this.unitKey(device, part), part);
     }
 
@@ -461,8 +470,15 @@ export class DeviceManager {
         return part ? `${deviceChannelKey(device.name)}#${part}` : deviceChannelKey(device.name);
     }
 
+    // The channel a control is sent on: the part's, unless it belongs to the whole instrument (the map names its channel).
+    channelOf(device, part, definition) {
+        return definition?.channel ?? this.channelForDevice(device, part);
+    }
+
     // Parts that exist for a multitimbral device (those with a saved channel), in order.
     partsOf(device) {
+        const fixed = FIXED_PARTS[classifySynthPortName(device.name).model];
+        if (fixed) return fixed.map((_, i) => i + 1);
         const prefix = `${deviceChannelKey(device.name)}#`;
         return Object.keys(this.channels).filter(key => key.startsWith(prefix))
             .map(key => Number(key.slice(prefix.length))).filter(part => part >= 1 && part <= 16).sort((a, b) => a - b);
@@ -555,7 +571,8 @@ export class DeviceManager {
             list.hidden = !open;
             nameEl.setAttribute('aria-expanded', String(open));
         });
-        group.appendChild(add);
+        const fixed = FIXED_PARTS[classifySynthPortName(dev.name).model];
+        if (!fixed) group.appendChild(add);
         if (!parts.length) {
             const empty = document.createElement('div');
             empty.className = 'synth-controls-message';
@@ -568,8 +585,9 @@ export class DeviceManager {
             const partName = document.createElement('button');
             partName.type = 'button';
             partName.className = 'device-item-name';
-            partName.textContent = `Part ${part}`;
-            partName.title = `${dev.displayName} · part ${part}`;
+            const trackName = fixed?.[part - 1].name;
+            partName.textContent = trackName ?? `Part ${part}`;
+            partName.title = trackName ? `${dev.displayName} · ${trackName}, part ${part}` : `${dev.displayName} · part ${part}`;
             partName.setAttribute('aria-expanded', 'false');
             partName.addEventListener('click', () => this._toggleDevicePanel(dev, card, partName, part));
             card.appendChild(partName);
@@ -583,7 +601,7 @@ export class DeviceManager {
             remove.addEventListener('click', () => {
                 if (window.app?.ws?.readyState === WebSocket.OPEN) window.app.ws.send(JSON.stringify({ type: 'remove-device-part', target: dev.id, part }));
             });
-            card.appendChild(remove);
+            if (!fixed) card.appendChild(remove);
             list.appendChild(card);
         }
         group.appendChild(list);
@@ -606,13 +624,14 @@ export class DeviceManager {
                 input.value = input.dataset.start ?? input.min;
                 input.dispatchEvent(new Event('knob-sync'));
             } else if (input.type === 'checkbox') input.checked = false;
-            else if (input.tagName === 'SELECT') input.selectedIndex = 0;
+            else if (input.tagName === 'SELECT') input.selectedIndex = Number(input.dataset.start ?? 0);
         }
         for (const widget of panel.querySelectorAll('.synth-widget')) widget.dispatchEvent(new Event('widget-sync'));
     }
 
     _appendUnitControls(el, dev, part) {
-        const label = part ? `${dev.displayName} part ${part}` : dev.displayName;
+        const track = fixedPart(dev.name, part);
+        const label = track ? `${dev.displayName} ${track.name}` : part ? `${dev.displayName} part ${part}` : dev.displayName;
         const unitKey = this.unitKey(dev, part);
         const baseKey = deviceChannelKey(dev.name);
         this.loadPresetCount(dev);
@@ -621,10 +640,12 @@ export class DeviceManager {
         presets.className = 'device-program-controls';
         const userPresetFile = USER_PRESET_FILES[classifySynthPortName(dev.name).model];
         if (userPresetFile) this._fillUserPresetControls(presets, el, dev, part, label, userPresetFile);
+        else if (track && !track.presets) presets.hidden = true;   // its sounds are not chosen by preset
         else {
             const groupSelect = document.createElement('select');
             groupSelect.className = 'device-program-group';
             groupSelect.dataset.baseKey = baseKey;
+            groupSelect._range = track?.presets;
             groupSelect.hidden = true;   // shown once the device's catalog has sound groups
             groupSelect.setAttribute('aria-label', `${label} preset group`);
             groupSelect.title = 'Show only presets of this sound group';
@@ -634,6 +655,7 @@ export class DeviceManager {
             presetLabel.className = 'device-program-name';
             presetLabel.dataset.deviceKey = unitKey;
             presetLabel.dataset.baseKey = baseKey;
+            presetLabel._range = track?.presets;
             if (part) presetLabel.dataset.part = String(part);
             presetLabel.setAttribute('aria-label', `${label} preset`);
             const programKey = () => `${baseKey}:${this.channelForDevice(dev, part)}`;
@@ -708,7 +730,7 @@ export class DeviceManager {
                 button.setAttribute('aria-label', `${label}: ${description}`);
                 button.addEventListener('click', () => {
                     if (window.app?.ws?.readyState !== WebSocket.OPEN) return;
-                    const list = this.programsInGroup(baseKey, presetLabel.dataset.group, undefined, presetLabel.dataset.favorites === '1');
+                    const list = this.programsInGroup(baseKey, presetLabel.dataset.group, undefined, presetLabel.dataset.favorites === '1', track?.presets);
                     const current = this.programs.get(programKey()) ?? 0;
                     const next = (step > 0 ? list.find(index => index > current) : [...list].reverse().find(index => index < current)) ?? (step > 0 ? list.at(-1) : list[0]);
                     if (next != null) selectProgram(next);
@@ -737,8 +759,10 @@ export class DeviceManager {
         const channel = document.createElement('select');
         channel.className = 'device-midi-channel';
         channel.dataset.deviceKey = unitKey;
+        if (part) channel.dataset.part = String(part);
         channel.setAttribute('aria-label', `${label} MIDI channel`);
-        channel.title = 'Match the instrument’s MIDI receive channel';
+        channel.title = track ? 'This track always listens on this channel' : 'Match the instrument’s MIDI receive channel';
+        channel.disabled = !!track;
         for (let number = 1; number <= 16; number++) {
             const option = document.createElement('option');
             option.value = String(number);
@@ -802,7 +826,8 @@ export class DeviceManager {
                 definitions = getControlsForModel(model);
                 this._synthControlCache.set(model, definitions);
             }
-            const controls = await definitions;
+            const all = await definitions;
+            const controls = all && Object.assign(controlsForPart(all, part), { layout: all.layout, controlStyle: all.controlStyle, algorithms: all.algorithms, nrpnParams: all.nrpnParams, sysex: all.sysex });
             if (!itemElement.contains(panel)) return;
             if (!controls || controls.length === 0) {
                 this._synthControlCache.delete(model);
@@ -812,21 +837,21 @@ export class DeviceManager {
             if (controls.sysex) this._sysexByModel.set(model, controls.sysex);
             const send = (definition, value) => {
                 const bytes = buildMidiCcBytes(model, definition.cc, value, definition);
-                this._controlValues.set(`${device.id}:${this.channelForDevice(device, part)}:${definition.cc}`, bytes[2]);
+                this._controlValues.set(`${device.id}:${this.channelOf(device, part, definition)}:${definition.cc}`, bytes[2]);
                 if (definition.nrpn !== undefined) for (const map of [this._nrpnValues, this._nrpnSeen]) map.delete(`${device.id}:${this.channelForDevice(device, part)}:${definition.nrpn}`);
-                this.sendMidi(device.id, bytes, part);
+                this.sendMidi(device.id, bytes, part, definition.channel);
             };
             const saved = definition => {
                 const fromNrpn = this._savedFromNrpn(device.id, this.channelForDevice(device, part), definition);
                 if (fromNrpn !== undefined) return fromNrpn;
-                const raw = this._controlValues.get(`${device.id}:${this.channelForDevice(device, part)}:${definition.cc}`);
+                const raw = this._controlValues.get(`${device.id}:${this.channelOf(device, part, definition)}:${definition.cc}`);
                 return raw === undefined ? undefined : raw - (Number(definition.min) < 0 ? -Number(definition.min) : 0);
             };
             // Values of NRPN parameters in their own units, for the graphs that draw them.
             const changeListeners = new Set();
             const io = {
                 get: definition => {
-                    const channelNumber = this.channelForDevice(device, part);
+                    const channelNumber = this.channelOf(device, part, definition);
                     if (definition.cc === undefined && definition.sndp !== undefined) return this._sndpValues.get(`${device.id}:${channelNumber}:${definition.sndp}`);
                     const raw = definition.nrpn === undefined ? undefined : this._nrpnValues.get(`${device.id}:${channelNumber}:${definition.nrpn}`);
                     if (raw !== undefined) return nativeFromNrpn(definition, raw);
@@ -1063,6 +1088,7 @@ export class DeviceManager {
         const sysexOnly = definition.cc === undefined && definition.sndp !== undefined;
         if (sysexOnly) input.dataset.sndp = String(definition.sndp);
         else input.dataset.cc = String(definition.cc);
+        if (definition.channel) input.dataset.channel = String(definition.channel);
         if (Array.isArray(definition.values)) input.dataset.values = JSON.stringify(definition.values);
         if (definition.nrpn !== undefined) {
             input.dataset.nrpn = String(definition.nrpn);
@@ -1078,11 +1104,16 @@ export class DeviceManager {
         }
         input.dataset.min = String(definition.min ?? 0);
         if (input.type === 'range') input.dataset.start = input.value;
+        else if (instruction.tag === 'select' && definition.default != null) {
+            // A list starts on the value the synth starts with, not on its first option.
+            input.dataset.start = String(dropdownIndex(definition, Number(definition.default)));
+            input.selectedIndex = Number(input.dataset.start);
+        }
         input.setAttribute('aria-label', instruction.label.text);
         if (input.type === 'checkbox') {
             input.checked = false;
         }
-        const valueKey = () => `${device.id}:${this.channelForDevice(device, part)}:${definition.cc}`;
+        const valueKey = () => `${device.id}:${this.channelOf(device, part, definition)}:${definition.cc}`;
         const rawSaved = sysexOnly ? this._sndpValues.get(`${device.id}:${this.channelForDevice(device, part)}:${definition.sndp}`) : this._controlValues.get(valueKey());
         const nrpnKnob = this._nrpnKnob(definition, instruction);
         const rawNrpn = nrpnKnob ? this._nrpnValues.get(`${device.id}:${this.channelForDevice(device, part)}:${definition.nrpn}`) : undefined;
@@ -1098,7 +1129,7 @@ export class DeviceManager {
             const bytes = buildMidiCcBytes(model, definition.cc, value, definition);
             this._controlValues.set(valueKey(), bytes[2]);
             if (definition.nrpn !== undefined) for (const map of [this._nrpnValues, this._nrpnSeen]) map.delete(`${device.id}:${this.channelForDevice(device, part)}:${definition.nrpn}`);
-            this.sendMidi(device.id, bytes, part);
+            this.sendMidi(device.id, bytes, part, definition.channel);
         };
         if (savedValue !== undefined) {
             if (input.type === 'range') input.value = String(savedValue);
@@ -1159,10 +1190,10 @@ export class DeviceManager {
         }
     }
 
-    sendMidi(targetId, bytes, part) {
+    sendMidi(targetId, bytes, part, channel) {
         const device = this.outputs.find(port => port.id === targetId);
         if (device && (bytes[0] & 0xF0) === 0xB0) {
-            bytes = [0xB0 | (this.channelForDevice(device, part) - 1), ...bytes.slice(1)];
+            bytes = [0xB0 | ((channel ?? this.channelForDevice(device, part)) - 1), ...bytes.slice(1)];
         }
         if (window.app && window.app.ws && window.app.ws.readyState === WebSocket.OPEN) {
             window.app.ws.send(JSON.stringify({
