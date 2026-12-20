@@ -63,6 +63,7 @@ test('MCP: SEQTRAK tracks have their own parameters and sounds; project controls
     };
     const devices = (await call('list_devices', {})).data;
     assert.deepEqual(devices.map(d => [d.part, d.track]).slice(6, 8), [[7, 'Perc 2'], [8, 'Synth 1']]);
+    assert.deepEqual([1, 8, 10, 11].map(part => devices[part - 1].presetRange), [[1, 855], [856, 1932], [1933, 2032], null], 'what profiling may select');
     await call('set_parameter', { device: 'seqtrak part 8', parameter: 'Filter Cutoff', value: 100 });
     await call('set_parameter', { device: 'seqtrak part 8', parameter: 'Reverb 1', value: 5 });
     assert.deepEqual(sent, [[0xB7, 74, 100], 'note ch8 cc74', [0xB0, 110, 5], 'note ch1 cc110']);

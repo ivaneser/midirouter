@@ -21,7 +21,7 @@ const DEVICE = { type: 'string', description: 'Output port: id, full name, or a 
 const CHANNEL = { type: 'integer', minimum: 1, maximum: 16, description: 'MIDI channel 1-16; defaults to the channel set for the device in the UI' };
 
 export const TOOLS = [
-    { name: 'list_devices', description: 'List connected MIDI outputs with model, receive channel, current preset and whether a control map is available.', inputSchema: obj({}) },
+    { name: 'list_devices', description: 'List connected MIDI outputs with model, receive channel, current preset, the first and last preset that can be selected (presetRange) and whether a control map is available.', inputSchema: obj({}) },
     { name: 'get_device_params', description: 'Control map of a device: every parameter with CC number, range or options, category, description and its current value.', inputSchema: obj({ device: DEVICE, category: { type: 'string', description: 'Only this category (osc, filter, amp, env, fx, mod, ...)' } }, ['device']) },
     { name: 'get_device_state', description: 'Last values sent to a device (by parameter name) plus its current preset. MIDI has no readback, so this is what the router last sent.', inputSchema: obj({ device: DEVICE, channel: CHANNEL }, ['device']) },
     { name: 'set_parameter', description: 'Set one parameter by name or CC number. Sliders take the displayed value (signed ranges allowed), dropdowns an option label or index, toggles true/false. The UI knob moves too.', inputSchema: obj({ device: DEVICE, parameter: { type: ['string', 'integer'] }, value: { type: ['number', 'string', 'boolean'] }, channel: CHANNEL }, ['device', 'parameter', 'value']) },
@@ -256,6 +256,17 @@ export function createMcpServer(ctx) {
         return controls;
     };
 
+    // First and last preset that can be selected (of a fixed track: those of its own engine); null: none.
+    // A device without a configuration has none known. A catalog names every preset of the synth, so it ends the range.
+    const presetRange = (entry, name, part) => {
+        if (!entry) return null;
+        const track = fixedPart(name, part);
+        if (track) return track.presets ? [...track.presets] : null;
+        const programs = entry.map.presetName?.programs ?? 128;
+        const named = Object.keys(entry.presets?.presets || {}).map(Number);
+        return [1, named.length ? Math.min(programs, Math.max(...named)) : programs];
+    };
+
     const handlers = {
         list_devices() {
             return outputs().flatMap(o => {
@@ -263,7 +274,7 @@ export function createMcpServer(ctx) {
                 const info = (unit, part) => {
                     const channel = ctx.getChannel(o.name, part);
                     const nrpn = nrpnControls(entry?.map).length;
-                    return { id: o.id, name: o.name, ...(part ? { part, device: `${o.name} part ${part}` } : {}), model: entry?.map.model ?? null, channel, preset: currentPreset(unit, channel)?.preset ?? null, presetName: currentPreset(unit, channel)?.name ?? null, controls: entry?.map.controls.length ?? 0, ...(nrpn ? { nrpnControls: nrpn } : {}), presetCatalog: Boolean(entry?.presets) };
+                    return { id: o.id, name: o.name, ...(part ? { part, device: `${o.name} part ${part}` } : {}), model: entry?.map.model ?? null, channel, preset: currentPreset(unit, channel)?.preset ?? null, presetName: currentPreset(unit, channel)?.name ?? null, controls: entry?.map.controls.length ?? 0, ...(nrpn ? { nrpnControls: nrpn } : {}), presetCatalog: Boolean(entry?.presets), presetRange: presetRange(entry, o.name, part) };
                 };
                 if (partCount(entry?.model)) return ctx.getParts(o.name).map(({ part, track }) => ({ ...info({ ...o, part }, part), ...(track ? { track, controls: controlsForPart(entry.map.controls, part).length } : {}) }));
                 return [info(o)];
