@@ -502,6 +502,7 @@ function reloadDevices() {
     router.worker?.postMessage({ type: 'reload_devices' });
     router._broadcast({ type: 'device-configs', devices: deviceCatalog.devices() });
     for (const message of deviceLists()) router._broadcast(message);
+    readPartTypes();   // a file that gives tracks their types may just have arrived
 }
 // Starred presets and the user's own sounds, per configuration file.
 function deviceLists() {
