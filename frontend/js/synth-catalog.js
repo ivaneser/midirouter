@@ -136,7 +136,9 @@ export function arpStepControls(arp) {
 // `valueLow` are the two halves of a 14-bit one. A name may add a number ("location+32").
 export function buildSysexParamBytes(sysex, param, value, part = 0) {
     const number = Math.max(0, Math.round(Number(value)) || 0);
-    const fill = { location: Math.max(0, Math.min(15, part | 0)), high: (param >> 7) & 127, low: param & 127, value: Math.max(0, Math.min(127, number)), valueHigh: Math.min(16383, number) >> 7, valueLow: Math.min(16383, number) & 127 };
+    const location = Math.max(0, Math.min(15, part | 0));
+    // block: the part's address block, one further per 128 parameter numbers (the SEQTRAK's insertion A at 31 2p, B at 31 3p).
+    const fill = { location, block: location + 16 * ((param >> 7) & 127), high: (param >> 7) & 127, low: param & 127, value: Math.max(0, Math.min(127, number)), valueHigh: Math.min(16383, number) >> 7, valueLow: Math.min(16383, number) & 127 };
     return (sysex?.parameterChange || []).map(b => {
         if (typeof b !== 'string') return b;
         const [name, plus] = b.split('+');

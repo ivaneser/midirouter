@@ -882,12 +882,14 @@ class MIDIRouterWorker {
             let nextAt = first + pass * loopMs;
             const fire = () => {
                 if (playback.stopAtMs != null && nextAt >= playback.stopAtMs) return;
-                if (!bridged.has(note) && skipByChance(note)) {   // this pass leaves the note out
+                // This pass leaves the note out, or the instrument plays the track itself (no note-on and no note-off from here:
+                // an off could end the instrument's own note of the same pitch). The clip runs on for its progress.
+                if (this.daw?.tracks[trackIdx]?.onDevice || (!bridged.has(note) && skipByChance(note))) {
                     nextAt += loopMs;
                     schedule(fire, nextAt - performance.now(), true);
                     return;
                 }
-                if (!this.daw?.tracks[trackIdx]?.onDevice) this._sendToSynthOutputs(noteOn(channel - 1, note.note, note.velocity > 0 ? note.velocity : 80));
+                this._sendToSynthOutputs(noteOn(channel - 1, note.note, note.velocity > 0 ? note.velocity : 80));
                 if (bridged.has(note)) {
                     // Its note-off would land on the next pass's note-on of the same note: leave it out.
                     (playback.held ??= new Set()).add(key);   // still sounding: a stop must release it
@@ -1208,10 +1210,11 @@ class MIDIRouterWorker {
                 if (tick < event.nextOnTick) continue;
                 const first = playback.startTick + event.startTick + offsetTicks;
                 event.nextOnTick = first + (Math.floor((tick - first) / playback.loopTicks) + 1) * playback.loopTicks;
+                if (this.daw?.tracks[trackIdx]?.onDevice) continue;   // the instrument plays it: neither on nor off from here
                 if (!event.bridged && skipByChance(event)) continue;   // this pass leaves the note out
                 const channel = Math.max(1, event.channel || 1);
                 const key = `${channel}:${event.note}`;
-                if (!this.daw?.tracks[trackIdx]?.onDevice) this._sendToSynthOutputs(noteOn(channel - 1, event.note, event.velocity > 0 ? event.velocity : 80));
+                this._sendToSynthOutputs(noteOn(channel - 1, event.note, event.velocity > 0 ? event.velocity : 80));
                 if (event.bridged) { (playback.held ??= new Set()).add(key); continue; }   // no note-off at the loop end: the next pass retriggers it
                 playback.active.set(key, (playback.active.get(key) || 0) + 1);
                 const offTick = tick + event.durationTicks;
@@ -1753,6 +1756,7 @@ class MIDIRouterWorker {
 
     // Play: every clip queued while the transport was stopped starts now, all from their beat 0 together.
     _startQueuedClips() {
+        this.daw.followDeviceTracks();
         const gridNow = this.daw._pressTime(performance.now());
         this._broadcastHeld = true;
         try {

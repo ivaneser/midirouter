@@ -335,6 +335,13 @@ class TestElement {
         return this.listeners.click?.();
     }
 
+    insertBefore(child, before) {
+        child.parentNode = this;
+        const at = this.children.indexOf(before);
+        if (at < 0) this.children.push(child); else this.children.splice(at, 0, child);
+        return child;
+    }
+
     remove() {
         if (!this.parentNode) return;
         this.parentNode.children = this.parentNode.children.filter(child => child !== this);
@@ -793,8 +800,19 @@ test('SEQTRAK shows its eleven fixed tracks, each with its own controls, channel
 
         press(dx.find(t => name(t) === 'Amount'));
         assert.deepEqual(sent.at(-1).data.bytes, [0xB9, 117, 65], 'a track control goes to the track');
-        press(dx.find(t => name(t) === 'Master FX 2'));
-        assert.deepEqual(sent.at(-1).data.bytes, [0xB0, 105, 1], 'a project control goes to channel 1 from any track');
+        // The project's controls are not in the tracks, but once, in a Project card above them.
+        assert.ok(!dx.some(t => /Master FX|Reverb [123]|Delay [123]/.test(name(t))) && !kick.some(t => /Master FX/.test(name(t))));
+        let project = [];
+        for (let i = 0; i < 50 && !project.length; i++) {
+            await new Promise(resolve => setTimeout(resolve, 5));
+            project = findAll(group, el => /\bdevice-project\b/.test(el.className || ''));
+        }
+        assert.equal(project.length, 1);
+        await project[0].children[0].click();
+        const projectBars = findAll(project[0], el => /^uw-bar-track\b/.test(el.className || ''));
+        assert.ok(projectBars.some(t => name(t) === 'Reverb 1') && !projectBars.some(t => /Drum Pitch|Track FX/.test(name(t))));
+        press(projectBars.find(t => name(t) === 'Master FX 2'));
+        assert.deepEqual(sent.at(-1).data.bytes, [0xB0, 105, 1], 'a project control goes to channel 1');
 
         // Choosing a track effect sends its type to the track (SysEx) and is listed under its group.
         const effect = findAll(cards[7], el => el.dataset.sndp === '0');
@@ -809,6 +827,20 @@ test('SEQTRAK shows its eleven fixed tracks, each with its own controls, channel
         const fxBars = findAll(cards[7], el => /\buw-bars\b/.test(el.className || '') && findAll(el, t => t.attributes['aria-label'] === 'Track FX 1').length)[0];
         fxBars.listeners['widget-sync']();
         assert.deepEqual(findAll(fxBars, el => el.className === 'uw-bar-name').map(el => el.textContent), ['Dry/Wet', 'Reverb Time', 'LPF Cutoff Frequency']);
+        // An effect without a third slider hides that bar; No Effect hides all three.
+        const rows = () => findAll(fxBars, el => el.className === 'uw-bar').map(row => row.hidden);
+        assert.deepEqual(rows(), [false, false, false]);
+        manager.sendSoundParam(manager.getAllDevices()[0], 8, 'yamaha_seqtrak', 0, 1711);
+        fxBars.listeners['widget-sync']();
+        assert.deepEqual(rows(), [false, false, true]);
+        manager.sendSoundParam(manager.getAllDevices()[0], 8, 'yamaha_seqtrak', 0, 0);
+        fxBars.listeners['widget-sync']();
+        assert.deepEqual(rows(), [true, true, true]);
+        // Insertion B: its own type, sent to the next address block (31 3p 00).
+        const typeB = findAll(cards[7], el => el.dataset.sndp === '128')[0];
+        typeB.selectedIndex = 1;
+        typeB.listeners.change();
+        assert.deepEqual(sent.at(-1).data.bytes, [0xF0, 0x43, 0x10, 0x7F, 0x1C, 0x0C, 0x31, 0x37, 0x00, 0x01, 0x02, 0xF7], 'SPX HALL as insertion B of track 8');
 
         // Each track offers only the sounds of its engine.
         manager.presetCounts.set('seqtrak:seqtrak midi 1 port:0', 2032);

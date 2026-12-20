@@ -91,7 +91,7 @@ Each control needs `name`, `type` and `cc` (0-119).
 | `parts` | Only these parts have the control (list of numbers). |
 | `header` | Short label (`"Vol"`, `"Pan"`): the control is shown in the title of each part. |
 | `mute` | `true` on the toggle (with `header`) that mutes a part: the title then has a Mute and a Solo circle. Solo mutes all other parts. |
-| `sndp` | Instead of `cc`: parameter number sent by SysEx with the template `map.sysex.parameterChange`. |
+| `sndp` | Instead of `cc`: parameter number sent by SysEx with the template `map.sysex.parameterChange`. Its tokens: `location` (part - 1), `high` / `low` (the number's two 7-bit halves), `block` (`location + 16 * high`: an address block per part, the next one per 128 numbers), `value` / `valueHigh` / `valueLow`; `+n` adds n. |
 
 The page draws graphs by itself when the names tell what belongs together: "... Attack / Decay / Sustain / Release",
 "Filter Cutoff / Resonance", "LFO 1 Speed / Shape", "Osc 1 Wave", "... Level". Use such names.

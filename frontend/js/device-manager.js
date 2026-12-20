@@ -2,7 +2,7 @@
 import { attachMidiKnob } from './midi-knob.js?v=26';
 import { planWidgets, createXYPad, createAdsrGraph } from './synth-widgets.js?v=5';
 import { planNrpnWidgets, createNrpnWidget } from './nrpn-widgets.js?v=24';
-import { planUniversal, createUniversalWidget, createBars, isSlider } from './universal-widgets.js?v=10';
+import { planUniversal, createUniversalWidget, createBars, isSlider } from './universal-widgets.js?v=11';
 import { connectedDevices, uniquePorts } from './connected-devices.js';
 import { groupSynthControls } from './synth-layout.js?v=24';
 import { buildStages } from './synth-stages.js?v=4';
@@ -24,7 +24,7 @@ import {
     registeredDevices,
     partTypesOf,
     setPartTypes,
-} from './synth-catalog.js?v=36';
+} from './synth-catalog.js?v=37';
 import { configButtons } from './device-config-ui.js?v=4';
 
 // CC knob position (0-127) for a raw 14-bit NRPN value: the parameter's value (min + raw / scale, or raw
@@ -396,6 +396,26 @@ export class DeviceManager {
         for (const key of followed) this.followPresets.delete(key);
     }
 
+    // The controls of the whole instrument (master effects, reverb and delay of the SEQTRAK's project), once, above its tracks.
+    // Added when its map has such controls.
+    _appendProjectCard(list, dev) {
+        const model = deviceOfPort(dev.name)?.id;
+        Promise.resolve(this._controlsOf(model)).then(all => {
+            if (!all?.some(c => c.channel !== undefined) || list.querySelector('.device-project')) return;
+            const card = document.createElement('div');
+            card.className = 'device-item device-part device-project connected';
+            const name = document.createElement('button');
+            name.type = 'button';
+            name.className = 'device-item-name';
+            name.textContent = 'Project';
+            name.title = `${dev.displayName} · settings of the whole project, for every track`;
+            name.setAttribute('aria-expanded', 'false');
+            name.addEventListener('click', () => this._toggleDevicePanel(dev, card, name, undefined, 'project'));
+            card.appendChild(name);
+            list.insertBefore(card, list.querySelector('.device-part'));
+        }).catch(() => {});
+    }
+
     // DRUM / SYNTH switch of a track that can change its type (the first seven tracks of the SEQTRAK). The instrument deletes
     // the track's patterns and loads another sound, so it asks first; the router keeps a copy of the patterns.
     _partTypeSwitch(dev, part, trackName) {
@@ -686,6 +706,7 @@ export class DeviceManager {
             empty.textContent = 'No parts yet. Add one for each part you use; each part has its own MIDI channel, preset and controls.';
             list.appendChild(empty);
         }
+        if (fixed) this._appendProjectCard(list, dev);
         for (const part of parts) {
             const card = document.createElement('div');
             card.className = 'device-item device-part connected';
@@ -1015,7 +1036,9 @@ export class DeviceManager {
         el.appendChild(channel);
     }
 
-    async _toggleDevicePanel(device, itemElement, nameButton, part) {
+    // scope 'project': only the controls of the whole instrument (those that name their channel); an instrument with fixed
+    // tracks shows them in a card of their own, not in every track.
+    async _toggleDevicePanel(device, itemElement, nameButton, part, scope) {
         const current = itemElement.querySelector('.synth-controls');
         if (current) {
             current.remove();
@@ -1051,7 +1074,9 @@ export class DeviceManager {
         try {
             const all = await this._controlsOf(model);
             // What a part shows in its header is not repeated in its panel.
-            const controls = all && Object.assign(controlsForPart(all, part).filter(c => !(part && c.header)), { layout: all.layout, controlStyle: all.controlStyle, algorithms: all.algorithms, nrpnParams: all.nrpnParams, sysex: all.sysex });
+            const fixed = Boolean(fixedTracks(model));
+            const shown = c => (scope === 'project' ? c.channel !== undefined : !(fixed && c.channel !== undefined)) && !(part && c.header);
+            const controls = all && Object.assign(controlsForPart(all, part).filter(shown), { layout: all.layout, controlStyle: all.controlStyle, algorithms: all.algorithms, nrpnParams: all.nrpnParams, sysex: all.sysex });
             if (!itemElement.contains(panel)) return;
             if (!controls || controls.length === 0) {
                 this._synthControlCache.delete(model);
@@ -1084,11 +1109,13 @@ export class DeviceManager {
                     // A signed control (pan) is given in its own range, as `set` takes it.
                     return definition.nrpn === undefined ? cc - (Number(definition.min) < 0 ? -Number(definition.min) : 0) : nativeFromCc(definition, cc);
                 },
-                // The name of an effect's slider: what it controls in the effect chosen now.
+                // The name of an effect's slider: what it controls in the effect chosen now; null when that effect has no such
+                // slider (No Effect has none), and the bar is hidden. Undefined while the effect is not known.
                 label: definition => {
                     const effect = definition.sliderOf && controls.find(c => c.name === definition.sliderOf);
                     const type = effect && this._sndpValues.get(`${device.id}:${this.channelForDevice(device, part)}:${effect.sndp}`);
-                    return type === undefined || !effect ? undefined : effect.sliders[effect.values.indexOf(type)]?.[definition.slider - 1] ?? undefined;
+                    const index = type === undefined ? -1 : effect.values.indexOf(type);
+                    return index < 0 ? undefined : effect.sliders?.[index]?.[definition.slider - 1] ?? null;
                 },
                 // A real knob for a control, for graphs that host knobs (the modulation matrix).
                 knob: definition => this._createDeviceControl(device, model, definition, part),

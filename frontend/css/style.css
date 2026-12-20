@@ -622,6 +622,7 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .uw-fader-value { font: 600 .72rem ui-monospace, Menlo, monospace; color: #d3e6bf; }
 .uw-fader-name { font-size: .6875rem; color: var(--muted); text-align: center; }
 .uw-bars { display: grid; gap: 5px; }
+.uw-bar[hidden] { display: none; }
 .uw-bar { display: grid; grid-template-columns: minmax(84px, 42%) 1fr minmax(44px, max-content); align-items: center; gap: 6px; }
 .uw-bar-name { font-size: .72rem; color: #c9d6e0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .uw-bar-track { position: relative; height: 18px; border-radius: 5px; background: #0f151a; border: 1px solid var(--line); cursor: ew-resize; touch-action: none; overflow: hidden; }

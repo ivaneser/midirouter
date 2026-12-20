@@ -297,3 +297,16 @@ test('a track that can change its type offers the presets of its type, in list_d
     assert.deepEqual(changes, [[PORT, 2, 'Drum']]);
     setPartTypes(PORT, { 2: null });
 });
+
+test('a track the instrument plays starts with the transport, its first clip with notes, without sending a note', async t => {
+    const { daw, run } = setup(t);
+    daw.setClipNotes(0, 1, [note(36, 0, 0.25)], 1);
+    daw.setClipNotes(1, 0, [note(60, 0)], 2);
+    await run('send_tracks', { tracks: [0] });
+    assert.deepEqual(daw.followDeviceTracks(), [0]);
+    assert.equal(daw.clipState[0], 1);      // slot 1: its first clip with notes, pattern 1 on the instrument
+    assert.equal(daw.clipState[1], -1);     // the router's own tracks wait to be launched
+    daw.clipState[0] = -1;
+    daw.setOnDevice(0, null);
+    assert.deepEqual(daw.followDeviceTracks(), []);
+});

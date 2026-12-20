@@ -5,7 +5,7 @@
 // Values go through `io`: io.get(def) gives a control's value (sliders in their own min..max, drop-downs as the
 // raw value the synth takes, toggles 0/127) or undefined when unknown; io.set(def, value) sends one.
 
-import { dropdownIndex, dropdownRaw } from './synth-catalog.js?v=36';
+import { dropdownIndex, dropdownRaw } from './synth-catalog.js?v=37';
 
 const NS = 'http://www.w3.org/2000/svg';
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -862,7 +862,9 @@ export function createBars(controls, io) {
     const syncs = controls.map(d => {
         const row = html('div', 'uw-bar');
         // What an effect's slider controls depends on the effect: io.label knows its name now.
-        const title = () => io.label?.(d) ?? label(d);
+        // null: the effect chosen now has no such slider, so the bar is hidden.
+        const named = () => io.label?.(d);
+        const title = () => named() ?? label(d);
         const name = html('span', 'uw-bar-name', title());
         const track = html('div', 'uw-bar-track' + (bipolar(d) ? ' bipolar' : ''));
         track.tabIndex = 0;
@@ -875,6 +877,7 @@ export function createBars(controls, io) {
         track.appendChild(fillEl);
         const value = html('output', 'uw-bar-value');
         row.append(name, track, value);
+        row.hidden = named() === null;
         list.appendChild(row);
         let current = read(io, d);
         const draw = () => {
@@ -905,6 +908,7 @@ export function createBars(controls, io) {
             current = read(io, d);
             name.textContent = title();
             track.setAttribute('aria-label', title());
+            row.hidden = named() === null;
             draw();
         };
     });

@@ -585,6 +585,21 @@ class DAWEngine {
     }
 
     // `signatures`: the clips that were sent; null: the router plays the track again.
+    // A track the instrument plays itself starts with the transport, as the instrument does: its first clip with notes
+    // (written as pattern 1, which stays selected there) shows its progress, and the router sends none of its notes.
+    // Returns the tracks it started.
+    followDeviceTracks() {
+        const started = [];
+        this.tracks.forEach((track, trackIdx) => {
+            if (!track.onDevice || this.clipState[trackIdx] >= 0 || this.recording?.track === trackIdx) return;
+            const slot = track.clips.findIndex(clip => clip.notes.length > 0);
+            if (slot < 0) return;
+            this.clipState[trackIdx] = slot;
+            started.push(trackIdx);
+        });
+        return started;
+    }
+
     setOnDevice(trackIdx, signatures) {
         const track = this.tracks[trackIdx];
         if (track) track.onDevice = signatures?.length ? signatures : null;

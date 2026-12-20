@@ -9,7 +9,7 @@ export const CONFIG_VERSION = 1;
 export const MAX_CONFIG_BYTES = 4_000_000;
 const MAX_PRESETS = 16384;
 const CONTROL_TYPES = ['slider', 'dropdown', 'toggle'];
-const SYSEX_TOKENS = ['location', 'high', 'low', 'value', 'valueHigh', 'valueLow'];
+const SYSEX_TOKENS = ['location', 'block', 'high', 'low', 'value', 'valueHigh', 'valueLow'];
 
 /** Wrong content of a file: `problems` lists every one, so it can be corrected in one go. */
 export class DeviceConfigError extends Error {
