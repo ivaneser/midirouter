@@ -83,8 +83,8 @@ export class DeviceCatalog {
     }
 
     // Call whenever the connected ports change. A library file is imported when its instrument is connected for the
-    // first time (`ports`: port names; left out: every file). From then on it is a device like any other: removed or
-    // replaced it stays so, and left as it was it follows its file when that changes. `.library.json` remembers
+    // first time (`ports`: port names; left out: every file). From then on it is a device like any other: replaced it
+    // stays so, removed it stays so until it is connected anew, and left as it was it follows its file when that changes. `.library.json` remembers
     // the imported versions. Returns the imported ids.
     importLibrary(folder, ports) {
         const statePath = join(this.directory, '.library.json');
@@ -102,6 +102,8 @@ export class DeviceCatalog {
                 delete known[file];
                 continue;
             }
+            // Removed here and not connected (any more): the next time it is connected it is new again.
+            if (known[file] && !installed && ports && !portsOf(match).length) delete known[file];
             if (known[file] === version) continue;
             // Not connected, or the user has another configuration for that port.
             if (!known[file] && !installed && ports && portsOf(match).every(port => deviceOfPort(port))) continue;

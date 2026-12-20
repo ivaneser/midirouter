@@ -95,7 +95,9 @@ test('a library file is imported only when its instrument is connected for the f
     assert.deepEqual(catalog.devices().map(d => d.id), ['arturia_microfreak'], 'unplugged, it stays known');
     assert.equal(catalog.cache.size, 0, 'but its map is not kept in memory');
     catalog.removeDevice('arturia_microfreak');
-    assert.deepEqual(new DeviceCatalog(directory).importLibrary(LIBRARY, [FREAK]), [], 'removed stays removed');
+    assert.deepEqual(new DeviceCatalog(directory).importLibrary(LIBRARY, [FREAK]), [], 'removed while connected, it stays away');
+    assert.deepEqual(catalog.importLibrary(LIBRARY, []), []);
+    assert.deepEqual(catalog.importLibrary(LIBRARY, [FREAK]), ['arturia_microfreak'], 'connected anew, it is back');
 });
 
 test('a port that already has a configuration of the user gets none from the library', t => {
@@ -107,7 +109,7 @@ test('a port that already has a configuration of the user gets none from the lib
     assert.deepEqual(catalog.importLibrary(LIBRARY, [FREAK]), ['arturia_microfreak']);
 });
 
-test('a router that had imported the whole library keeps what is connected, replaced or removed', t => {
+test('a router that had imported the whole library keeps what is connected or replaced', t => {
     const directory = folder(t), catalog = new DeviceCatalog(directory);
     const path = join(directory, '.library.json');
     writeFileSync(path, JSON.stringify(JSON.parse(readFileSync(path, 'utf8')).files));   // as it was written before
@@ -116,7 +118,7 @@ test('a router that had imported the whole library keeps what is connected, repl
     catalog.importDevice({ ...own, name: 'My FM' }, { replace: true });
     catalog.importLibrary(LIBRARY, [FREAK]);
     assert.deepEqual(catalog.devices().map(d => d.id).sort(), ['arturia_microfreak', 'preenfm2']);
-    assert.deepEqual(catalog.importLibrary(LIBRARY, [FREAK, 'Blofeld:Blofeld 20:0', 'NTS-1 digital kit']), ['waldorf_blofeld']);
+    assert.deepEqual(catalog.importLibrary(LIBRARY, [FREAK, 'Blofeld:Blofeld 20:0', 'NTS-1 digital kit']), ['korg_nts1', 'waldorf_blofeld']);
 });
 
 test('a file imported for a port is used for it, also when its names do not fit', t => {

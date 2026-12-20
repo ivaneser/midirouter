@@ -23,7 +23,7 @@ import {
     registerDevices,
     registeredDevices,
 } from './synth-catalog.js?v=35';
-import { configButtons } from './device-config-ui.js?v=2';
+import { configButtons } from './device-config-ui.js?v=3';
 
 // CC knob position (0-127) for a raw 14-bit NRPN value: the parameter's value (min + raw / scale, or raw
 // when it has no scale) placed in its range.
@@ -57,7 +57,7 @@ export class DeviceManager {
         this.outputs = [];  // [{id, name}]
         this.onStateChange = null;
         this._synthControlCache = new Map();
-        this._headerKnobs = [];   // the volume and pan knobs in the headers of the parts now shown
+        this._headerKnobs = [];   // the volume, pan and mute controls in the headers of the parts now shown
         // Last value sent per device+CC, so a re-opened panel shows what the synth was set to.
         this._controlValues = new Map();
         // NRPN values (raw, 14-bit) per device+channel+NRPN, from sessions and the MCP server. A knob whose
@@ -663,8 +663,8 @@ export class DeviceManager {
         return definitions;
     }
 
-    // The part's own mixer controls (volume, pan) as small knobs in its header, when the map marks some
-    // with `header` (their short label).
+    // The part's own mixer controls (volume, pan) as small knobs in its header, and mute and solo as
+    // circles, when the map marks some with `header` (their short label).
     async _appendHeaderKnobs(card, device, part, partName) {
         const model = deviceOfPort(device.name)?.id;
         const box = document.createElement('div');
@@ -676,12 +676,79 @@ export class DeviceManager {
         if (shown !== this._headerKnobs) return;   // the cards were drawn again meanwhile
         if (!controls?.length) { this._synthControlCache.delete(model); return; }
         for (const definition of controlsForPart(controls, part).filter(c => c.header)) {
+            if (definition.mute) { box.appendChild(this._createMuteSolo({ device, model, part, definition }, partName)); continue; }
             const row = this._createDeviceControl(device, model, { ...definition, name: definition.header }, part);
             row.title = `${definition.name} (CC ${definition.cc})`;
-            const input = row.querySelector('.midi-knob-input');
+            const input = row.querySelector('.midi-knob-input') ?? row.querySelector('input') ?? row.querySelector('select');
             input.setAttribute('aria-label', `${partName} ${definition.name}`);
             box.appendChild(row);
             shown.push({ device, part, definition, input });
+        }
+    }
+
+    // Mute and solo of a part as two circles. Mute is filled while the part plays. Solo is filled while the part is the
+    // only one that plays: it is made of the mutes of all parts, so the circles always agree, on every page.
+    _createMuteSolo(entry, partName) {
+        const box = document.createElement('div');
+        box.className = 'device-mute-solo';
+        const circle = (kind, letter, click) => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = `device-circle device-${kind}`;
+            button.setAttribute('aria-label', `${partName} ${kind}`);
+            const dot = document.createElement('span');
+            dot.className = 'device-circle-dot';
+            const text = document.createElement('span');
+            text.className = 'device-circle-name';
+            text.textContent = letter;
+            button.append(dot, text);
+            button.addEventListener('click', click);
+            box.appendChild(button);
+            return button;
+        };
+        entry.mute = circle('mute', 'M', () => this._setMutes([[entry, !this._isMuted(entry)]]));
+        entry.solo = circle('solo', 'S', () => {
+            const parts = this._mutesOf(entry.device);
+            const off = this._isSolo(entry);
+            // The part itself first, so there is no gap when the solo moves to another part.
+            this._setMutes([[entry, false], ...parts.filter(p => p !== entry).map(p => [p, !off])]);
+        });
+        this._headerKnobs.push(entry);
+        this._syncMutes();
+        return box;
+    }
+
+    _mutesOf(device) { return this._headerKnobs.filter(knob => knob.mute && knob.device.id === device.id); }
+
+    _isMuted(entry) { return (this._controlValues.get(this._headerKey(entry)) ?? 0) >= (entry.definition.on_threshold ?? 1); }
+
+    _isSolo(entry) {
+        const others = this._mutesOf(entry.device).filter(p => p !== entry);
+        return others.length > 0 && !this._isMuted(entry) && others.every(p => this._isMuted(p));
+    }
+
+    // [[entry, muted], ...]: sent also when nothing changes here, because a device may not report its own mute buttons.
+    _setMutes(list) {
+        if (window.app?.ws?.readyState !== WebSocket.OPEN) { window.app?.log?.('Connect to the router to mute a part.'); return; }
+        for (const [entry, muted] of list) {
+            const { device, model, part, definition } = entry;
+            const bytes = buildMidiCcBytes(model, definition.cc, muted ? 127 : 0, definition);
+            this._controlValues.set(this._headerKey(entry), bytes[2]);
+            this.sendMidi(device.id, bytes, part, definition.channel);
+        }
+        this._syncMutes();
+    }
+
+    _syncMutes() {
+        for (const entry of this._headerKnobs.filter(knob => knob.mute)) {
+            const muted = this._isMuted(entry), solo = this._isSolo(entry);
+            entry.mute.classList.toggle('on', !muted);
+            entry.mute.setAttribute('aria-pressed', String(muted));
+            entry.mute.title = muted ? 'Muted: click to play' : 'Playing: click to mute';
+            entry.solo.classList.toggle('on', solo);
+            entry.solo.setAttribute('aria-pressed', String(solo));
+            entry.solo.title = solo ? 'Solo: click to play all parts' : 'Solo: play only this part';
+            entry.solo.hidden = this._mutesOf(entry.device).length < 2;
         }
     }
 
@@ -691,7 +758,9 @@ export class DeviceManager {
 
     // Put the header knobs on the values known for their channels (nothing is sent).
     _syncHeaderKnobs(except) {
+        this._syncMutes();
         for (const knob of this._headerKnobs) {
+            if (knob.mute) continue;
             if (except && knob.input === except) continue;
             const raw = this._controlValues.get(this._headerKey(knob));
             const value = raw === undefined ? knob.input.dataset.start : String(raw + Math.min(0, Number(knob.definition.min) || 0));

@@ -146,6 +146,8 @@ export function readDeviceConfig(input, { port } = {}) {
             if (!isObject(p) || !isText(p.name, 80) || !inRange(p.nrpn, 0, 16383)) problems.push(`NRPN parameter ${i + 1}: needs name and nrpn 0-16383`);
         });
     }
+    const mute = controls.find(c => c?.mute !== undefined && !(c.mute === true && c.type === 'toggle' && c.header && inRange(c.cc, 0, 127)));
+    if (mute) problems.push(`"${mute.name}": mute must be true, on a toggle with cc and header`);
     if (map.sysex !== undefined) {
         const template = map.sysex?.parameterChange;
         if (!isObject(map.sysex) || !Array.isArray(template) || template.length > 256 || template[0] !== 0xF0 || template.at(-1) !== 0xF7 ||

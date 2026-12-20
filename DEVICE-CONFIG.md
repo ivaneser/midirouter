@@ -7,8 +7,8 @@ The router itself knows no instrument: everything about a synth is in its file, 
 in [library/](library/) are only configurations that already exist.
 
 - **Page, section Devices:** *Import device* in the section's title adds a device from a file. Each device has *Import*
-  (use a file for exactly this port), *Export* and *Remove*. Configurations whose device is not plugged in are under
-  *Not connected*.
+  (use a file for exactly this port) and *Export*. Configurations whose device is not plugged in are under
+  *Not connected*, where they can also be removed (*Remove*).
 - **MCP:** `get_device_config_guide` (this text), `import_device_config`, `export_device_config`,
   `list_device_configs`, `remove_device_config`.
 
@@ -23,8 +23,9 @@ without asking.
 | `device_maps/` | The devices of this router (not in git): `<id>.json` the control map with its `device` header, `presets/`, `patches/`, and `learned/` with names read from the device, corrections and favourites. |
 
 Until then a library file takes no room in the router's memory or device list; of the imported devices, only the maps
-of those in use are kept in memory. After the import a library device is like any other: when it was removed or replaced on the router it stays so; when it
-was left as it is, it follows its file after an update. To get a removed one back, import its file from `library/`.
+of those in use are kept in memory. After the import a library device is like any other: when it was replaced on
+the router it stays so; when it was left as it is, it follows its file after an update. A removed one comes back when its
+instrument is connected anew.
 To add an instrument for every router, put its exported file into `library/`. `MIDIROUTER_DEVICES` and
 `MIDIROUTER_LIBRARY` name other folders.
 
@@ -89,6 +90,7 @@ Each control needs `name`, `type` and `cc` (0-119).
 | `channel` | The control always uses this MIDI channel (a global setting). |
 | `parts` | Only these parts have the control (list of numbers). |
 | `header` | Short label (`"Vol"`, `"Pan"`): the control is shown in the title of each part. |
+| `mute` | `true` on the toggle (with `header`) that mutes a part: the title then has a Mute and a Solo circle. Solo mutes all other parts. |
 | `sndp` | Instead of `cc`: parameter number sent by SysEx with the template `map.sysex.parameterChange`. |
 
 The page draws graphs by itself when the names tell what belongs together: "... Attack / Decay / Sustain / Release",

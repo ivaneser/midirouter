@@ -29,8 +29,7 @@
   "controls": [
    {"cc":7,"name":"Track Volume","header":"Vol","type":"slider","min":0,"max":127,"category":"mix","description":"Track volume","default":100},
    {"cc":10,"name":"Track Pan","header":"Pan","type":"slider","min":1,"max":127,"category":"mix","description":"Track pan: left, centre, right","center":64},
-   {"cc":23,"name":"Mute","type":"toggle","min":0,"max":127,"category":"mix","description":"Mutes the track (the SEQTRAK does not report its own mute button)","on_threshold":64},
-   {"cc":24,"name":"Solo","type":"dropdown","min":0,"max":11,"category":"mix","description":"Solo one track of the whole project","options":["Off","Kick","Snare","Clap","Hat 1","Hat 2","Perc 1","Perc 2","Synth 1","Synth 2","DX","Sampler"],"channel":1},
+   {"cc":23,"name":"Mute","header":"Mute","mute":true,"type":"toggle","min":0,"max":127,"category":"mix","description":"Mutes the track (the SEQTRAK does not report its own mute button)","on_threshold":64},
    {"cc":25,"name":"Drum Pitch","type":"slider","min":40,"max":88,"category":"voice","description":"Pitch of the drum sound","unit":"semitones","parts":[1,2,3,4,5,6,7],"center":64},
    {"cc":26,"name":"Voice Mode","type":"dropdown","min":0,"max":2,"category":"voice","description":"One note, several notes, or a chord per key","default":1,"options":["Mono","Poly","Chord"],"parts":[8,9,10]},
    {"cc":65,"name":"Portamento","type":"dropdown","min":0,"max":1,"category":"voice","description":"Glide between notes (Voice Mode: Mono)","options":["Off","On"],"parts":[8,9,10]},

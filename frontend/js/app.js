@@ -1,13 +1,13 @@
 /* === MIDI Router — auto-connect all to all === */
 
-import { DeviceManager } from './device-manager.js?v=121';
+import { DeviceManager } from './device-manager.js?v=123';
 import { DAWUI } from './daw-ui.js?v=70';
 import { ConfigEditor } from './config-editor.js';
 import { PianoRoll } from './piano-roll.js?v=57';
 import { AudioListener, sliderToGain } from './audio-listener.js?v=15';
 import { attachMidiKnob } from './midi-knob.js?v=26';
 import { MidiKeyboard } from './midi-keyboard.js?v=55';
-import { importConfig } from './device-config-ui.js?v=2';
+import { importConfig } from './device-config-ui.js?v=3';
 import { SectionOrder } from './section-order.js?v=1';
 
 // Auto-detect WebSocket URL from current page location

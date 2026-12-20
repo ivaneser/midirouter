@@ -109,7 +109,7 @@ export function configButtons({ label, port, device }) {
     if (port) add('Import', 'Import a configuration file for this device', () => importConfig(port));
     if (device) {
         add('Export', 'Export the configuration file of this device', () => exportConfig({ id: device.id }));
-        add('Remove', 'Remove the configuration of this device', () => removeConfig(device));
+        if (!port) add('Remove', 'Remove the configuration of this device', () => removeConfig(device));
     }
     return box;
 }

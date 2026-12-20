@@ -433,6 +433,7 @@ router.portsChanged = () => {
 // A device was imported or removed: the MIDI worker and every open page read the list again.
 function devicesChanged(result) {
     console.log(result ? `[DEVICES] Imported "${result.name}" (${result.controls} controls, ${result.presets} presets)` : '[DEVICES] Device removed');
+    if (!result) deviceCatalog.importLibrary(libraryFolder(), portNames());   // notes the removal: connected anew, it is imported again
     reloadDevices();
     router._broadcast({ type: 'devices', ...router.getPorts() });
 }
