@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#101418">
     <meta name="color-scheme" content="dark">
     <title>MIDI Router · Session</title>
-    <link rel="stylesheet" href="/css/style.css?v=121">
+    <link rel="stylesheet" href="/css/style.css?v=122">
 </head>
 <body>
     <div id="app">
@@ -93,12 +93,12 @@
                 <div class="piano-roll-toolbar">
                     <label>Output <select id="keyboard-output" aria-label="Keyboard MIDI output"></select></label>
                     <label><select id="keyboard-channel" aria-label="Keyboard MIDI channel"></select></label>
+                    <label>Root <select id="piano-roll-root" aria-label="Scale root note"></select></label>
+                    <label title="The session's scale: the keyboard keeps only its notes, the piano roll and recording fit notes to it">Scale <select id="piano-roll-scale" aria-label="Scale"></select></label>
                     <label><select id="keyboard-low-c" aria-label="Keyboard lowest note"></select></label>
                     <label><select id="keyboard-high-c" aria-label="Keyboard highest note"></select></label>
-                    <label title="The session's scale: the keyboard keeps only its notes, the piano roll and recording fit notes to it">Scale <select id="piano-roll-scale" aria-label="Scale"></select></label>
-                    <label>Root <select id="piano-roll-root" aria-label="Scale root note"></select></label>
                     <label class="keyboard-velocity-control"><span>Velocity</span><span id="keyboard-velocity-dial" class="midi-knob"><span class="midi-knob-face" aria-hidden="true"></span><input id="keyboard-velocity" class="midi-knob-input" aria-label="Keyboard velocity" type="range" min="1" max="127" step="1" value="100"></span><output id="keyboard-velocity-value" class="midi-knob-value" for="keyboard-velocity">100</output></label>
-                    <button id="keyboard-sustain" type="button" class="btn" aria-pressed="false">Sustain</button>
+                    <label class="keyboard-sustain-switch">Sustain <input type="checkbox" role="switch" id="keyboard-sustain" aria-label="Sustain: held notes keep sounding until it is switched off"></label>
                 </div>
                 <p class="tab-hint">Touch or hold keys to play the selected output. Scroll sideways for more notes. With a scale, the keys are only its notes; the root is marked.</p>
                 <div class="keyboard-scroll"><div id="keyboard-keys" class="keyboard-keys" aria-label="MIDI keyboard"></div></div>
@@ -340,6 +340,6 @@
         <span data-stat="disk" title="Disk used"></span>
     </footer>
 
-    <script type="module" src="/js/app.js?v=126"></script>
+    <script type="module" src="/js/app.js?v=127"></script>
 </body>
 </html>

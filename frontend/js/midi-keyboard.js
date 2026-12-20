@@ -68,7 +68,7 @@ export class MidiKeyboard {
             select?.addEventListener(type, () => { this.releaseAll(); this.render(); });
         }
         this.sustainButton = document.getElementById('keyboard-sustain');
-        this.sustainButton.addEventListener('click', () => this.setSustain(!this.sustain));
+        this.sustainButton.addEventListener('change', () => this.setSustain(this.sustainButton.checked));
         this.section.addEventListener('toggle', () => {
             if (!this.section.open) this.releaseAll();
             this.syncRecordingInput();
@@ -143,7 +143,7 @@ export class MidiKeyboard {
 
     setSustain(enabled) {
         this.sustain = enabled;
-        this.sustainButton?.setAttribute('aria-pressed', String(enabled));
+        if (this.sustainButton) this.sustainButton.checked = enabled;
         if (!enabled) {
             for (const held of this.sustained.values()) {
                 this.dm.sendPerformance(held.targets, [0x80 | held.channel, held.note, 0]);

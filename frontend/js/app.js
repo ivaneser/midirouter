@@ -6,7 +6,7 @@ import { ConfigEditor } from './config-editor.js';
 import { PianoRoll } from './piano-roll.js?v=61';
 import { AudioListener, sliderToGain } from './audio-listener.js?v=15';
 import { attachMidiKnob } from './midi-knob.js?v=26';
-import { MidiKeyboard } from './midi-keyboard.js?v=57';
+import { MidiKeyboard } from './midi-keyboard.js?v=58';
 import { SectionOrder } from './section-order.js?v=1';
 
 // Auto-detect WebSocket URL from current page location

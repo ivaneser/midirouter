@@ -205,7 +205,11 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .keyboard-key.black { width: 28px; height: 96px; margin: 0 -14px; z-index: 1; background: #17212b; color: #c5d0db; border: 1px solid #060b10; }
 .keyboard-key.white.root { background: #d3e8bd; box-shadow: inset 0 -4px 0 #7fae52; }
 .keyboard-key.pressed { background: #a6d477; color: #14220b; }
-#keyboard-sustain[aria-pressed="true"] { background: #304229; border-color: var(--accent); color: #dcf3c8; }
+.piano-roll-toolbar .keyboard-sustain-switch input { appearance: none; -webkit-appearance: none; position: relative; width: 44px; height: 24px; min-height: 24px; margin: 0; border: 1px solid #60717e; border-radius: 12px; background: #111b22; cursor: pointer; }
+.keyboard-sustain-switch input::after { content: ''; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #9caebc; transition: transform .15s; }
+.keyboard-sustain-switch input:checked { background: #3b562e; border-color: var(--accent); }
+.keyboard-sustain-switch input:checked::after { background: var(--accent); transform: translateX(20px); }
+.keyboard-sustain-switch input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .piano-roll-toolbar .keyboard-velocity-control { gap: 8px; }
 .keyboard-velocity-control .midi-knob { width: 64px; height: 64px; flex-basis: 64px; }
 .monitor-group { display: inline-flex; align-items: center; gap: 8px; }
