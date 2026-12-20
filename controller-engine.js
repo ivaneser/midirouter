@@ -176,6 +176,12 @@ export class ControllerEngine {
         return this.profiles.find(profile => matches(name, profile.input)) || null;
     }
 
+    /** The function ('cutoff', 'volume' ...) a controller's CC stands for, from its profile's `ccFunctions`, or null. */
+    ccFunction(name, cc) {
+        const found = this.profiles.find(profile => profile.ccFunctions?.ccs?.[cc] && matches(name, profile.ccFunctions.input ?? profile.input));
+        return found?.ccFunctions.ccs[cc] ?? null;
+    }
+
     inputEvent(name, bytes) {
         const profile = this.profileForInput(name);
         if (!profile) return null;

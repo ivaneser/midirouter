@@ -1,9 +1,10 @@
+import { mapOf } from '../testing/devices.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DeviceManager } from '../frontend/js/device-manager.js';
 
-const catalog = JSON.parse(readFileSync(new URL('../device_maps/presets/waldorf_blofeld.json', import.meta.url), 'utf8'));
+const catalog = mapOf('waldorf_blofeld', 'presets');
 
 test('every Blofeld preset has a sound group, and the groups are a usable handful', () => {
     const groups = new Map();
@@ -34,7 +35,7 @@ test('programsInGroup filters by group, and "All" or a device without groups lis
 });
 
 test('Craft Synth presets are grouped too, with Misc for the ones that fit nowhere', () => {
-    const craft = JSON.parse(readFileSync(new URL('../device_maps/presets/modal_craft_synth_v2.json', import.meta.url), 'utf8'));
+    const craft = mapOf('modal_craft_synth_v2', 'presets');
     assert.equal(Object.keys(craft.presets).length, 64);
     assert.equal(craft.presets['10'].group, 'Bass');   // Larry's Bass
     assert.equal(craft.presets['64'].group, 'Misc');   // Init Patch
@@ -42,7 +43,7 @@ test('Craft Synth presets are grouped too, with Misc for the ones that fit nowhe
 });
 
 test('PreenFM2 presets carry the names read from the synth and a group each', () => {
-    const pfm = JSON.parse(readFileSync(new URL('../device_maps/presets/preenfm2.json', import.meta.url), 'utf8'));
+    const pfm = mapOf('preenfm2', 'presets');
     assert.equal(Object.keys(pfm.presets).length, 1024);
     assert.ok(Object.values(pfm.presets).every(preset => preset.name && preset.group));
     assert.deepEqual(pfm.presets['1'], { name: 'A.G.PIANO', group: 'Keys' });

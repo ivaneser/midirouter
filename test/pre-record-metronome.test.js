@@ -16,6 +16,7 @@
 //      no metronome click reaches a MIDI synth output.
 //   6. The worker owns the Python ALSA audio process and follows DAW state.
 // ---------------------------------------------------------------------------
+import '../testing/devices.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DAWEngine, noteOn, noteOff } from '../daw.js';

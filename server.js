@@ -11,6 +11,7 @@ import { UiLayoutSettings } from './ui-layout.js';
 import { EventEmitter } from 'events';
 import { DeviceCatalog, nrpnControls } from './device-catalog.js';
 import { createMcpServer } from './mcp-server.js';
+import { devicesFolder, libraryFolder } from './device-folders.js';
 import { handleDeviceConfigRequest } from './device-config-http.js';
 import { scaleById } from './frontend/js/scales.js';
 import { serveLiveAudio } from './audio-capture.js';
@@ -22,7 +23,7 @@ import { serveWebRtcOffer } from './audio-webrtc.js';
 import { createUpstream } from './mcp-upstream.js';
 import { SystemStats } from './system-stats.js';
 import { deviceChannelKey } from './frontend/js/device-channels.js';
-import { FIXED_PARTS, MAP_FILES, SAVED_SOUND_FILES, classifySynthPortName, fixedPart } from './frontend/js/synth-catalog.js';
+import { deviceOfPort, fixedPart, fixedTracks } from './frontend/js/synth-catalog.js';
 import { PresetStore } from './preset-store.js';
 import { UserPresetStore } from './user-presets.js';
 
@@ -38,7 +39,7 @@ class MIDIRouterWorker {
         this.isReady = false;
         this.events = new EventEmitter();
         this.dawState = null;          // last daw_state payload (clips, transport, device presets/controls)
-        this.presetStore = new PresetStore(join(import.meta.dirname, 'device_maps', 'learned'));
+        this.presetStore = new PresetStore(join(devicesFolder(), 'learned'));
         this.presetNames = new Map();  // `${deviceKey}:${channel}:${program}` -> name reported by the device
         this.userPresets = new UserPresetStore(join(import.meta.dirname, 'user_presets'));   // sounds saved for instruments without presets
     }
@@ -414,7 +415,9 @@ router.deviceChannels = deviceChannels;
 const uiLayout = new UiLayoutSettings(join(import.meta.dirname, 'ui-layout.json'));
 // Audio capture/analysis tools come from mcpi (Python) and are forwarded through the same /mcp.
 // MCPI_URL="" disables forwarding.
-const deviceCatalog = new DeviceCatalog(join(import.meta.dirname, 'device_maps'));
+const deviceCatalog = new DeviceCatalog(devicesFolder());
+const fromLibrary = deviceCatalog.importLibrary(libraryFolder());
+if (fromLibrary.length) console.log(`[DEVICES] Imported from the library: ${fromLibrary.join(', ')}`);
 // A preset's profiled patch becomes the remembered NRPN values of the channel: the knobs show it without asking the synth.
 function storePatch(target, channel, index) {
     const values = deviceCatalog.storedPatch(target, index + 1);
@@ -423,16 +426,17 @@ function storePatch(target, channel, index) {
 const portNames = () => router.getPorts().outputs.map(o => o.name);
 // A device was imported or removed: the MIDI worker and every open page read the list again.
 function devicesChanged(result) {
-    console.log(result ? `[DEVICES] Imported "${result.name}" (${result.controls} controls, ${result.presets} presets)` : '[DEVICES] Imported device removed');
+    console.log(result ? `[DEVICES] Imported "${result.name}" (${result.controls} controls, ${result.presets} presets)` : '[DEVICES] Device removed');
     router.worker?.postMessage({ type: 'reload_devices' });
-    router._broadcast({ type: 'imported-devices', devices: deviceCatalog.imported() });
+    router._broadcast({ type: 'device-configs', devices: deviceCatalog.devices() });
     for (const message of deviceLists()) router._broadcast(message);
     router._broadcast({ type: 'devices', ...router.getPorts() });
 }
 // Starred presets and the user's own sounds, per configuration file.
 function deviceLists() {
-    return [...Object.values(MAP_FILES).map(file => ({ type: 'favorites', file, numbers: deviceCatalog.favorites(file) })),
-        ...Object.values(SAVED_SOUND_FILES).map(file => ({ type: 'user-presets', file, presets: router.userPresets.list(file) }))];
+    const devices = deviceCatalog.devices();
+    return [...devices.map(({ id: file }) => ({ type: 'favorites', file, numbers: deviceCatalog.favorites(file) })),
+        ...devices.filter(d => d.savedSounds).map(({ id: file }) => ({ type: 'user-presets', file, presets: router.userPresets.list(file) }))];
 }
 let calibrating = false;   // one latency calibration at a time
 const mcp = createMcpServer({
@@ -443,7 +447,7 @@ const mcp = createMcpServer({
     getOutputs: () => router.getPorts().outputs,
     getChannel: (name, part) => fixedPart(name, part) ? Number(part) : deviceChannels.channels[part ? `${deviceChannelKey(name)}#${part}` : deviceChannelKey(name)] || part || 1,
     getParts: name => {
-        const fixed = FIXED_PARTS[classifySynthPortName(name).model];
+        const fixed = fixedTracks(deviceOfPort(name)?.id);
         if (fixed) return fixed.map((track, i) => ({ part: i + 1, channel: i + 1, track: track.name }));
         const prefix = `${deviceChannelKey(name)}#`;
         return Object.entries(deviceChannels.channels).filter(([key]) => key.startsWith(prefix))
@@ -594,7 +598,9 @@ function startServer() {
         let filePath;
 
         if (cleanUrl.startsWith('/device_maps/')) {
-            filePath = join(import.meta.dirname, cleanUrl);
+            // Only the devices' own files: no other path, no hidden file.
+            const name = /^\/device_maps\/((?:(?:presets|learned)\/)?\w[\w.-]*\.json)$/.exec(cleanUrl)?.[1];
+            filePath = join(devicesFolder(), name ?? 'none');
         } else if (captivePortalPaths.has(cleanUrl)) {
             filePath = join(FRONTEND_DIR, 'index.html');
         } else {
@@ -643,7 +649,7 @@ function startServer() {
         ws.send(JSON.stringify({ type: 'device-channels', channels: deviceChannels.channels }));
         ws.send(JSON.stringify({ type: 'ui-layout', order: uiLayout.order }));
         ws.send(JSON.stringify({ type: 'audio-filter', level: audioSettings.filter }));
-        ws.send(JSON.stringify({ type: 'imported-devices', devices: deviceCatalog.imported() }));
+        ws.send(JSON.stringify({ type: 'device-configs', devices: deviceCatalog.devices() }));
         for (const message of deviceLists()) ws.send(JSON.stringify(message));
         ws.send(JSON.stringify({ type: 'audio-quality', quality: audioSettings.quality }));
         ws.send(JSON.stringify({ type: 'audio-packing', packing: audioSettings.packing }));

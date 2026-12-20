@@ -1,23 +1,24 @@
+import { mapOf } from '../testing/devices.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { groupSynthControls } from '../frontend/js/synth-layout.js';
-import { classifySynthPortName } from '../frontend/js/synth-catalog.js';
+import { deviceOfPort } from '../frontend/js/synth-catalog.js';
 
 test('MicroFreak detection accepts manufacturer and ALSA port names without confusing MiniFreak', () => {
     for (const name of ['MicroFreak', 'Arturia MicroFreak:Arturia MicroFreak MIDI 1 24:0', 'ARTURIA MICRO FREAK']) {
-        assert.deepEqual(classifySynthPortName(name), { supported: true, model: 'arturia-microfreak' });
+        assert.equal(deviceOfPort(name)?.id, 'arturia_microfreak');
     }
-    assert.equal(classifySynthPortName('Arturia MiniFreak').supported, false);
+    assert.equal(deviceOfPort('Arturia MiniFreak'), null);
 });
 
 test('MicroFreak groups follow the sound-design order with its cycling envelope beside envelope', () => {
-    const { controls } = JSON.parse(readFileSync(new URL('../device_maps/arturia_microfreak.json', import.meta.url)));
+    const { controls } = mapOf('arturia_microfreak');
     assert.deepEqual(groupSynthControls(controls).map(group => group.category), ['osc', 'filter', 'env', 'cycl_env', 'lfo', 'glide', 'keyboard', 'arp']);
 });
 
 test('NTS-1 follows oscillator, shaping, envelope, effects, modulation, performance order', () => {
-    const { controls } = JSON.parse(readFileSync(new URL('../device_maps/korg_nts1.json', import.meta.url)));
+    const { controls } = mapOf('korg_nts1');
     const groups = groupSynthControls(controls);
     assert.deepEqual(groups.map(group => group.category), [
         'osc', 'filter', 'env', 'fx', 'fx_mod', 'delay', 'fx_delay',
@@ -30,7 +31,7 @@ test('NTS-1 follows oscillator, shaping, envelope, effects, modulation, performa
 });
 
 test('Craft Synth presents sound and tone before effects, modulation and keyboard controls', () => {
-    const { controls } = JSON.parse(readFileSync(new URL('../device_maps/modal_craft_synth_v2.json', import.meta.url)));
+    const { controls } = mapOf('modal_craft_synth_v2');
     assert.deepEqual(groupSynthControls(controls).map(group => group.category), [
         'osc', 'filter', 'filter_env', 'amp', 'env', 'mod_env', 'fx', 'delay', 'mod', 'lfo', 'glide', 'keyboard', 'arp',
     ]);

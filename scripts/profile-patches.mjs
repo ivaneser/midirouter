@@ -1,14 +1,14 @@
-// Reads every PreenFM2 preset once and stores its whole patch (raw NRPN values) in
-// device_maps/presets/preenfm2-patches.json, so the router can show a preset's knobs without asking the synth
-// (the read-back disturbs the sound for a moment).
-//   node scripts/profile-patches.mjs [http://pi:3000/mcp] [device] [channel] [first] [last]
-// It plays on the given channel; run it with nothing else using that part. It resumes from the existing file.
-import { readFileSync, writeFileSync, existsSync, renameSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+// Reads every preset of a device that can send its patch back (controls_nrpn.patchRequest) once and stores the raw
+// NRPN values as `patches` in its configuration file, so the router can show a preset's knobs without asking the
+// synth (the read-back disturbs the sound for a moment). Import the file afterwards.
+//   node scripts/profile-patches.mjs <configuration file> <device> [http://pi:3000/mcp] [channel] [first] [last]
+// It plays on the given channel; run it with nothing else using that part. It resumes from the file.
+import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 
-const [url = 'http://10.251.15.94:3000/mcp', device = 'PreenFM', channel = '1', first = '1', last = '1024'] = process.argv.slice(2);
-const file = fileURLToPath(new URL('../device_maps/presets/preenfm2-patches.json', import.meta.url));
-const data = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { nrpns: [], patches: {} };
+const [file, device, url = 'http://localhost:3000/mcp', channel = '1', first = '1', last = '1024'] = process.argv.slice(2);
+if (!file || !device) { console.error('usage: profile-patches.mjs <configuration file> <device> [url] [channel] [first] [last]'); process.exit(1); }
+const config = JSON.parse(readFileSync(file, 'utf8'));
+const data = config.patches ??= { nrpns: [], patches: {} };
 let id = 0;
 const call = async (name, args) => {
     const response = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
@@ -18,7 +18,7 @@ const call = async (name, args) => {
     if (body.error || body.result?.isError) throw new Error(JSON.stringify(body.error ?? body.result.content));
     return JSON.parse(body.result.content[0].text);
 };
-const save = () => { writeFileSync(`${file}.tmp`, JSON.stringify(data) .replace(/"patches":\{/, '"patches":{\n').replace(/\],"(\d+)":/g, '],\n"$1":') + '\n'); renameSync(`${file}.tmp`, file); };
+const save = () => { writeFileSync(`${file}.tmp`, `${JSON.stringify(config, null, 1).replace(/\[[\d\s,]*\]/g, list => list.replace(/\s+/g, ''))}\n`); renameSync(`${file}.tmp`, file); };
 
 for (let number = Number(first); number <= Number(last); number++) {
     if (data.patches[number]) continue;

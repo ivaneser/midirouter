@@ -1,9 +1,10 @@
+import { DEVICES } from '../testing/devices.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { PresetNames, bankSelectMessages, presetPosition } from '../preset-names.js';
 
-const directory = new URL('../device_maps/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
+const directory = DEVICES;
 const target = 'Arturia MicroFreak:Arturia MicroFreak MIDI 1 20:0';
 
 test('MicroFreak name requests correlate source, program and sequence', () => {
@@ -23,7 +24,7 @@ test('MicroFreak name requests correlate source, program and sequence', () => {
 });
 
 test('MicroFreak name requests above 128 carry the bank byte and check the reply bank', () => {
-    const names = new PresetNames(new URL('../device_maps', import.meta.url).pathname);
+    const names = new PresetNames(DEVICES);
     const target = 'Arturia MicroFreak MIDI 1';
     assert.deepEqual(names.bankInfo(target), { programs: 512, cc: 0 });
     const request = names.request(target, 1, 300);
@@ -76,7 +77,7 @@ test('learn() reads names and sounds nobody asked for, with the program the mess
 });
 
 test('PreenFM2 presets: DX7 bank type CC 0 = 2, then bank number CC 32, then Program Change; no name requests', () => {
-    const names = new PresetNames(new URL('../device_maps', import.meta.url).pathname);
+    const names = new PresetNames(DEVICES);
     const target = 'PreenFM mk2:PreenFM mk2 MIDI 1 36:0';
     const bank = names.bankInfo(target);
     assert.equal(bank.programs, 1024);

@@ -1,11 +1,12 @@
+import { mapOf } from '../testing/devices.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { flattenControls, getControlsForModel } from '../frontend/js/synth-catalog.js?v=31';
+import { flattenControls, getControlsForModel } from '../frontend/js/synth-catalog.js';
 import { planUniversal, filterKind, filterResponse, waveSample, formatValue, createBars, createFilter, createEnvelope, createOscillator } from '../frontend/js/universal-widgets.js';
 import { buildStages } from '../frontend/js/synth-stages.js';
 
-const load = file => flattenControls(JSON.parse(readFileSync(new URL(`../device_maps/${file}.json`, import.meta.url))));
+const load = file => flattenControls(mapOf(file));
 const names = plan => Object.fromEntries(Object.entries(plan).filter(([k, v]) => v?.name || (k === 'title' && v)).map(([k, v]) => [k, v.name ?? v]));
 // The browser loads maps with fetch; here they come from disk.
 globalThis.fetch = async url => ({ ok: true, status: 200, json: async () => JSON.parse(readFileSync(new URL(`..${url}`, import.meta.url))) });
@@ -37,7 +38,7 @@ const fakeIo = values => {
 const key = (el, k, shiftKey = false) => el.listeners.keydown({ key: k, shiftKey, preventDefault() {} });
 
 test('Blofeld modules get an oscillator, mixer, filter curve, envelopes and LFOs; amounts are left for bars', async () => {
-    const controls = await getControlsForModel('waldorf-blofeld');
+    const controls = await getControlsForModel('waldorf_blofeld');
     const stages = buildStages(controls, controls.layout);
     const module = (stage, title) => stages[stage].modules.find(m => m.title === title).groups.flatMap(g => g.controls);
     const osc1 = planUniversal(module(0, 'Oscillator 1'));
@@ -160,7 +161,7 @@ test('paired options ("X" and "X · flag") become one button per X and a switch 
 
 test('a 16-slot matrix shows one amount bar per slot, filling from the centre', async () => {
     const { planNrpnWidgets, createNrpnWidget } = await import('../frontend/js/nrpn-widgets.js');
-    const controls = await getControlsForModel('waldorf-blofeld');
+    const controls = await getControlsForModel('waldorf_blofeld');
     const plan = planNrpnWidgets(controls.filter(c => c.section === 'matrix'), null, []).widgets.find(w => w.kind === 'matrix');
     const values = { 'Mod 1 Amount': 69 };
     const io = { get: d => values[d.name], set: (d, v) => { values[d.name] = v; io.sent.push([d.name, v]); }, sent: [], knob: () => { throw new Error('no knobs'); }, onChange() {} };
@@ -174,7 +175,7 @@ test('a 16-slot matrix shows one amount bar per slot, filling from the centre', 
 
 test('the Blofeld arpeggiator steps become a step editor that packs each field into its byte', async () => {
     const { createUniversalWidget } = await import('../frontend/js/universal-widgets.js');
-    const controls = await getControlsForModel('waldorf-blofeld');
+    const controls = await getControlsForModel('waldorf_blofeld');
     const stages = buildStages(controls, controls.layout);
     const arp = stages.find(s => s.title === 'Arpeggiator');
     assert.deepEqual(arp.modules.map(m => m.title), ['Arpeggiator', 'Steps']);

@@ -1,4 +1,4 @@
-import { flattenControls, classifyBuiltIn } from './frontend/js/synth-catalog.js';
+import { flattenControls } from './frontend/js/synth-catalog.js';
 import { buildStages } from './frontend/js/synth-stages.js';
 
 // A device configuration file: everything the router needs to know about one instrument, in one JSON file that
@@ -90,8 +90,8 @@ function checkPresetName(profile, problems) {
 
 /**
  * Check a configuration (object or JSON text) and bring it to the stored form:
- * { id, name, match, parts, savedSounds, map, presets, warnings }. A bare control map (the content of a
- * device_maps/*.json file) is accepted too. `port` is the port it is imported for: without `match` in the file
+ * { id, name, match, parts, savedSounds, map, presetSource, presets, patches, warnings }. A bare control map (manufacturer,
+ * model, controls) is accepted too. `port` is the port it is imported for: without `match` in the file
  * the device is recognized by that port's name. Throws DeviceConfigError with every problem found.
  */
 export function readDeviceConfig(input, { port } = {}) {
@@ -106,15 +106,15 @@ export function readDeviceConfig(input, { port } = {}) {
     if (config.version !== undefined && !(Number.isInteger(config.version) && config.version <= CONFIG_VERSION)) throw new DeviceConfigError([`version ${config.version} is newer than this router supports (${CONFIG_VERSION})`]);
     const source = isObject(config.map) ? config.map : config;
     const map = JSON.parse(JSON.stringify(source));
-    if (source === config) for (const key of ['format', 'version', 'id', 'name', 'match', 'parts', 'savedSounds', 'presets']) delete map[key];
-    delete map.importedDevice;
+    if (source === config) for (const key of ['format', 'version', 'id', 'name', 'match', 'parts', 'savedSounds', 'presetSource', 'presets', 'patches']) delete map[key];
+    delete map.device;
 
     const name = config.name ?? [map.manufacturer, map.model].filter(Boolean).join(' ');
     if (!isText(name, 60)) problems.push('name is missing (1-60 characters), or manufacturer and model in the map');
     const id = config.id ?? slug(name);
-    if (typeof id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,47}$/.test(id)) problems.push('id must be 1-48 lowercase letters, digits and "-"');
+    if (typeof id !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,47}$/.test(id)) problems.push('id must be 1-48 lowercase letters, digits, "-" and "_"');
 
-    let match = config.match ?? map.presetName?.match ?? (port ? [portBaseName(port)] : undefined);
+    let match = config.match ?? (port ? [portBaseName(port)] : undefined);
     if (typeof match === 'string') match = [match];
     if (!Array.isArray(match) || !match.length || match.length > 16 || !match.every(m => typeof m === 'string' && m.trim().length >= 3 && m.length <= 80)) {
         problems.push('match must list 1-16 parts of the MIDI port name (3-80 characters each), for example ["minilogue"]');
@@ -138,6 +138,8 @@ export function readDeviceConfig(input, { port } = {}) {
     if (controls.length > 2000) problems.push('more than 2000 controls');
     else controls.forEach((control, i) => checkControl(control, `control ${i + 1}`, map.sysex, problems));
     const nrpn = map.controls_nrpn?.parameters;
+    const request = map.controls_nrpn?.patchRequest;
+    if (request !== undefined && !(inRange(request?.nrpn, 0, 16383) && inRange(request?.value, 0, 16383))) problems.push('controls_nrpn.patchRequest must be { nrpn, value }, each 0-16383');
     if (nrpn !== undefined) {
         if (!Array.isArray(nrpn) || nrpn.length > 4000) problems.push('controls_nrpn.parameters must be a list');
         else nrpn.forEach((p, i) => {
@@ -172,6 +174,14 @@ export function readDeviceConfig(input, { port } = {}) {
         }
     }
 
+    const patches = config.patches;
+    if (patches !== undefined) {
+        const row = list => Array.isArray(list) && list.length === patches.nrpns.length && list.every(v => v === null || inRange(v, 0, 16383));
+        if (!isObject(patches) || !Array.isArray(patches.nrpns) || !patches.nrpns.every(n => inRange(n, 0, 16383)) || !isObject(patches.patches) ||
+            !Object.entries(patches.patches).every(([number, list]) => /^[1-9]\d{0,4}$/.test(number) && row(list))) problems.push('patches must be { nrpns: [numbers], patches: { "<preset>": [a value 0-16383 or null for each of them] } }');
+    }
+    if (map.ccFunctions !== undefined && !(isObject(map.ccFunctions) && Object.values(map.ccFunctions).every(cc => inRange(cc, 0, 119)))) problems.push('ccFunctions must map a function (volume, pan, cutoff, resonance) to its cc 0-119');
+
     if (!problems.length && map.ui !== undefined) {
         // The layout is tried out, so a mistake shows at import and not as an empty panel.
         try {
@@ -186,20 +196,18 @@ export function readDeviceConfig(input, { port } = {}) {
     const repeated = [...new Set(controls.filter((c, i) => names.indexOf(names[i]) !== i).map(c => c?.name))];
     if (repeated.length) warnings.push(`control names used more than once: ${repeated.slice(0, 10).join(', ')}`);
     if (problems.length) throw new DeviceConfigError(problems);
-    return { id, name: name.trim(), match, parts, savedSounds: config.savedSounds === true || undefined, map, presets, warnings };
+    return { id, name: name.trim(), match, parts, savedSounds: config.savedSounds === true || undefined, map, presetSource: isText(config.presetSource, 2000) ? config.presetSource : undefined, presets, patches, warnings };
 }
 
-/** What importing `config` would take over, as sentences; `ports` are the connected outputs, `imported` the devices already imported. */
-export function importConflicts(config, { ports = [], imported = [], port } = {}) {
+/** What importing `config` would take over, as sentences; `ports` are the connected outputs, `devices` those already configured. */
+export function importConflicts(config, { ports = [], devices = [], port } = {}) {
     const hits = (match, text) => match.some(m => String(text).toLowerCase().includes(m));
     const reasons = [];
     if (port && !hits(config.match, port)) reasons.push(`"${config.name}" is made for ports named ${config.match.map(m => `"${m}"`).join(', ')}, not for "${port}".`);
-    const same = imported.find(d => d.id === config.id);
-    if (same) reasons.push(`It replaces the imported configuration "${same.name}".`);
+    const same = devices.find(d => d.id === config.id);
+    if (same) reasons.push(`It replaces the configuration "${same.name}".`);
     const mine = ports.filter(name => hits(config.match, name));
-    const builtIn = [...config.match, ...mine].map(text => classifyBuiltIn(text)).find(c => c.supported);
-    if (builtIn && !same) reasons.push(`It is used instead of the router's own configuration for this instrument (${builtIn.model}).`);
-    const other = imported.find(d => d.id !== config.id && (d.match.some(m => hits(config.match, m)) || mine.some(name => hits(d.match, name))));
-    if (other) reasons.push(`It is used instead of the imported configuration "${other.name}" where both fit.`);
+    const other = devices.find(d => d.id !== config.id && (d.match.some(m => hits(config.match, m)) || config.match.some(m => hits(d.match, m)) || [port, ...mine].some(name => name && hits(d.match, name))));
+    if (other) reasons.push(`It is used instead of the configuration "${other.name}" where both fit.`);
     return reasons;
 }

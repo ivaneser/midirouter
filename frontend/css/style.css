@@ -151,6 +151,9 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .device-config-message ul { flex: 1 1 100%; margin: 0; padding-left: 18px; color: var(--muted); }
 .device-item:not(.device-group) > .device-item-name:has(~ .device-config-buttons) { flex-basis: 110px; }
 .device-program-controls:has(~ .device-config-buttons) { flex-grow: 6; }
+.devices-absent { display: grid; }
+.devices-absent > summary { cursor: pointer; padding: 8px 4px; font-size: .8125rem; color: var(--muted); }
+.devices-absent > .device-item + .device-item { margin-top: 8px; }
 .device-absent { border-style: dashed; }
 .device-absent-name { flex: 1 1 160px; font-size: .8125rem; color: var(--muted); }
 /* A part's volume and pan in its header: knob, with the name over the value beside it. */

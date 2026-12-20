@@ -119,24 +119,9 @@ The `Dockerfile` and `docker/etc/supervisord.conf` provide a basic configuration
 
 ## Device data structure
 
-### device_maps/*.json
-MIDI device descriptions for dynamic rendering of the UI controls:
-- `arturia_microfreak.json`
-- `korg_nts1.json`  
-- `modal_craft_synth_v2.json`
-- `preenfm2.json`
-- `waldorf_blofeld.json`
-
-Format:
-```json
-{
-    "name": "NTS-1",
-    "controls": [
-        {"cc": 20, "label": "PITCH BEND", "min": -8192, "max": 8191},
-        {"cc": 37, "label": "BANK SELECT", "min": 0, "max": 127}
-    ]
-}
-```
+### Instruments
+Every instrument is described by a configuration file: see [DEVICE-CONFIG.md](DEVICE-CONFIG.md). The files in `library/` are
+imported at the first start into `device_maps/` (not in git).
 
 ### Automatic lookup of mapping schemas
 When there is no local JSON, the server makes a request to the GitHub API:

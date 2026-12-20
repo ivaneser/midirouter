@@ -5,7 +5,7 @@
 // Values go through `io`: io.get(def) gives a control's value (sliders in their own min..max, drop-downs as the
 // raw value the synth takes, toggles 0/127) or undefined when unknown; io.set(def, value) sends one.
 
-import { dropdownIndex, dropdownRaw } from './synth-catalog.js?v=34';
+import { dropdownIndex, dropdownRaw } from './synth-catalog.js?v=35';
 
 const NS = 'http://www.w3.org/2000/svg';
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));

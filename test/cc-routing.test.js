@@ -7,11 +7,17 @@
  * actual production routing tail behaves identically.
  */
 
+import { catalog } from '../testing/devices.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ChannelFilter } from '../filters.js';
 import { CCMapper } from '../cc-mapper.js';
 import { computeRoutingStep } from '../route-midi.js';
+import { ControllerEngine } from '../controller-engine.js';
+
+// As the worker makes it: functions from the controller's profile, their CCs from the instrument's configuration.
+const controllers = ControllerEngine.fromDirectory(new URL('../controller_profiles', import.meta.url).pathname);
+const newMapper = () => new CCMapper({ functionOf: (input, cc) => controllers.ccFunction(input, cc), ccFor: (output, name) => catalog.mapFor(output)?.ccFunctions?.[name] ?? null });
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -38,7 +44,7 @@ function allToAllCtx(ccMapper) {
 // CC knob on channel 3 reaches the connected synthesizer output.
 // ---------------------------------------------------------------------------
 test('CC from controller travels all-to-all to the listed synth output', () => {
-    const ccMapper = new CCMapper();
+    const ccMapper = newMapper();
     // 0xb2 = Control Change on MIDI channel 3; CC#16 (Knob 1).
     const result = computeRoutingStep(
         [0xb2, 16, 64],
@@ -61,7 +67,7 @@ test('CC from controller travels all-to-all to the listed synth output', () => {
 // Second synth in the outputs list DOES receive it in all-to-all mode.
 // ---------------------------------------------------------------------------
 test('all-to-all delivers to every listed output (broadcast semantics)', () => {
-    const ccMapper = new CCMapper();
+    const ccMapper = newMapper();
     const result = computeRoutingStep(
         [0xb2, 16, 64],
         'Launchkey Mini MK3 MIDI Port',
@@ -80,7 +86,7 @@ test('all-to-all delivers to every listed output (broadcast semantics)', () => {
 // CC on a non-selected channel is dropped by the channel filter.
 // ---------------------------------------------------------------------------
 test('routed channel whitelist drops non-whitelisted channels', () => {
-    const ccMapper = new CCMapper();
+    const ccMapper = newMapper();
     const mappings = new Map([['route1', {
         inputs: [{ name: 'Launchkey Mini MK3 MIDI Port' }],
         outputs: [{ name: 'Craft Synth 2.0' }],
@@ -103,7 +109,7 @@ test('routed channel whitelist drops non-whitelisted channels', () => {
 // Only outputs named in matching routes are delivered.
 // ---------------------------------------------------------------------------
 test('a synth not listed in any matching route never receives the routed CC', () => {
-    const ccMapper = new CCMapper();
+    const ccMapper = newMapper();
     // Route only reaches 'Craft Synth 2.0'; Korg NTS-1 is absent from route outputs.
     const mappings = new Map([['route1', {
         inputs: [{ name: 'Launchkey Mini MK3 MIDI Port' }],
@@ -127,7 +133,7 @@ test('a synth not listed in any matching route never receives the routed CC', ()
 // Launchkey Knob1 (CC16) → volume → Craft Synth CC7.
 // ---------------------------------------------------------------------------
 test('CCMapper auto-maps CC to the target synth function per route', () => {
-    const ccMapper = new CCMapper();
+    const ccMapper = newMapper();
     const mappings = new Map([['route1', {
         inputs: [{ name: 'Launchkey Mini MK3 MIDI Port' }],
         outputs: [{ name: 'Craft Synth 2.0' }],
@@ -156,7 +162,7 @@ test('CCMapper auto-maps CC to the target synth function per route', () => {
 // No change to its semantics; transport CC is on channel 16, not this one.
 // ---------------------------------------------------------------------------
 test('DAW Port CC messages travel through the same routing path as MIDI Port', () => {
-    const ccMapper = new CCMapper();
+    const ccMapper = newMapper();
     // 0xb2 = CC on channel 3 sent via DAW Port.
     const result = computeRoutingStep(
         [0xb2, 16, 80],
@@ -179,7 +185,7 @@ test('DAW Port CC messages travel through the same routing path as MIDI Port', (
 // auto-map could never find a target profile. Verify it works now.
 // ---------------------------------------------------------------------------
 test('all-to-all path passes real output device name to transformCC (auto-map works)', () => {
-    const ccMapper = new CCMapper();
+    const ccMapper = newMapper();
     const result = computeRoutingStep(
         [0xb2, 16, 64],
         'Launchkey Mini MK3 MIDI Port',
@@ -198,7 +204,7 @@ test('all-to-all path passes real output device name to transformCC (auto-map wo
 // Test 8 — unrelated CC numbers pass through unchanged (no semantic match)
 // ---------------------------------------------------------------------------
 test('unrelated CC numbers are passed through unchanged by CCMapper', () => {
-    const ccMapper = new CCMapper();
+    const ccMapper = newMapper();
     // CC#100 is not in any controller layout → no auto-map possible.
     const result = computeRoutingStep(
         [0xb2, 100, 50],
@@ -227,7 +233,7 @@ test('ChannelFilter whitelist and blacklist work correctly', () => {
 // Test 10 — non-CC messages (note-on) are not transformed by CCMapper in routing
 // ---------------------------------------------------------------------------
 test('non-CC messages pass through unchanged in both all-to-all and routed paths', () => {
-    const ccMapper = new CCMapper();
+    const ccMapper = newMapper();
 
     // All-to-all: note-on on channel 3.
     let result = computeRoutingStep(
@@ -261,7 +267,7 @@ test('non-CC messages pass through unchanged in both all-to-all and routed paths
 // whitelist/drop regression intact (verified in Tests 12–13).
 // ---------------------------------------------------------------------------
 test('two concurrent routes with different channel maps keep independent per-route context', () => {
-    const ccMapper = new CCMapper();
+    const ccMapper = newMapper();
 
     // Route A: input CH3 → output CH2 (0-based 1) — status byte must become 0xB1.
     // Route B: input CH3 → output CH8 (0-based 7) — status byte must become 0xB7.
@@ -308,7 +314,7 @@ test('two concurrent routes with different channel maps keep independent per-rou
 // influenced by another route's mutation of the shared filterCtx).
 // ---------------------------------------------------------------------------
 test('two concurrent routes with different whitelists keep independent context', () => {
-    const ccMapper = new CCMapper();
+    const ccMapper = newMapper();
 
     // Route A: whitelist CH3 — passes input on CH3.
     // Route B: whitelist CH4 — must NOT be affected by route A's filterCtx.channel mutation.
@@ -343,7 +349,7 @@ test('two concurrent routes with different whitelists keep independent context',
 // list) so transformCC output reaches the hardware.
 // ---------------------------------------------------------------------------
 test('deliverRoutedMessages drives sendFn with every delivered entry', async (t) => {
-    const ccMapper = new CCMapper();
+    const ccMapper = newMapper();
     const result = computeRoutingStep(
         [0xb2, 16, 64],
         'Launchkey Mini MK3 MIDI Port',

@@ -6,6 +6,7 @@ import { DAWEngine, MAX_SONG_STEPS, clipSignature, loopBridgedNotes, noteOn, not
 import { portIndex, PortRecord } from './port-index.js';
 import { ChannelFilter, VelocityFilter, MessageTypeFilter } from './filters.js';
 import { CCMapper } from './cc-mapper.js';
+import { devicesFolder } from './device-folders.js';
 import { PresetNames, bankSelectMessages, presetPosition } from './preset-names.js';
 import { NetworkSmoother } from './network-smoother.js';
 import { deviceChannelKey } from './frontend/js/device-channels.js';
@@ -31,10 +32,10 @@ const MIDI_DEBUG = process.env.MIDI_DEBUG === '1';
 // and the audio metronome, so the worker can run in tests without devices.
 // Pause between the sounds of a restored session so a busy synth does not drop one.
 const PRESET_RESTORE_GAP_MS = 300;
-// A PreenFM2 patch dump (~1000 CCs) takes about 2.5 s; it is complete once the synth has been quiet this long.
+// A patch dump of ~1000 CCs takes about 2.5 s; it is complete once the synth has been quiet this long.
 const NRPN_READ_QUIET_MS = 400;
 const NRPN_READ_TIMEOUT_MS = 8000;
-// NRPN writes per burst and the pause between bursts (a whole PreenFM2 patch is ~200 writes).
+// NRPN writes per burst and the pause between bursts (a whole patch can be 200 writes).
 const NRPN_BURST = 16;
 const NRPN_GAP_MS = 10;
 const NO_HARDWARE = process.env.MIDIR_NO_HARDWARE === '1';
@@ -207,7 +208,10 @@ class MIDIRouterWorker {
         this.padMap = new Map();   // note(number) -> { trackIdx, slot }
 
         // CC Mapper — translates controller commands into synth commands
-        this.ccMapper = new CCMapper();
+        this.ccMapper = new CCMapper({
+            functionOf: (input, cc) => this.controllerEngine?.ccFunction(input, cc) ?? null,
+            ccFor: (output, name) => this._deviceCatalog().mapFor(output)?.ccFunctions?.[name] ?? null,
+        });
 
         this.controllerEngine = ControllerEngine.fromDirectory(path.join(__dirname, 'controller_profiles'));
 
@@ -2183,7 +2187,7 @@ class MIDIRouterWorker {
     _onIncomingMessage(deviceName, deltaTime, bytes) {
         if (bytes[0] === 0xf0 && bytes.length > 6) console.log(`[SYSEX] in from ${deviceName} (${bytes.length} bytes): ${bytes.map(x => x.toString(16).padStart(2, '0')).join(' ')}`);
         if (bytes[0] === 0xf0) {
-            this._presetNames ??= new PresetNames(path.join(__dirname, 'device_maps'));
+            this._presetNames ??= new PresetNames(devicesFolder());
             const learned = this._presetNames.learn(deviceName, bytes);
             if (learned) parentPort?.postMessage({ type: 'preset-learned', ...learned });
         }
@@ -3083,7 +3087,7 @@ class MIDIRouterWorker {
 
     // Bank Select sent by another program (mcpi, a script): remembered until the Program Change that uses it.
     _noteBankSelect(target, channel, cc, value) {
-        this._presetNames ??= new PresetNames(path.join(__dirname, 'device_maps'));
+        this._presetNames ??= new PresetNames(devicesFolder());
         if (this._presetNames.bankInfo(target)?.cc !== cc) return;
         this._bankSelects ??= new Map();
         this._bankSelects.set(`${deviceChannelKey(target)}:${channel}`, value);
@@ -3092,7 +3096,7 @@ class MIDIRouterWorker {
     // The full preset index (bank * size + program) a bare Program Change selects: the bank is the last one
     // selected on that channel, else the bank of the preset the synth is on.
     _presetIndex(target, channel, program) {
-        this._presetNames ??= new PresetNames(path.join(__dirname, 'device_maps'));
+        this._presetNames ??= new PresetNames(devicesFolder());
         const info = this._presetNames.bankInfo(target);
         if (!info) return program;
         const size = info.size || 128;
@@ -3113,7 +3117,7 @@ class MIDIRouterWorker {
     // With `name` (restored from a session) the preset is selected without asking the device for it again.
     _sendPreset(target, channel, index, name) {
         const output = this.outputs.get(target);
-        this._presetNames ??= new PresetNames(path.join(__dirname, 'device_maps'));
+        this._presetNames ??= new PresetNames(devicesFolder());
         const bank = this._presetNames.bankInfo(target);
         if (!output || !Number.isInteger(index) || index < 0 || index >= (bank?.programs ?? 128)) return false;
         if (bank) for (const bytes of bankSelectMessages(bank, channel, index)) output.sendMessage(Buffer.from(bytes));
@@ -3148,7 +3152,7 @@ class MIDIRouterWorker {
     // neighbouring sound (nothing remembered or named) and then select the real one again.
     _reloadPreset(target, channel, index, name) {
         const output = this.outputs.get(target);
-        this._presetNames ??= new PresetNames(path.join(__dirname, 'device_maps'));
+        this._presetNames ??= new PresetNames(devicesFolder());
         const bank = this._presetNames.bankInfo(target);
         const total = bank?.programs ?? 128;
         const other = index + 1 < total ? index + 1 : index - 1;
@@ -3162,7 +3166,7 @@ class MIDIRouterWorker {
         }, 150);
     }
 
-    // Last 14-bit value written to each NRPN parameter (PreenFM2 patch editing over MCP), saved with the
+    // Last 14-bit value written to each NRPN parameter (patch editing over MCP), saved with the
     // session like the CC values. Kept apart from them: the four CCs of an NRPN write are not knob values.
     _rememberDeviceNrpn(target, channel, nrpn, raw) {
         this._deviceNrpns ??= new Map();
@@ -3176,7 +3180,7 @@ class MIDIRouterWorker {
         this._rememberDeviceNrpn(target, channel, nrpn, raw);
     }
 
-    // NRPN traffic goes out paced, in order: a whole patch at once (~850 CCs) overruns the PreenFM2's MIDI
+    // NRPN traffic goes out paced, in order: a whole patch at once (~850 CCs) overruns a synth's MIDI
     // input now and then, and a lost CC 99/98 sends the next value to the wrong parameter.
     _queueNrpn(target, messages) {
         (this._nrpnQueue ??= []).push({ target, messages });
@@ -3201,12 +3205,16 @@ class MIDIRouterWorker {
         setTimeout(() => this._drainNrpnQueue(), NRPN_GAP_MS).unref?.();
     }
 
-    // Patch read-back: NRPN 127/127 makes a PreenFM2 send its whole current patch as NRPN writes on the
-    // channel. They are collected until the device goes quiet, then reported to the server as [nrpn, raw].
+    _deviceCatalog() { return this._catalog ??= new DeviceCatalog(devicesFolder()); }
+
+    // Patch read-back: the NRPN write `controls_nrpn.patchRequest` of its configuration makes a device send its
+    // whole current patch as NRPN writes on the channel (a device without it cannot be read). They are collected until the device goes quiet, then reported to the server as [nrpn, raw].
     _startNrpnRead(id, target, channel, onDone) {
         const output = this.outputs.get(target);
-        if (!output) {
-            parentPort?.postMessage({ type: 'nrpn_read_result', id, values: [], error: `no output "${target}"` });
+        const request = this._deviceCatalog().mapFor(target)?.controls_nrpn?.patchRequest;
+        if (!output || !request) {
+            const error = output ? `"${target}" cannot send its patch` : `no output "${target}"`;
+            if (onDone) onDone([]); else parentPort?.postMessage({ type: 'nrpn_read_result', id, values: [], error });
             return;
         }
         this._nrpnReads ??= new Map();
@@ -3217,7 +3225,7 @@ class MIDIRouterWorker {
         this._nrpnReads.set(key, read);
         // Queued behind any NRPN writes still going out, so the dump shows them.
         const status = 0xB0 | (channel - 1);
-        this._queueNrpn(target, [[status, 99, 127], [status, 98, 127], [status, 6, 0], [status, 38, 0]]);
+        this._queueNrpn(target, [[status, 99, request.nrpn >> 7], [status, 98, request.nrpn & 127], [status, 6, request.value >> 7], [status, 38, request.value & 127]]);
     }
 
     _finishNrpnRead(key) {
@@ -3261,8 +3269,7 @@ class MIDIRouterWorker {
     // would send it again over the CC): forget that NRPN, the CC value stays.
     _forgetNrpnOfCc(target, channel, cc) {
         if (!this._deviceNrpns?.size) return;
-        this._catalog ??= new DeviceCatalog(path.join(__dirname, 'device_maps'));
-        const control = this._catalog.forPort(target)?.map.controls_cc?.find(c => c.cc === cc && c.nrpn !== undefined);
+        const control = this._deviceCatalog().mapFor(target)?.controls_cc?.find(c => c.cc === cc && c.nrpn !== undefined);
         if (control) this._deviceNrpns.delete(`${deviceChannelKey(target)}:${channel}:${control.nrpn}`);
     }
 
@@ -3270,8 +3277,7 @@ class MIDIRouterWorker {
     // pan of a part (`header` in the map) are not part of its sound: the synth keeps them, so they stay.
     _forgetDeviceControls(target, channel) {
         const prefix = `${deviceChannelKey(target)}:${channel}:`;
-        this._catalog ??= new DeviceCatalog(path.join(__dirname, 'device_maps'));
-        const mixer = new Set((this._catalog.forPort(target)?.map.controls || []).filter(c => c.header).map(c => `${prefix}${c.cc}`));
+        const mixer = new Set((this._deviceCatalog().mapFor(target)?.controls || []).filter(c => c.header).map(c => `${prefix}${c.cc}`));
         for (const key of [...(this._deviceControls?.keys() || [])]) if (key.startsWith(prefix) && !mixer.has(key)) this._deviceControls.delete(key);
         for (const key of [...(this._deviceNrpns?.keys() || [])]) if (key.startsWith(prefix)) this._deviceNrpns.delete(key);
     }
@@ -3319,7 +3325,7 @@ class MIDIRouterWorker {
                 !Number.isInteger(preset.program) || preset.program < 0 || preset.program > 16383) continue;
             const candidates = [...this.outputs.keys()].filter(name => deviceChannelKey(name) === deviceChannelKey(preset.target));
             const target = this.outputs.has(preset.target) ? preset.target : candidates.length === 1 ? candidates[0] : null;
-            this._presetNames ??= new PresetNames(path.join(__dirname, 'device_maps'));
+            this._presetNames ??= new PresetNames(devicesFolder());
             const name = typeof preset.name === 'string'
                 ? this._presetNames.tidy(preset.target, preset.name.replace(/[^\x20-\x7e]/g, '').trim().slice(0, 64)) : '';
             this._rememberDeviceProgram(target || preset.target, preset.channel, preset.program, name || undefined);

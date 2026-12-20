@@ -1,10 +1,11 @@
+import { mapOf } from '../testing/devices.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { groupSynthControls } from '../frontend/js/synth-layout.js';
 import { planWidgets, adsrPoints, ADSR_GEOMETRY as g } from '../frontend/js/synth-widgets.js';
 
-const load = f => JSON.parse(readFileSync(new URL(`../device_maps/${f}.json`, import.meta.url))).controls;
+const load = f => mapOf(f).controls;
 const plans = f => groupSynthControls(load(f)).map(s => ({ category: s.category, ...planWidgets(s.controls) }));
 
 test('MicroFreak filter gets an XY pad and the envelope an ADSR graph with its three stages', () => {

@@ -1,8 +1,8 @@
 /* === Device Manager — MIDI device management === */
 import { attachMidiKnob } from './midi-knob.js?v=26';
 import { planWidgets, createXYPad, createAdsrGraph } from './synth-widgets.js?v=5';
-import { planNrpnWidgets, createNrpnWidget } from './nrpn-widgets.js?v=23';
-import { planUniversal, createUniversalWidget, createBars, isSlider } from './universal-widgets.js?v=8';
+import { planNrpnWidgets, createNrpnWidget } from './nrpn-widgets.js?v=24';
+import { planUniversal, createUniversalWidget, createBars, isSlider } from './universal-widgets.js?v=9';
 import { connectedDevices, uniquePorts } from './connected-devices.js';
 import { groupSynthControls } from './synth-layout.js?v=24';
 import { buildStages } from './synth-stages.js?v=4';
@@ -10,22 +10,20 @@ import { deviceChannelKey, validMidiChannel } from './device-channels.js';
 
 import {
     buildMidiCcBytes,
-    classifySynthPortName,
     getControlsForModel,
     renderControlDefinition,
-    MULTITIMBRAL_PARTS,
-    FIXED_PARTS,
+    partCount,
+    fixedTracks,
     fixedPart,
     controlsForPart,
-    MAP_FILES,
     dropdownRaw,
     dropdownIndex,
     buildSysexParamBytes,
-    SAVED_SOUND_FILES,
+    deviceOfPort,
     registerDevices,
-    importedDevices,
-} from './synth-catalog.js?v=34';
-import { configButtons } from './device-config-ui.js?v=1';
+    registeredDevices,
+} from './synth-catalog.js?v=35';
+import { configButtons } from './device-config-ui.js?v=2';
 
 // CC knob position (0-127) for a raw 14-bit NRPN value: the parameter's value (min + raw / scale, or raw
 // when it has no scale) placed in its range.
@@ -87,8 +85,8 @@ export class DeviceManager {
     }
 
     async loadPresetCount(dev) {
-        const model = classifySynthPortName(dev.name).model;
-        const file = MAP_FILES[model];
+        const model = deviceOfPort(dev.name)?.id;
+        const file = model;
         if (!file || this.presetCounts.has(deviceChannelKey(dev.name))) return;
         try {
             const map = await (await fetch(`/device_maps/${file}.json`)).json();
@@ -98,8 +96,8 @@ export class DeviceManager {
 
     // Factory preset names shipped for a device (device_maps/presets), for the preset drop-down.
     async loadPresetCatalog(dev) {
-        const model = classifySynthPortName(dev.name).model;
-        const file = MAP_FILES[model];
+        const model = deviceOfPort(dev.name)?.id;
+        const file = model;
         const key = deviceChannelKey(dev.name);
         if (!file || this.presetCatalogs.has(key)) return;
         this.presetCatalogs.set(key, {});
@@ -482,7 +480,7 @@ export class DeviceManager {
 
     // Parts that exist for a multitimbral device (those with a saved channel), in order.
     partsOf(device) {
-        const fixed = FIXED_PARTS[classifySynthPortName(device.name).model];
+        const fixed = fixedTracks(deviceOfPort(device.name)?.id);
         if (fixed) return fixed.map((_, i) => i + 1);
         const prefix = `${deviceChannelKey(device.name)}#`;
         return Object.keys(this.channels).filter(key => key.startsWith(prefix))
@@ -497,12 +495,12 @@ export class DeviceManager {
         this.render();
     }
 
-    // Devices imported from configuration files (the router's list). After a change everything read for the old
+    // The instruments the router has a configuration for. After a change everything read for the old
     // list is forgotten; the cards are drawn again by the port list that follows.
-    setImportedDevices(devices) {
-        const before = JSON.stringify(importedDevices());
+    setDeviceConfigs(devices) {
+        const before = JSON.stringify(registeredDevices());
         registerDevices(devices);
-        if (JSON.stringify(importedDevices()) === before) return;
+        if (JSON.stringify(registeredDevices()) === before) return;
         for (const cache of [this._synthControlCache, this._sysexByModel, this.presetCounts, this.presetCatalogs, this.presetFiles, this.presetGroups]) cache.clear();
         this.render();
     }
@@ -541,12 +539,12 @@ export class DeviceManager {
             nameEl.setAttribute('aria-expanded', 'false');
             el.appendChild(nameEl);
 
-            const model = classifySynthPortName(dev.name).model;
-            if (dev.output && MULTITIMBRAL_PARTS[model]) {
+            const model = deviceOfPort(dev.name)?.id;
+            if (dev.output && partCount(model)) {
                 // One card for the instrument; its parts are separate cards with their own controls and channels.
                 el.className += ' device-group';
                 nameEl.setAttribute('aria-expanded', 'true');
-                this._renderParts(el, nameEl, dev, MULTITIMBRAL_PARTS[model]);
+                this._renderParts(el, nameEl, dev, partCount(model));
             } else {
                 nameEl.addEventListener('click', () => this._toggleDevicePanel(dev, el, nameEl));
                 if (dev.output && model) this._appendUnitControls(el, dev);
@@ -560,22 +558,29 @@ export class DeviceManager {
             }
             deviceList.appendChild(el);
         }
-        // Imported instruments that are not plugged in are listed too, so an import shows and can be exported or removed.
-        const used = new Set(this.getAllDevices().filter(d => d.output).map(d => classifySynthPortName(d.name).model));
-        for (const device of importedDevices().filter(d => !used.has(d.model))) {
-            const el = document.createElement('div');
-            el.className = 'device-item device-absent';
-            const name = document.createElement('span');
-            name.className = 'device-absent-name';
-            name.textContent = device.name;
-            name.title = `Recognized by a port name with ${device.match.map(m => `"${m}"`).join(' or ')}`;
-            const tag = document.createElement('span');
-            tag.className = 'device-controller-tag';
-            tag.textContent = 'Not connected';
-            el.appendChild(name);
-            el.appendChild(tag);
-            el.appendChild(configButtons({ label: device.name, port: null, supported: true, imported: device }));
-            deviceList.appendChild(el);
+        // Instruments that are not plugged in wait in a list of their own: they can be exported or removed there.
+        const used = new Set(this.getAllDevices().filter(d => d.output).map(d => deviceOfPort(d.name)?.id));
+        const absent = registeredDevices().filter(d => !used.has(d.id));
+        if (absent.length) {
+            const group = document.createElement('details');
+            group.className = 'devices-absent';
+            group.open = this._absentOpen === true;
+            group.addEventListener('toggle', () => { this._absentOpen = group.open; });
+            const title = document.createElement('summary');
+            title.textContent = `Not connected (${absent.length})`;
+            group.appendChild(title);
+            for (const device of absent) {
+                const el = document.createElement('div');
+                el.className = 'device-item device-absent';
+                const name = document.createElement('span');
+                name.className = 'device-absent-name';
+                name.textContent = device.name;
+                name.title = `Used for a port whose name has ${device.match.map(m => `"${m}"`).join(' or ')}`;
+                el.appendChild(name);
+                el.appendChild(configButtons({ label: device.name, port: null, device }));
+                group.appendChild(el);
+            }
+            deviceList.appendChild(group);
         }
         // New lists start from the group saved on this page: move them to the presets that are selected.
         for (const key of this.programs.keys()) this.followPresets.add(key);
@@ -584,8 +589,7 @@ export class DeviceManager {
 
     // Import and export of the device's configuration file.
     _appendConfigButtons(el, dev) {
-        const { model } = classifySynthPortName(dev.name);
-        el.appendChild(configButtons({ label: dev.displayName, port: dev.name, supported: !!model, imported: importedDevices().find(d => d.model === model) }));
+        el.appendChild(configButtons({ label: dev.displayName, port: dev.name, device: deviceOfPort(dev.name) }));
     }
 
     _renderParts(group, nameEl, dev, maxParts) {
@@ -611,7 +615,7 @@ export class DeviceManager {
             list.hidden = !open;
             nameEl.setAttribute('aria-expanded', String(open));
         });
-        const fixed = FIXED_PARTS[classifySynthPortName(dev.name).model];
+        const fixed = fixedTracks(deviceOfPort(dev.name)?.id);
         if (!fixed) group.appendChild(add);
         this._appendConfigButtons(group, dev);
         if (!parts.length) {
@@ -662,7 +666,7 @@ export class DeviceManager {
     // The part's own mixer controls (volume, pan) as small knobs in its header, when the map marks some
     // with `header` (their short label).
     async _appendHeaderKnobs(card, device, part, partName) {
-        const { model } = classifySynthPortName(device.name);
+        const model = deviceOfPort(device.name)?.id;
         const box = document.createElement('div');
         box.className = 'device-mix';
         card.appendChild(box);
@@ -730,7 +734,8 @@ export class DeviceManager {
         this.loadPresetCatalog(dev);
         const presets = document.createElement('div');
         presets.className = 'device-program-controls';
-        const userPresetFile = SAVED_SOUND_FILES[classifySynthPortName(dev.name).model];
+        const saved = deviceOfPort(dev.name);
+        const userPresetFile = saved?.savedSounds ? saved.id : null;
         if (userPresetFile) this._fillUserPresetControls(presets, el, dev, part, label, userPresetFile);
         else if (!track || track.presets) {   // else its sounds are not chosen by preset: the empty place keeps the knobs in line
             const groupSelect = document.createElement('select');
@@ -886,7 +891,7 @@ export class DeviceManager {
             return;
         }
 
-        const { model } = classifySynthPortName(device.name);
+        const model = deviceOfPort(device.name)?.id;
         const panel = document.createElement('div');
         panel.className = 'synth-controls';
         panel.setAttribute('aria-label', `${device.name} controls`);
@@ -1100,19 +1105,19 @@ export class DeviceManager {
     // Ask the router for the stored sound of the preset a device part plays (the Blofeld sends its whole sound
     // with the name); the reply (applySoundDump) moves the knobs to the preset's values.
     requestSound(device, part) {
-        const model = classifySynthPortName(device.name).model;
+        const model = deviceOfPort(device.name)?.id;
         if (this._sysexByModel.get(model)?.soundOffset === undefined || window.app?.ws?.readyState !== WebSocket.OPEN) return;
         const channel = this.channelForDevice(device, part);
         const program = this.programs.get(`${deviceChannelKey(device.name)}:${channel}`);
         if (program == null) return;
-        window.app.ws.send(JSON.stringify({ type: 'preset-dump', file: MAP_FILES[model], program, target: device.id, channel }));
+        window.app.ws.send(JSON.stringify({ type: 'preset-dump', file: model, program, target: device.id, channel }));
     }
 
     // The sound of a preset: every control that names its place in the sound data shows that value (nothing is sent).
     async applySoundDump({ target, channel, program, hex }) {
         const device = this.outputs.find(d => d.id === target);
         if (!device || typeof hex !== 'string' || this.programs.get(`${deviceChannelKey(device.name)}:${channel}`) !== program) return;
-        const model = classifySynthPortName(device.name).model;
+        const model = deviceOfPort(device.name)?.id;
         const sysex = this._sysexByModel.get(model);
         const controls = await this._synthControlCache.get(model);
         if (!sysex || !Array.isArray(controls)) return;

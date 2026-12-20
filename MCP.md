@@ -21,7 +21,7 @@ Requests with a foreign `Origin` header are rejected.
 | `send_cc` | Raw Control Change outside the control map (part volume 7, pan 10) |
 | `send_sysex` | Raw System Exclusive (data bytes; F0/F7 added), e.g. Blofeld effect types |
 | `update_preset_info` | Correct a preset's sound group, description and tags for this machine only (`device_maps/learned/`, not in git; the name stays the device's); the web page follows at once |
-| `list_presets` / `select_preset` | Preset catalog (`device_maps/presets/`), Bank Select + Program Change, name via SysEx readback; one numbering everywhere, see below |
+| `list_presets` / `select_preset` | Preset catalog (`presets` of its configuration), Bank Select + Program Change, name via SysEx readback; one numbering everywhere, see below |
 | `set_device_channel` | Same per-device channel as the UI selector |
 | `play_notes` | Timed notes; captured by an armed DAW recording |
 | `daw_*` | State, tempo, record mode, transport, pads, sessions (list/save/load/delete) |
@@ -46,8 +46,8 @@ With the transport stopped, `daw_trigger_pad` and `daw_set_song` only queue clip
 | `panic` | All notes off |
 | `get_device_config_guide` | The format of a device configuration file with an example ([DEVICE-CONFIG.md](DEVICE-CONFIG.md)) |
 | `import_device_config` | Add a new instrument from such a file (`config`: object or JSON text; `device`: for this port; `replace`). All problems are reported at once, nothing is sent to the instrument |
-| `export_device_config` | The file of a built-in or imported instrument (`presets: true` with its preset list) |
-| `list_device_configs` / `remove_device_config` | Known instruments and outputs without a configuration / remove an imported one |
+| `export_device_config` | The configuration file of an instrument (`presets: true` with its preset list) |
+| `list_device_configs` / `remove_device_config` | Known instruments and outputs without a configuration / remove one |
 
 Multitimbral instruments appear once per added part in `list_devices`; address a part as `device: "Blofeld part 3"` (it uses that part's channel).
 
@@ -65,5 +65,5 @@ default there), so only the router touches the ports.
 
 ## Data
 
-* `device_maps/*.json`: controls, now with optional `description` and `zones` (LLM-facing only).
-* `device_maps/presets/<map>.json`: `{ "presets": { "<1-based number>": { "name", "tags"? } } }`.
+* Everything about an instrument comes from its configuration file ([DEVICE-CONFIG.md](DEVICE-CONFIG.md)); `description` and `zones` of a control are for the LLM only.
+* Presets are numbered from 1 in the file's `presets`.

@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { deviceChannelKey } from './frontend/js/device-channels.js';
 
 // Controller messages that precede a Program Change for the preset `index` (bank * 128 + program).
@@ -36,17 +36,13 @@ export class PresetNames {
         this.profiles = [];
         this.pending = new Map();
         this.sequence = 0;
-        const own = [];
-        for (const file of readdirSync(directory).filter(f => f.endsWith('.json'))) {
-            let map;
-            try { map = JSON.parse(readFileSync(`${directory}/${file}`, 'utf8')); } catch (error) { console.error(`[PRESET] ${file} cannot be read: ${error.message}`); continue; }
-            const profile = { ...map.presetName, file: file.replace(/\.json$/, '') };
-            // An imported device is recognized by its own port names and comes before the built-in ones, also when
-            // it says nothing about preset names: the built-in profile of that port must not be used for it.
-            if (map.importedDevice) own.push({ ...profile, match: map.importedDevice.match, importedAt: map.importedDevice.importedAt ?? 0 });
-            else if (map.presetName) this.profiles.push(profile);
+        for (const file of existsSync(directory) ? readdirSync(directory).filter(f => /^[\w-]+\.json$/.test(f)).sort() : []) {
+            try {
+                const { device, presetName } = JSON.parse(readFileSync(`${directory}/${file}`, 'utf8'));
+                if (Array.isArray(device?.match)) this.profiles.push({ ...presetName, file: device.id, match: device.match, importedAt: device.importedAt ?? 0 });
+            } catch (error) { console.error(`[PRESET] ${file} cannot be read: ${error.message}`); }
         }
-        this.profiles.unshift(...own.sort((a, b) => b.importedAt - a.importedAt));
+        this.profiles.sort((a, b) => b.importedAt - a.importedAt);   // as in device-catalog.js: the newest import that fits
     }
 
     // `program` is the full preset index: bank * 128 + Program Change number.

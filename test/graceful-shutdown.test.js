@@ -1,3 +1,4 @@
+import '../testing/devices.js';   // the servers started here use a devices folder of their own
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';

@@ -3,15 +3,29 @@
 A configuration file teaches the router one MIDI instrument: how its port is recognized, its controls, their
 layout, its parts and its presets. It is one JSON file, so files can be kept in a library and shared.
 
+The router itself knows no instrument: everything about a synth is in its file, and all instruments are equal. The files
+in [library/](library/) are only configurations that already exist.
+
 - **Page, section Devices:** *Import device* in the section's title adds a device from a file. Each device has *Import*
-  (use a file for exactly this port), *Export* (its file, also for the built-in instruments) and, when its configuration
-  was imported, *Remove*.
+  (use a file for exactly this port), *Export* and *Remove*. Configurations whose device is not plugged in are under
+  *Not connected*.
 - **MCP:** `get_device_config_guide` (this text), `import_device_config`, `export_device_config`,
   `list_device_configs`, `remove_device_config`.
 
-Imported devices are stored on the router in `device_maps/user_<id>.json` and `device_maps/presets/user_<id>.json`
-(not in git) and stay after a restart. No restart is needed. An imported configuration is used instead of a
-built-in one for the same port name; the import asks before it replaces anything.
+Importing needs no restart. A configuration with the same `id`, or one that fits the same port, is never replaced
+without asking.
+
+## Where they are kept
+
+| Place | Content |
+|---|---|
+| `library/*.json` | Ready configuration files, in git. At the start the router imports every file it has not imported before. |
+| `device_maps/` | The devices of this router (not in git): `<id>.json` the control map with its `device` header, `presets/`, `patches/`, and `learned/` with names read from the device, corrections and favourites. |
+
+After the first import a library device is like any other: when it was removed or replaced on the router it stays so; when it
+was left as it is, it follows its file after an update. To get a removed one back, import its file from `library/`.
+To add an instrument for every router, put its exported file into `library/`. `MIDIROUTER_DEVICES` and
+`MIDIROUTER_LIBRARY` name other folders.
 
 ## Example
 
@@ -48,13 +62,15 @@ them. Leave out what is not known.
 | Field | Meaning |
 |---|---|
 | `format`, `version` | `"midirouter-device"`, `1`. |
-| `id` | 1-48 lowercase letters, digits and `-`; made from the name when missing. A file with the same id replaces the earlier import. |
+| `id` | 1-48 lowercase letters, digits, `-` and `_`; made from the name when missing. A file with the same id replaces the earlier import. |
 | `name` | Shown in the list; default: manufacturer and model. |
 | `match` | Parts of the MIDI **port name** (upper and lower case are equal, at least 3 characters). The first import that fits a port is used. May be missing when the file is imported for a port (*Import* at the device, `device` in MCP). |
 | `parts` | Multitimbral instruments: a number 2-16 (the user adds parts and sets their channels), or a list of fixed tracks `{ "name": "Kick", "presets": [1, 200] }` where track N is on MIDI channel N. `presets` is the range its engine plays, `null` when its sound is not chosen by preset. |
 | `savedSounds` | `true` for an instrument without presets of its own: the user saves the controls' values under a name instead. |
 | `map` | The control map (below), required. |
 | `presets` | Preset number, counted from 1 across all banks, to `{ name, group, description, tags }`; only `name` is required. |
+| `presetSource` | Where the preset list comes from (credits, license). |
+| `patches` | The NRPN values of every preset, so its knobs show without asking the device: `{ nrpns: [numbers], patches: { "1": [values] } }`. |
 
 ## Controls (`map.controls`)
 
@@ -77,7 +93,18 @@ Each control needs `name`, `type` and `cc` (0-119).
 The page draws graphs by itself when the names tell what belongs together: "... Attack / Decay / Sustain / Release",
 "Filter Cutoff / Resonance", "LFO 1 Speed / Shape", "Osc 1 Wave", "... Level". Use such names.
 `map.ui` (optional) arranges the groups; `map.controls_nrpn`, `map.sysex` and `map.presetName.reply` are described in
-DEVICE-MAPPING.md. `export_device_config` shows complete files of the built-in instruments.
+DEVICE-MAPPING.md. The files in `library/` are complete examples (`export_device_config` gives them too).
+
+## What else a device can do (optional, in `map`)
+
+| Field | Meaning |
+|---|---|
+| `controls_nrpn.parameters` | Parameters by NRPN number: `nrpn`, `name`, `type`, `min`, `max`, `scale`, `options`. |
+| `controls_nrpn.patchRequest` | `{ nrpn, value }`: the NRPN write that makes the device send its whole patch back as NRPN writes. Without it the patch cannot be read. |
+| `controls_nrpn.algorithms`, `guide`, `init` | FM algorithms for the picker, a sound-design text and an init patch for MCP clients. |
+| `patterns` (on `Arp Pattern`) | Rhythms as 16-step bit masks, bit 0 = first step; further values are patterns stored on the device. |
+| `sketches` (on `Filter Type`) | The curve drawn for each option: `lp`, `hp`, `bp`, `band`, `notch`, `peak`, `low`, `high`, `tilt`, `allpass`, `sat`, `fold`, `wrap`, `crush`, `reso`, `flat`, `off`, `other`. |
+| `ccFunctions` | The CCs of `volume`, `pan`, `cutoff`, `resonance`, for controllers whose profile names such functions (`ccFunctions` in `controller_profiles/`). |
 
 ## Preset selection (`map.presetName`)
 

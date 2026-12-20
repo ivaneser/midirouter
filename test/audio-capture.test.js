@@ -16,6 +16,9 @@ card 3: mk2 [LPK25 mk2], device 0: USB Audio [USB Audio]
   Subdevices: 1/1
 `;
 
+// Card 1 and 3 are instruments: they have a MIDI port.
+const hasMidi = number => number === '1' || number === '3';
+
 function fakeProcess() {
     const proc = new EventEmitter();
     proc.stdout = new EventEmitter();
@@ -31,7 +34,7 @@ function capture(options = {}) {
     const audio = new AudioCapture({
         device: null,
         channels: 1,   // most tests count mono samples; stereo has its own tests
-        readCards: () => CARDS,
+        isInstrument: hasMidi, readCards: () => CARDS,
         retryMs: 10,
         sampleRate: 1000,
         ringSeconds: 1,
@@ -44,8 +47,8 @@ function capture(options = {}) {
 const samples = n => Buffer.alloc(n * 2, 1);
 
 test('the capture device is the recording interface, never an instrument', () => {
-    assert.equal(pickCaptureDevice(CARDS), 'plughw:CARD=H2n,DEV=0');
-    assert.equal(pickCaptureDevice('card 1: Blofeld [Blofeld], device 0: USB Audio [USB Audio]\n'), null);
+    assert.equal(pickCaptureDevice(CARDS, hasMidi), 'plughw:CARD=H2n,DEV=0');
+    assert.equal(pickCaptureDevice('card 1: Blofeld [Blofeld], device 0: USB Audio [USB Audio]\n', hasMidi), null);
     assert.equal(pickCaptureDevice('card 0: Headphones [bcm2835 Headphones], device 0: x\n'), null);
     assert.equal(pickCaptureDevice(''), null);
     assert.equal(pickCaptureDevice('card 3: CODEC [USB Audio CODEC], device 0: USB Audio\ncard 2: H2n [H2n], device 0: USB Audio\n'), 'plughw:CARD=CODEC,DEV=0');
@@ -80,7 +83,7 @@ test('the ring keeps only the last seconds, as whole samples, and snapshot retur
 
 test('without a device it waits and retries until one appears', async t => {
     let cards = '';
-    const { audio, calls } = capture({ readCards: () => cards });
+    const { audio, calls } = capture({ isInstrument: hasMidi, readCards: () => cards });
     t.after(() => audio.stop());
     audio.start();
     assert.equal(audio.status().state, 'no-device');
@@ -160,7 +163,7 @@ test('GET /audio/live sends the backfill, then the live audio, and releases the 
 
 test('the capture is stereo by default, as the interface delivers it', t => {
     const calls = [];
-    const audio = new AudioCapture({ device: null, readCards: () => CARDS, spawnProcess: (command, args) => { calls.push(args); return fakeProcess(); } });
+    const audio = new AudioCapture({ device: null, isInstrument: hasMidi, readCards: () => CARDS, spawnProcess: (command, args) => { calls.push(args); return fakeProcess(); } });
     t.after(() => audio.stop());
     assert.equal(audio.channels, 2);
     assert.equal(audio.status().channels, 2);

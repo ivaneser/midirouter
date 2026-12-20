@@ -5,6 +5,7 @@
   "passthrough": "cc",
   "excludeOutputs": [{ "containsAll": ["Launchkey"] }],
   "midiClockOutput": { "containsAll": ["Launchkey", "DAW"] },
+  "ccFunctions": { "input": { "containsAll": ["Launchkey"] }, "ccs": { "7": "volume", "8": "pan", "9": "cutoff", "10": "resonance", "16": "volume", "17": "pan", "18": "cutoff", "19": "resonance" } },
   "pads": [
     { "message": "note", "channel": 1, "numbers": [112, 113, 114, 115, 116, 117, 118, 119], "trackStart": 0, "slot": 0, "indexStart": 0 },
     { "message": "note", "channel": 1, "numbers": [96, 97, 98, 99, 100, 101, 102, 103], "trackStart": 0, "slot": 1, "indexStart": 8 }

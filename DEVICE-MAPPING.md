@@ -31,17 +31,10 @@ full names and input/output direction are available in the card title.
 
 Open **Devices & sync**, then tap the instrument's name.
 
-| Detected instrument | Catalog model | JSON file | Parameters |
-|---|---|---|---|
-| Craft Synth | `craft-synth` | `modal_craft_synth_v2.json` | 39 |
-| NTS-1 digital kit | `korg-nts-1` | `korg_nts1.json` | 29 |
-| Arturia MicroFreak | `arturia-microfreak` | `arturia_microfreak.json` | 21 |
-| Yamaha SEQTRAK | `yamaha-seqtrak` | `yamaha_seqtrak.json` | 39 (each track shows its own) |
-
-Detection is case-insensitive. MicroFreak also accepts spaced/hyphenated names;
-MiniFreak is a different instrument and is not matched. Unsupported and input-only
-ports show an explanation instead of active parameter controls. Other JSON files
-in `device_maps/` are not automatically enabled in this frontend catalog.
+The panel of an instrument comes from its configuration file ([DEVICE-CONFIG.md](DEVICE-CONFIG.md)); the router has no
+list of its own. `library/` holds files for Craft Synth, NTS-1, MicroFreak, Blofeld, PreenFM2 and SEQTRAK. A port uses
+the configuration whose `match` is part of its name (case-insensitive); others are shown as controllers. The notes on
+single instruments below describe what their files say.
 
 Continuous parameters are knobs with numeric readouts and CC labels. Drag vertically,
 hold Shift for fine adjustment, or focus a knob and use the native range keyboard
@@ -66,7 +59,7 @@ output *and channel*, so parts never overwrite each other and sessions restore t
 
 The synth must be in Multi mode with each part's receive channel set on the instrument; the
 router only chooses which channel it sends on. The CC panel covers the CCs listed in
-`device_maps/waldorf_blofeld.json` (no NRPN/SysEx). ‹ › steps through all 1024 sounds (8 banks of 128: Bank Select CC0, then
+`library/waldorf_blofeld.json`. ‹ › steps through all 1024 sounds (8 banks of 128: Bank Select CC0, then
 Program Change) and asks the Blofeld for the sound's name with a Sound Request SysEx
 (`F0 3E 13 7F 00 <bank> <program> F7`); the reply's 16-character name is shown. This follows
 Waldorf's SysEx spec but is **unverified on hardware**: if no name appears, check the router log
@@ -78,7 +71,7 @@ chart before relying on them. MCP addresses a part as `device: "Blofeld part 3"`
 ## Fixed tracks (Yamaha SEQTRAK)
 
 The SEQTRAK's 11 tracks always exist and track N always listens on MIDI channel N, so its card lists
-them by name with no add, remove or channel choice (`FIXED_PARTS` in `synth-catalog.js`). Each track
+them by name with no add, remove or channel choice (a list in `parts`). Each track
 offers only its engine's presets: drums 1-855, synths 856-1932, DX 1933-2032; the sampler has none.
 In its map a control with `parts` exists on those tracks only, and one with `channel` belongs to the
 whole project and is sent on that channel from any track. `displayScale` is what one step is worth in

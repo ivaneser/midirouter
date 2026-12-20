@@ -1,3 +1,4 @@
+import { DEVICES } from '../testing/devices.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createMcpServer } from '../mcp-server.js';
@@ -10,7 +11,7 @@ const NTS = { id: 'NTS-1 digital kit:NTS-1 digital kit _ SOUND 24:0', name: 'NTS
 function setup(channels, state = { tracks: [{ clips: [] }, { clips: [] }] }) {
     const daw = [], presets = [];
     const server = createMcpServer({
-        catalog: new DeviceCatalog(new URL('../device_maps', import.meta.url).pathname),
+        catalog: new DeviceCatalog(DEVICES),
         getOutputs: () => [FREAK, NTS],
         getChannel: name => channels[name],
         getParts: () => [],

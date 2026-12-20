@@ -1,3 +1,4 @@
+import { DEVICES } from '../testing/devices.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createMcpServer } from '../mcp-server.js';
@@ -10,7 +11,7 @@ const notes = [{ note: 60, start: 0, duration: 1 }];
 function setup() {
     const log = [], parts = [{ part: 1, channel: 5 }];
     const server = createMcpServer({
-        catalog: new DeviceCatalog(new URL('../device_maps', import.meta.url).pathname),
+        catalog: new DeviceCatalog(DEVICES),
         getOutputs: () => [BLOFELD, FREAK],
         getParts: () => parts,
         setPart: (name, part, channel) => { log.push({ part, channel }); return true; },

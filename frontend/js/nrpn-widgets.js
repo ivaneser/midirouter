@@ -1,7 +1,7 @@
 // Graphical controls for NRPN parameters, in the parameter's own units (seconds, -1..1, Hz ...):
 // triangle envelopes (attack moves the apex, release the end), an LFO plot (frequency, bias, phase, shape),
 // and a pad with dots (mixer: pan across, level up; filter: two parameters). Detection is by control name,
-// so only maps that name their controls like the PreenFM2 get them.
+// so every configuration that names its controls this way gets them (DEVICE-CONFIG.md).
 //
 // `io` is { get(def) -> value in the parameter's units or undefined, set(def, value) } supplied by the
 // device manager, which owns sending NRPN and remembering values.
@@ -152,18 +152,19 @@ export function planNrpnWidgets(controls, algorithms, nrpnParams = [], algorithm
         mark([clock, octave].filter(Boolean));
     }
     const direction = take('Arp Direction');
-    if (direction) { widgets.push({ kind: 'arp-directions', def: direction[0] }); mark(direction); }
+    if (direction?.[0].choices) { widgets.push({ kind: 'arp-directions', def: direction[0] }); mark(direction); }
 
     const division = take('Arp Division');
-    if (division) { widgets.push({ kind: 'note-values', def: division[0], label: 'Division' }); mark(division); }
+    const notes = control => control?.[0].choices?.every(name => NOTE.test(name));
+    if (notes(division)) { widgets.push({ kind: 'note-values', def: division[0], label: 'Division' }); mark(division); }
     const duration = take('Arp Duration');
-    if (duration) {
+    if (notes(duration)) {
         widgets.push({ kind: 'note-values', def: duration[0], label: 'Duration' });
         mark(duration);
     }
 
     const arp = take('Arp Pattern');
-    if (arp) { widgets.push({ kind: 'arp-patterns', def: arp[0] }); mark(arp); }
+    if (arp?.[0].patterns) { widgets.push({ kind: 'arp-patterns', def: arp[0] }); mark(arp); }
 
     const dots = [];
     for (let n = 1; n <= 4; n++) {
@@ -546,14 +547,11 @@ export function createDotField(plan, io) {
     return wrap;
 }
 
-// The 22 built-in arpeggiator rhythms as 16-step bit masks (bit 0 = first step), from the PreenFM2 firmware
-// (src/synth/Timbre.cpp, lut_res_arpeggiator_patterns). The four user patterns are stored on the synth.
-const ARP_PATTERNS = [21845, 62965, 46517, 54741, 43861, 22869, 38293, 2313, 37449, 21065, 18761,
-    54553, 27499, 23387, 30583, 28087, 22359, 28527, 30431, 43281, 28609, 53505];
-
-/** Arpeggiator rhythms as small step icons (a bar per played step); click one to select it. */
+/** Arpeggiator rhythms as small step icons (a bar per played step); click one to select it. The control's `patterns`
+ * lists them as 16-step bit masks (bit 0 = first step); the values after them are patterns stored on the synth. */
 export function createArpPatternPicker(plan, io) {
     let redraw = () => {};
+    const patterns = plan.def.patterns;
     const { wrap } = makeWrap('', [plan.def], () => redraw());
     const grid = html('div', 'nrpn-arp-grid');
     grid.setAttribute('role', 'radiogroup');
@@ -564,15 +562,15 @@ export function createArpPatternPicker(plan, io) {
         const button = html('button', 'nrpn-arp');
         button.type = 'button';
         button.setAttribute('role', 'radio');
-        const user = index >= ARP_PATTERNS.length;
-        const name = user ? `User ${index - ARP_PATTERNS.length + 1}` : String(index + 1);
+        const user = index >= patterns.length;
+        const name = user ? `User ${index - patterns.length + 1}` : String(index + 1);
         button.title = user ? `${name} (stored on the synth)` : `Pattern ${name}`;
         button.setAttribute('aria-label', `Arpeggiator pattern ${name}`);
         const icon = svg('svg', { viewBox: '0 0 64 20', class: 'nrpn-arp-icon', 'aria-hidden': 'true' });
         for (let step = 0; step < 16; step++) {
             const x = 1 + step * 4;
             if (user) icon.appendChild(svg('rect', { x, y: 9, width: 3, height: 2, class: 'nrpn-arp-off' }));
-            else if (ARP_PATTERNS[index] >> step & 1) icon.appendChild(svg('rect', { x, y: 2, width: 3, height: 16, rx: 1, class: step % 4 === 0 ? 'nrpn-arp-on beat' : 'nrpn-arp-on' }));
+            else if (patterns[index] >> step & 1) icon.appendChild(svg('rect', { x, y: 2, width: 3, height: 16, rx: 1, class: step % 4 === 0 ? 'nrpn-arp-on beat' : 'nrpn-arp-on' }));
             else icon.appendChild(svg('rect', { x, y: 9, width: 3, height: 2, class: 'nrpn-arp-off' }));
         }
         button.append(icon, html('span', 'nrpn-algo-number', name));
@@ -588,8 +586,9 @@ export function createArpPatternPicker(plan, io) {
     return wrap;
 }
 
-// The arpeggiator's note lengths by value (a whole note = 1/1), longest first. 3/x are dotted, x/3 and 1/6, 1/12... triplets.
-const NOTE_VALUES = ['2/1', '3/2', '1/1', '3/4', '2/3', '1/2', '3/8', '1/3', '1/4', '1/6', '1/8', '1/12', '1/16', '1/24', '1/32', '1/48', '1/96'].map(text => {
+// Note lengths from their names (a whole note = 1/1): 3/x are dotted, x/3 and 1/6, 1/12... triplets.
+const NOTE = /^\d+\/\d+$/;
+const noteValues = names => names.map(text => {
     const [top, bottom] = text.split('/').map(Number);
     const length = top / bottom;
     const triplet = bottom % 3 === 0 && top !== 3 || text === '2/3';
@@ -607,7 +606,7 @@ export function createNoteValuePicker(plan, io) {
     grid.setAttribute('aria-label', `Arpeggiator ${plan.label.toLowerCase()}`);
     wrap.append(grid, html('div', 'nrpn-name', plan.label));
     const fraction = value => (Math.log2(value.length) + 6.6) / 7.6;
-    const buttons = NOTE_VALUES.map((value, index) => {
+    const buttons = noteValues(plan.def.choices).map((value, index) => {
         const button = html('button', 'nrpn-arp');
         button.type = 'button';
         button.setAttribute('role', 'radio');
@@ -633,12 +632,13 @@ export function createNoteValuePicker(plan, io) {
 
 // The 12 arpeggiator directions: each icon plots eight steps as dots at their pitch level (0 low .. 4 high);
 // a chord plays all its notes at once, so it is drawn as stacks.
-const ARP_DIRECTIONS = [
+// How the notes of a direction move, by its name; a direction without an entry shows its name only.
+const ARP_DIRECTIONS = new Map([
     ['Up', [0, 1, 2, 3, 0, 1, 2, 3]], ['Down', [3, 2, 1, 0, 3, 2, 1, 0]], ['Up & Down', [0, 1, 2, 3, 2, 1, 0, 1]],
     ['Played', [1, 3, 0, 2, 1, 3, 0, 2]], ['Random', [2, 0, 3, 1, 3, 0, 2, 1]], ['Chord', 'chord'],
     ['Rotate Up', [0, 1, 2, 3, 1, 2, 3, 0]], ['Rotate Down', [3, 2, 1, 0, 2, 1, 0, 3]], ['Rotate Up & Down', [0, 1, 2, 3, 2, 1, 0, 2]],
     ['Shift Up', [0, 1, 2, 3, 1, 2, 3, 4]], ['Shift Down', [4, 3, 2, 1, 3, 2, 1, 0]], ['Shift Up & Down', [0, 1, 2, 3, 4, 3, 2, 1]],
-];
+]);
 
 /** The arpeggiator direction as icons: the notes' path over time. */
 export function createArpDirectionPicker(plan, io) {
@@ -648,7 +648,8 @@ export function createArpDirectionPicker(plan, io) {
     grid.setAttribute('role', 'radiogroup');
     grid.setAttribute('aria-label', 'Arpeggiator direction');
     wrap.appendChild(grid);
-    const buttons = ARP_DIRECTIONS.map(([name, steps], index) => {
+    const buttons = plan.def.choices.map((name, index) => {
+        const steps = ARP_DIRECTIONS.get(name) ?? [];
         const button = html('button', 'nrpn-arp');
         button.type = 'button';
         button.setAttribute('role', 'radio');
@@ -738,11 +739,7 @@ export function createArpMain(plan, io) {
     return wrap;
 }
 
-// The PreenFM2 filter types by value, and a sketch of each family's response (32x18 box, y down). Several types
-// are only approximately like their sketch (the name says which exact type it is).
-const FILTER_TYPES = ['Off', 'Mix', 'LP', 'HP', 'Bass', 'BP', 'Crsh', 'LP2', 'HP2', 'BP2', 'Lp3', 'Hp3', 'Bp3', 'Peak', 'Notc', 'Bell',
-    'LowS', 'HigS', 'LpHp', 'BpDs', 'LPws', 'Tilt', 'Pann', 'Sat', 'Sigm', 'Fold', 'Wrap', 'Rot', 'Txr1', 'Txr2', 'LPx1', 'LPx2', 'LpSn',
-    'HpSn', 'Not4', 'Ap4', 'Ap4b', 'Ap4D', 'Oryx', 'Orx2', 'Orx3', '18db', 'La+d', 'Lad+', 'Diod', 'L+d+', 'h3o+', 'Svh3', 'Alkx'];
+// Filter responses in outline (32x18 box, y down). A filter type control names one per option in `sketches`.
 const SKETCH = {
     flat: '1,9 31,9', off: '1,9 31,9', lp: '1,5 15,5 21,7 27,14 31,16', hp: '1,16 5,14 11,7 17,5 31,5',
     bp: '1,16 8,14 13,5 19,5 24,14 31,16', band: '1,16 5,7 9,5 23,5 27,7 31,16', notch: '1,5 11,5 14,12 16,16 18,12 21,5 31,5',
@@ -750,13 +747,6 @@ const SKETCH = {
     allpass: '1,9 31,9', sat: '1,15 9,14 15,9 21,4 31,3', fold: '1,15 9,3 16,14 23,3 31,10', wrap: '1,15 11,3 11,15 21,3 21,15 31,3',
     crush: '1,16 8,16 8,12 16,12 16,8 24,8 24,4 31,4', reso: '1,6 17,6 21,2 25,11 31,16', other: '',
 };
-const FILTER_SKETCH = {
-    Off: 'off', Mix: 'flat', LP: 'lp', HP: 'hp', Bass: 'low', BP: 'bp', Crsh: 'crush', LP2: 'lp', HP2: 'hp', BP2: 'bp', Lp3: 'lp', Hp3: 'hp', Bp3: 'bp',
-    Peak: 'peak', Notc: 'notch', Bell: 'peak', LowS: 'low', HigS: 'high', LpHp: 'band', BpDs: 'bp', LPws: 'lp', Tilt: 'tilt', Pann: 'allpass',
-    Sat: 'sat', Sigm: 'sat', Fold: 'fold', Wrap: 'wrap', LPx1: 'lp', LPx2: 'lp', LpSn: 'lp', HpSn: 'hp', Not4: 'notch', Ap4: 'allpass',
-    Ap4b: 'allpass', Ap4D: 'allpass', Oryx: 'reso', Orx2: 'reso', Orx3: 'reso', '18db': 'lp', 'La+d': 'lp', 'Lad+': 'lp', Diod: 'lp', 'L+d+': 'lp', 'h3o+': 'hp',
-};
-
 /** A horizontal slider over whole steps; `text(value)` is what the readout under it says. */
 export function createHorizontalSlider(plan, io) {
     let redraw = () => {};
@@ -854,15 +844,15 @@ export function createFilterWidget(plan, io) {
         const field = pad.querySelector('.nrpn-field');
         field.insertBefore(curve, field.firstChild);
         const show = value => {
-            const name = FILTER_TYPES[value];
-            const sketch = SKETCH[FILTER_SKETCH[name] || 'other'];
+            const shape = plan.type.sketches?.[value];
+            const sketch = SKETCH[shape] ?? '';
             curve.setAttribute('points', sketch.split(' ').filter(Boolean).map(pair => {
                 const [x, y] = pair.split(',').map(Number);
                 return `${(14 + (x - 1) / 30 * 192).toFixed(1)},${(14 + (y - 1) / 16 * 122).toFixed(1)}`;
             }).join(' '));
-            curve.classList.toggle('dashed', FILTER_SKETCH[name] === 'off' || FILTER_SKETCH[name] === 'allpass');
+            curve.classList.toggle('dashed', shape === 'off' || shape === 'allpass');
         };
-        const slider = createHorizontalSlider({ def: plan.type, text: value => FILTER_TYPES[value] ?? String(value), onChange: show }, io);
+        const slider = createHorizontalSlider({ def: plan.type, text: value => plan.type.choices?.[value] ?? String(value), onChange: show }, io);
         slider.classList.add('nrpn-filter-types');
         box.appendChild(slider);
     }

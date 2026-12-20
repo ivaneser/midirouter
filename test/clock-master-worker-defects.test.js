@@ -20,6 +20,7 @@
 // directly. No ALSA / worker_threads required for the unit portion; the
 // Worker-based portion gracefully handles missing native bindings.
 // ---------------------------------------------------------------------------
+import '../testing/devices.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ClockMaster, clockOutputsFor } from '../clock-master.js';

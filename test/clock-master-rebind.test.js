@@ -1,5 +1,6 @@
 // A re-plugged clock master gets a new ALSA address (client number changes), so its
 // full port name changes. The master must follow the device, not be lost.
+import '../testing/devices.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { stablePortKey } from '../clock-master.js';

@@ -1,86 +1,33 @@
 /**
- * Synthesizer catalog for Craft Synth, Korg NTS-1, Arturia MicroFreak, Waldorf Blofeld, PreenFM2 and Yamaha SEQTRAK ports.
- * Provides port classification, authoritative control-map loading, and safe MIDI
- * CC payload construction for the expandable synth cards.
- *
- * Classification is case-insensitive against the ALSA device names the server
- * reports in `msg.outputs`. Supported families are recognised here:
- *   - "Craft Synth"      -> model 'craft-synth'
- *   - "NTS-1 digital kit" -> model 'korg-nts-1'  (with or without "Korg" prefix)
- *   - "MicroFreak"       -> model 'arturia-microfreak'
- *
- * Anything that does not match is marked supported: false / model: null so the
- * UI can render it as an unsupported port instead of silently dropping it.
+ * The instruments the router has a configuration for, and how their controls become MIDI. Nothing here knows a
+ * particular synth: every instrument comes from a configuration file (DEVICE-CONFIG.md), read by device-catalog.js
+ * on the router and sent to the page.
  */
 
-// Canonical lowercase signatures used for matching.
-const CRAFT_SYNTH_SIG = 'craft synth';
-const KORG_NTS1_SIG = 'nts-1 digital kit';
+// { id, name, match: [parts of the port name], parts?: count or [{ name, presets }], savedSounds? }; the first that fits a port is used.
+let devices = [];
 
-// ---------------------------------------------------------------------------
-// Map files — the authoritative control definitions, served by the server at
-// /device_maps/<file>.json in production and read from disk during tests.
-// ---------------------------------------------------------------------------
+export function registerDevices(list) {
+    devices = (Array.isArray(list) ? list : []).filter(d => /^[\w-]+$/.test(d?.id) && Array.isArray(d.match));
+}
+export const registeredDevices = () => devices;
+export const deviceById = id => devices.find(d => d.id === id) ?? null;
 
-export const MAP_FILES = {
-    'craft-synth': 'modal_craft_synth_v2',
-    'korg-nts-1': 'korg_nts1',
-    'arturia-microfreak': 'arturia_microfreak',
-    'waldorf-blofeld': 'waldorf_blofeld',
-    'preenfm2': 'preenfm2',
-    'yamaha-seqtrak': 'yamaha_seqtrak',
-};
-
-// Multitimbral instruments: each part listens on its own MIDI channel and is shown as its own
-// card under the instrument.
-export const MULTITIMBRAL_PARTS = { 'waldorf-blofeld': 16, 'preenfm2': 4, 'yamaha-seqtrak': 11 };
-
-// Instruments whose parts are fixed tracks: all of them always exist, track N listens on MIDI channel N
-// (it cannot be changed), and each takes only the presets of its own engine ([first, last], counted from 1;
-// null = its sounds are not chosen by preset).
-const DRUMS = [1, 855], SYNTH = [856, 1932], FM = [1933, 2032];
-export const FIXED_PARTS = {
-    'yamaha-seqtrak': [
-        { name: 'Kick', presets: DRUMS }, { name: 'Snare', presets: DRUMS }, { name: 'Clap', presets: DRUMS },
-        { name: 'Hat 1', presets: DRUMS }, { name: 'Hat 2', presets: DRUMS }, { name: 'Perc 1', presets: DRUMS },
-        { name: 'Perc 2', presets: DRUMS }, { name: 'Synth 1', presets: SYNTH }, { name: 'Synth 2', presets: SYNTH },
-        { name: 'DX', presets: FM }, { name: 'Sampler', presets: null },
-    ],
-};
-
-// Port names each built-in configuration is recognized by, as an exported file lists them.
-export const BUILT_IN_MATCH = {
-    'craft-synth': ['craft synth'],
-    'korg-nts-1': ['nts-1 digital kit'],
-    'arturia-microfreak': ['microfreak', 'micro freak', 'micro-freak', 'micro_freak'],
-    'waldorf-blofeld': ['blofeld'],
-    'preenfm2': ['preenfm', 'preen fm', 'pre-enfm'],
-    'yamaha-seqtrak': ['seqtrak'],
-};
-
-// Instruments without presets of their own: the sounds the user saves on the router (map file per model).
-export const SAVED_SOUND_FILES = { 'korg-nts-1': 'korg_nts1' };
-
-// Devices imported from configuration files (device-config.js): { model, file, id, name, match, parts, savedSounds },
-// the newest first. They extend the tables above and win over a built-in configuration for the same port.
-let imported = [];
-
-export function registerDevices(devices) {
-    for (const { model } of imported) for (const table of [MAP_FILES, MULTITIMBRAL_PARTS, FIXED_PARTS, SAVED_SOUND_FILES]) delete table[model];
-    imported = (Array.isArray(devices) ? devices : []).filter(d => /^user_[\w-]+$/.test(d?.model) && Array.isArray(d.match));
-    for (const { model, file, parts, savedSounds } of imported) {
-        MAP_FILES[model] = file;
-        if (Array.isArray(parts)) FIXED_PARTS[model] = parts;
-        if (parts) MULTITIMBRAL_PARTS[model] = Array.isArray(parts) ? parts.length : parts;
-        if (savedSounds) SAVED_SOUND_FILES[model] = file;
-    }
+/** The instrument behind a port name, or null. */
+export function deviceOfPort(name) {
+    const look = String(name ?? '').toLowerCase();
+    return devices.find(device => device.match.some(part => look.includes(part))) ?? null;
 }
 
-export const importedDevices = () => imported;
+/** Fixed tracks of an instrument (part N = MIDI channel N), or null when the user adds its parts. */
+export const fixedTracks = id => { const parts = deviceById(id)?.parts; return Array.isArray(parts) ? parts : null; };
+
+/** How many parts a multitimbral instrument has, 0 for the others. */
+export const partCount = id => { const parts = deviceById(id)?.parts; return Array.isArray(parts) ? parts.length : parts ?? 0; };
 
 /** The fixed track a part is ({ name, presets }), or undefined for parts the user adds and names by number. */
 export function fixedPart(portName, part) {
-    return FIXED_PARTS[classifySynthPortName(portName).model]?.[Number(part) - 1];
+    return fixedTracks(deviceOfPort(portName)?.id)?.[Number(part) - 1];
 }
 
 /** The controls one part has: a control may list the `parts` (tracks) it exists on. */
@@ -96,104 +43,20 @@ export function flattenControls(map) {
         .flatMap(([key, value]) => value.map(control => ({ section: key.slice('controls_'.length), ...control })));
 }
 
-// ---------------------------------------------------------------------------
-// Classification (existing slice-1 behaviour, unchanged).
-// ---------------------------------------------------------------------------
-
 /**
- * Safely classify a single MIDI output port name into a supported model.
- * Returns { supported: true, model } or { supported: false, model: null }.
- * Never throws — defensive against unexpected input types from the server.
- *
- * @param {string} name - ALSA device name from `msg.outputs`.
- * @returns {{supported: boolean, model: string|null}}
- */
-export function classifySynthPortName(name) {
-    const look = String(name ?? '').toLowerCase();
-    const own = imported.find(device => device.match.some(part => look.includes(part)));
-    return own ? { supported: true, model: own.model } : classifyBuiltIn(name);
-}
-
-/** The same for the configurations that come with the router only. */
-export function classifyBuiltIn(name) {
-    if (name == null) {
-        return { supported: false, model: null };
-    }
-
-    const look = String(name).toLowerCase().trim();
-
-    if (look.includes(CRAFT_SYNTH_SIG)) {
-        return { supported: true, model: 'craft-synth' };
-    }
-
-    if (look.includes(KORG_NTS1_SIG)) {
-        return { supported: true, model: 'korg-nts-1' };
-    }
-
-    if (/micro[\s_-]*freak/.test(look)) {
-        return { supported: true, model: 'arturia-microfreak' };
-    }
-
-    if (/pre[\s_-]*enfm[\s_-]*2?/.test(look)) {
-        return { supported: true, model: 'preenfm2' };
-    }
-
-    if (look.includes('blofeld')) {
-        return { supported: true, model: 'waldorf-blofeld' };
-    }
-
-    if (look.includes('seqtrak')) {
-        return { supported: true, model: 'yamaha-seqtrak' };
-    }
-
-    return { supported: false, model: null };
-}
-
-/**
- * Build render-ready card data for every output port.
- * Each card carries exactly what the synth-card template needs:
- *   id, name, supported, model
- *
- * @param {Array<{id:string, name:string}>} outputs - DeviceManager output list.
- * @returns {Array<{id:string, name:string, supported:boolean, model:string|null}>}
- */
-export function getSynthRenderData(outputs) {
-    if (!Array.isArray(outputs)) {
-        return [];
-    }
-
-    const cards = [];
-    for (const out of outputs) {
-        const classification = classifySynthPortName(out?.name);
-        cards.push({
-            id: out.id,
-            name: String(out.name),
-            supported: classification.supported,
-            model: classification.model,
-        });
-    }
-    return cards;
-}
-
-// ---------------------------------------------------------------------------
-// Slice 2 — expandable controls for supported synth cards.
-// ---------------------------------------------------------------------------
-
-/**
- * Get the control definitions for a supported synth model.
- * In the browser this fetches `/device_maps/<file>.json` and returns the
+ * Get the control definitions of an instrument.
+ * In the browser this fetches `/device_maps/<id>.json` and returns the
  * `controls` array after checking `response.ok`.  Returns a fresh copy each
- * call (safe to mutate), or `undefined` for unknown/unsupported models.
+ * call (safe to mutate), or `undefined` for an instrument without a configuration.
  *
- * @param {string} model - One of 'craft-synth' or 'korg-nts-1'.
+ * @param {string} model - The id of the configuration.
  * @returns {Promise<Array<object>|undefined>}
  */
 export async function getControlsForModel(model) {
-    const file = MAP_FILES[model];
-    if (!file) return undefined;
+    if (!deviceById(model)) return undefined;
 
     // Browser environment — runtime GET from the server.
-    const resp = await fetch(`/device_maps/${file}.json`);
+    const resp = await fetch(`/device_maps/${model}.json`);
     if (!resp.ok) return [];
 
     const parsed = await resp.json();
@@ -206,6 +69,12 @@ export async function getControlsForModel(model) {
     if (parsed.ui?.controlStyle) copy.controlStyle = parsed.ui.controlStyle;
     // Algorithm wirings (the PreenFM2), for the algorithm picker.
     if (parsed.controls_nrpn?.algorithms) copy.algorithms = JSON.parse(JSON.stringify(parsed.controls_nrpn.algorithms));
+    // A control with an NRPN gets what that parameter lists for its values: their names and their pictures.
+    const listed = new Map((parsed.controls_nrpn?.parameters ?? []).filter(p => p.options).map(p => [p.nrpn, p]));
+    for (const control of copy) {
+        const param = control.nrpn !== undefined && listed.get(control.nrpn);
+        if (param) Object.assign(control, { choices: param.options }, param.patterns && { patterns: param.patterns }, param.sketches && { sketches: param.sketches });
+    }
     // The modulation matrix's source and destination choices exist only as NRPN parameters.
     if (parsed.controls_nrpn?.parameters) copy.nrpnParams = JSON.parse(JSON.stringify(parsed.controls_nrpn.parameters.filter(p => ['matrix', 'arp', 'performance'].includes(p.category))));
     // NRPN-only parameters name their range min / max / scale; the knobs and senders read it as nrpnMin / nrpnMax / nrpnScale.

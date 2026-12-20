@@ -1,14 +1,15 @@
+import { DEVICES } from '../testing/devices.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { DeviceCatalog } from '../device-catalog.js';
 import { createMcpServer } from '../mcp-server.js';
 import { PresetNames, bankSelectMessages, presetPosition } from '../preset-names.js';
-import { FIXED_PARTS, controlsForPart } from '../frontend/js/synth-catalog.js';
+import { controlsForPart, fixedTracks } from '../frontend/js/synth-catalog.js';
 import { buildStages } from '../frontend/js/synth-stages.js';
 import { planUniversal, formatValue } from '../frontend/js/universal-widgets.js';
 
-const MAPS = fileURLToPath(new URL('../device_maps', import.meta.url));
+const MAPS = DEVICES;
 const PORT = { id: 'SEQTRAK:SEQTRAK MIDI 1 40:0', name: 'SEQTRAK:SEQTRAK MIDI 1 40:0' };
 const catalog = new DeviceCatalog(MAPS);
 const { map, presets } = catalog.forPort(PORT.name);
@@ -34,7 +35,7 @@ test('SEQTRAK gets the filter and envelope graphs, and shows values in its own u
 
 test('SEQTRAK sounds: all 2032 are named, and each track covers exactly its engine', () => {
     assert.equal(Object.keys(presets.presets).length, 2032);
-    const engines = { drum: FIXED_PARTS['yamaha-seqtrak'][0], synth: FIXED_PARTS['yamaha-seqtrak'][7], dx: FIXED_PARTS['yamaha-seqtrak'][9] };
+    const engines = { drum: fixedTracks('yamaha_seqtrak')[0], synth: fixedTracks('yamaha_seqtrak')[7], dx: fixedTracks('yamaha_seqtrak')[9] };
     for (const [number, preset] of Object.entries(presets.presets)) {
         const [first, last] = engines[preset.tags[0]].presets;
         assert.ok(number >= first && number <= last && preset.name && preset.group, `${number} ${preset.name}`);
@@ -52,7 +53,7 @@ test('MCP: SEQTRAK tracks have their own parameters and sounds; project controls
     const sent = [], selected = [];
     const server = createMcpServer({
         catalog, getOutputs: () => [PORT], getChannel: (name, part) => part || 1,
-        getParts: () => FIXED_PARTS['yamaha-seqtrak'].map((track, i) => ({ part: i + 1, channel: i + 1, track: track.name })),
+        getParts: () => fixedTracks('yamaha_seqtrak').map((track, i) => ({ part: i + 1, channel: i + 1, track: track.name })),
         getDawState: () => ({}), presetName: () => null, sendMidi: (id, bytes) => sent.push(bytes), noteControl: (id, channel, cc) => sent.push(`note ch${channel} cc${cc}`),
         selectPreset: (id, channel, index) => selected.push([channel, index]), waitPresetName: async () => null, setPart: () => assert.fail('tracks are fixed'),
     });

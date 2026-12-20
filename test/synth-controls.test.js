@@ -14,6 +14,7 @@
  * These run BEFORE implementation -> expected to FAIL red at first.
  */
 
+import { DEVICES, catalog } from '../testing/devices.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DeviceManager } from '../frontend/js/device-manager.js';
@@ -25,7 +26,6 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
 const CATALOG_PATH = '../frontend/js/synth-catalog.js';
-const MAP_DIR = '../device_maps';
 
 let getControlsForModel, renderControlDefinition, buildMidiCcBytes;
 
@@ -34,14 +34,14 @@ let getControlsForModel, renderControlDefinition, buildMidiCcBytes;
 function stubFetch() {
     const mapFiles = {
         'modal_craft_synth_v2.json': readFileSync(
-            join(__dirname, MAP_DIR, 'modal_craft_synth_v2.json'), 'utf-8'
+            join(DEVICES, 'modal_craft_synth_v2.json'), 'utf-8'
         ),
         'korg_nts1.json': readFileSync(
-            join(__dirname, MAP_DIR, 'korg_nts1.json'), 'utf-8'
+            join(DEVICES, 'korg_nts1.json'), 'utf-8'
         ),
-        'arturia_microfreak.json': readFileSync(join(__dirname, MAP_DIR, 'arturia_microfreak.json'), 'utf-8'),
-        'waldorf_blofeld.json': readFileSync(join(__dirname, MAP_DIR, 'waldorf_blofeld.json'), 'utf-8'),
-        'yamaha_seqtrak.json': readFileSync(join(__dirname, MAP_DIR, 'yamaha_seqtrak.json'), 'utf-8'),
+        'arturia_microfreak.json': readFileSync(join(DEVICES, 'arturia_microfreak.json'), 'utf-8'),
+        'waldorf_blofeld.json': readFileSync(join(DEVICES, 'waldorf_blofeld.json'), 'utf-8'),
+        'yamaha_seqtrak.json': readFileSync(join(DEVICES, 'yamaha_seqtrak.json'), 'utf-8'),
     };
 
     globalThis.fetch = async (url) => {
@@ -72,8 +72,8 @@ test.before(async () => {
 // 1. Map loading — getControlsForModel(model) fetches the exact map URL
 // ---------------------------------------------------------------------------
 
-test('getControlsForModel("craft-synth") returns 39 controls after fetching /device_maps/modal_craft_synth_v2.json', async () => {
-    const controls = await getControlsForModel('craft-synth');
+test('getControlsForModel("modal_craft_synth_v2") returns 39 controls after fetching /device_maps/modal_craft_synth_v2.json', async () => {
+    const controls = await getControlsForModel('modal_craft_synth_v2');
     assert.ok(Array.isArray(controls), 'returns an array of controls');
     assert.equal(controls.length, 39, 'matches map count exactly');
     // First control from the JSON must be intact.
@@ -82,8 +82,8 @@ test('getControlsForModel("craft-synth") returns 39 controls after fetching /dev
     });
 });
 
-test('getControlsForModel("korg-nts-1") returns 29 controls after fetching /device_maps/korg_nts1.json (fixed count)', async () => {
-    const controls = await getControlsForModel('korg-nts-1');
+test('getControlsForModel("korg_nts1") returns 29 controls after fetching /device_maps/korg_nts1.json (fixed count)', async () => {
+    const controls = await getControlsForModel('korg_nts1');
     assert.ok(Array.isArray(controls), 'returns an array of controls');
     assert.equal(controls.length, 29, 'matches actual map count (29 sliders+dropdowns)');
     // First control from the JSON must be intact.
@@ -94,14 +94,14 @@ test('getControlsForModel("korg-nts-1") returns 29 controls after fetching /devi
 });
 
 test('getControlsForModel returns a fresh copy each call (no shared mutation)', async () => {
-    const a = await getControlsForModel('craft-synth');
-    const b = await getControlsForModel('craft-synth');
+    const a = await getControlsForModel('modal_craft_synth_v2');
+    const b = await getControlsForModel('modal_craft_synth_v2');
     a.push({ cc: 999 }); // mutate
     assert.equal(b.length, 39, 'second call is not affected by mutating the first');
 });
 
 test('MicroFreak loads its documented 21 CC controls with corrected parameter types', async () => {
-    const controls = await getControlsForModel('arturia-microfreak');
+    const controls = await getControlsForModel('arturia_microfreak');
     assert.equal(controls.length, 21);
     assert.equal(new Set(controls.map(control => control.cc)).size, 21);
     assert.equal(controls.find(control => control.cc === 2).type, 'slider');
@@ -121,7 +121,7 @@ test('getControlsForModel handles fetch errors gracefully (non-ok response)', as
     const originalFetch = globalThis.fetch;
     globalThis.fetch = async () => ({ ok: false, status: 404 });
     try {
-        const controls = await getControlsForModel('craft-synth');
+        const controls = await getControlsForModel('modal_craft_synth_v2');
         assert.ok(Array.isArray(controls), 'returns empty array on fetch error');
         assert.equal(controls.length, 0, 'empty array on non-ok response');
     } finally {
@@ -178,24 +178,24 @@ test('renderControlDefinition is safe against malicious definition names (textCo
 // ---------------------------------------------------------------------------
 
 test('buildMidiCcBytes returns [0xB0, cc, value] for a slider adjustment', () => {
-    assert.deepEqual(buildMidiCcBytes('craft-synth', 7, 64), [0xB0, 7, 64]);
+    assert.deepEqual(buildMidiCcBytes('modal_craft_synth_v2', 7, 64), [0xB0, 7, 64]);
 });
 
 test('buildMidiCcBytes returns [0xB0, cc, value] for a toggle activation', () => {
-    assert.deepEqual(buildMidiCcBytes('korg-nts-1', 64, 127), [0xB0, 64, 127]);
+    assert.deepEqual(buildMidiCcBytes('korg_nts1', 64, 127), [0xB0, 64, 127]);
 });
 
 test('buildMidiCcBytes never mutates or returns the same array reference', () => {
-    const a = buildMidiCcBytes('craft-synth', 7, 50);
-    const b = buildMidiCcBytes('craft-synth', 7, 50);
+    const a = buildMidiCcBytes('modal_craft_synth_v2', 7, 50);
+    const b = buildMidiCcBytes('modal_craft_synth_v2', 7, 50);
     a[2] = 999;
     assert.equal(b[2], 50, 'returned arrays are independent copies');
 });
 
 test('buildMidiCcBytes clamps value to 0..127 range for MIDI safety', () => {
-    const over = buildMidiCcBytes('craft-synth', 7, 200);
+    const over = buildMidiCcBytes('modal_craft_synth_v2', 7, 200);
     assert.deepEqual(over, [0xB0, 7, 127], 'clamps above 127 to 127');
-    const under = buildMidiCcBytes('craft-synth', 7, -5);
+    const under = buildMidiCcBytes('modal_craft_synth_v2', 7, -5);
     assert.deepEqual(under, [0xB0, 7, 0], 'clamps below 0 to 0');
 });
 
@@ -226,7 +226,7 @@ test('renderControlDefinition does not return anything that looks like a MIDI me
 test('buildMidiCcBytes for a dropdown uses its option index as the value', () => {
     // Dropdown value = option index per the map contract.
     assert.deepEqual(
-        buildMidiCcBytes('korg-nts-1', 14, 2),
+        buildMidiCcBytes('korg_nts1', 14, 2),
         [0xB0, 14, 2],
         'dropdown value is its option index'
     );
@@ -237,15 +237,15 @@ test('bipolar controls start at zero and translate signed values to MIDI CC byte
     assert.equal(renderControlDefinition(definition).attrs.value, '0');
     assert.equal(renderControlDefinition({ ...definition, center: undefined }).attrs.value, '0');
     assert.equal(renderControlDefinition({ ...definition, default: 12 }).attrs.value, '12');
-    assert.deepEqual(buildMidiCcBytes('craft-synth', 11, -64, definition), [0xB0, 11, 0]);
-    assert.deepEqual(buildMidiCcBytes('craft-synth', 11, 0, definition), [0xB0, 11, 64]);
-    assert.deepEqual(buildMidiCcBytes('craft-synth', 11, 63, definition), [0xB0, 11, 127]);
+    assert.deepEqual(buildMidiCcBytes('modal_craft_synth_v2', 11, -64, definition), [0xB0, 11, 0]);
+    assert.deepEqual(buildMidiCcBytes('modal_craft_synth_v2', 11, 0, definition), [0xB0, 11, 64]);
+    assert.deepEqual(buildMidiCcBytes('modal_craft_synth_v2', 11, 63, definition), [0xB0, 11, 127]);
 });
 
 test('getControlsForModel does not send MIDI during fetch/render (integration)', async () => {
     // Verify that simply awaiting getControlsForModel and rendering definitions
     // never emits any [0xB0, cc, value]-shaped MIDI message.
-    const controls = await getControlsForModel('craft-synth');
+    const controls = await getControlsForModel('modal_craft_synth_v2');
 
     for (const def of controls) {
         const instr = renderControlDefinition(def);
@@ -267,7 +267,7 @@ test('getControlsForModel does not send MIDI during fetch/render (integration)',
     // Simulate user sliding a slider to value 42.
     const sliderDef = controls.find(c => c.cc === 1 && c.type === 'slider');
     assert.ok(sliderDef, 'found the Modulation slider');
-    const bytes = buildMidiCcBytes('craft-synth', sliderDef.cc, 42);
+    const bytes = buildMidiCcBytes('modal_craft_synth_v2', sliderDef.cc, 42);
     mockSendMidi.call(mockCard, mockCard.id, bytes);
 
     assert.deepEqual(sentPayload, [0xB0, 1, 42], 'sends correct [0xB0, cc, value] payload');
@@ -404,6 +404,7 @@ test('DeviceManager lists devices flat; clicking a name expands its controls and
 
     try {
         const manager = new DeviceManager();
+        manager.setDeviceConfigs(catalog.devices());
         manager.updatePorts(
             [{ id: 'launchkey-in', name: 'Launchkey Mini MK3' }, { id: 'craft-input-2', name: 'Craft Synth' }],
             [
@@ -415,7 +416,9 @@ test('DeviceManager lists devices flat; clicking a name expands its controls and
         );
         assert.equal(sent.length, 0, 'rendering the device list must never transmit MIDI');
         // Flat deduped list: 3 devices, each with a clickable name button.
-        assert.equal(deviceList.children.length, 4);
+        assert.equal(deviceList.children.length, 5);
+        assert.equal(deviceList.children[4].children[0].textContent, 'Not connected (3)');
+        assert.deepEqual(findAll(deviceList.children[4], el => el.className === 'device-config-button').slice(0, 2).map(b => b.textContent), ['Export', 'Remove']);
         const craftItem = deviceList.children.find(el => el.children[0]?.textContent === 'Craft Synth');
         const craftName = craftItem.children[0];
         assert.equal(craftName.className, 'device-item-name');
@@ -538,6 +541,7 @@ test('DeviceManager lists devices flat; clicking a name expands its controls and
         manager.sendMidi('microfreak-output', [0x90, 60, 100]);
         assert.deepEqual(sent.at(-1).data.bytes, [0x90, 60, 100], 'channel selection applies only to UI CCs');
         const restored = new DeviceManager();
+        restored.setDeviceConfigs(catalog.devices());
         restored.updateChannels(saved);
         restored.updatePorts([], [{ id: 'new-output', name: 'Arturia MicroFreak' }]);
         assert.equal(deviceList.children[0].querySelector('.device-midi-channel').value, '3');
@@ -563,6 +567,7 @@ test('Blofeld is one group card with a separate card, channel and controls per p
     try {
         const { deviceChannelKey } = await import('../frontend/js/device-channels.js');
         const manager = new DeviceManager();
+        manager.setDeviceConfigs(catalog.devices());
         manager.updatePorts([], [{ id: 'blofeld-out', name: 'Waldorf Blofeld' }]);
         let group = deviceList.children[0];
         assert.ok(group.className.includes('device-group'));
@@ -624,7 +629,7 @@ test('Blofeld is one group card with a separate card, channel and controls per p
 
 test('Blofeld controls are arranged by signal flow without dropping any control', async () => {
     const { buildStages } = await import('../frontend/js/synth-stages.js');
-    const controls = await getControlsForModel('waldorf-blofeld');
+    const controls = await getControlsForModel('waldorf_blofeld');
     // 71 CCs; SysEx effect types, envelope modes and attack levels, and arpeggiator settings; the 16-slot matrix
     // (source, destination, amount) and the 16 arpeggiator steps (two bytes each).
     assert.equal(controls.length, 71 + 2 + 4 + 10 + 48 + 32);
@@ -653,7 +658,7 @@ test('Blofeld controls are arranged by signal flow without dropping any control'
 
 test('NTS-1 type dropdowns send the CC value of their zone, and read it back as the same option', async () => {
     const { dropdownRaw, dropdownIndex } = await import(new URL(CATALOG_PATH, import.meta.url).href);
-    const controls = await getControlsForModel('korg-nts-1');
+    const controls = await getControlsForModel('korg_nts1');
     const osc = controls.find(control => control.cc === 53);
     assert.deepEqual(osc.options.map((_, i) => dropdownRaw(osc, i)), [0, 25, 50, 75, 115]);
     assert.equal(osc.options[dropdownIndex(osc, 60)], 'Square');
@@ -675,7 +680,7 @@ test('NTS-1 type dropdowns send the CC value of their zone, and read it back as 
 test('Blofeld modulation matrix: 16 slots of SysEx parameters, drawn as one matrix with one target per slot', async () => {
     const { buildSysexParamBytes } = await import(new URL(CATALOG_PATH, import.meta.url).href);
     const { planNrpnWidgets } = await import('../frontend/js/nrpn-widgets.js');
-    const controls = await getControlsForModel('waldorf-blofeld');
+    const controls = await getControlsForModel('waldorf_blofeld');
     const slot3 = ['Source', 'Destination', 'Amount'].map(part => controls.find(c => c.name === `Mod 3 ${part}`));
     assert.deepEqual(slot3.map(c => c.sndp), [267, 268, 269], 'slot n starts at 261 + 3(n-1)');
     assert.equal(slot3[0].options[16], 'Mod wheel');
@@ -693,7 +698,7 @@ test('Blofeld modulation matrix: 16 slots of SysEx parameters, drawn as one matr
 });
 
 test('Blofeld knobs name their place in the sound data; type lists match the synth', async () => {
-    const controls = await getControlsForModel('waldorf-blofeld');
+    const controls = await getControlsForModel('waldorf_blofeld');
     const byCc = cc => controls.find(c => c.cc === cc);
     assert.equal(byCc(69).sndp, 78, 'filter 1 cutoff');
     assert.equal(byCc(90).sndp, 121, 'amp volume');
@@ -719,6 +724,7 @@ test('SEQTRAK shows its eleven fixed tracks, each with its own controls, channel
     globalThis.window = { app: { ws: { readyState: 1, send: value => sent.push(JSON.parse(value)) } } };
     try {
         const manager = new DeviceManager();
+        manager.setDeviceConfigs(catalog.devices());
         manager.updatePorts([], [{ id: 'seq', name: 'SEQTRAK:SEQTRAK MIDI 1 40:0' }]);
         manager.updateChannels({});
         const group = deviceList.children[0];

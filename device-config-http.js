@@ -1,11 +1,11 @@
 import { DeviceConfigConflict, DeviceConfigError, MAX_CONFIG_BYTES } from './device-config.js';
-import { classifySynthPortName } from './frontend/js/synth-catalog.js';
+import { deviceOfPort } from './frontend/js/synth-catalog.js';
 
 /**
  * Configuration files of devices for the page's Import and Export buttons:
- *   GET    /devices/config?port=<port name> | ?id=<imported id>   the file of that device
+ *   GET    /devices/config?port=<port name> | ?id=<id>   the file of that device
  *   POST   /devices/config[?port=<port name>][&replace=1]         import the file in the body
- *   DELETE /devices/config?id=<imported id>                       forget an imported device
+ *   DELETE /devices/config?id=<id>                                forget a device
  * 409 = it would replace something (send again with replace=1), 400 = the file is wrong (every problem is listed).
  */
 export function handleDeviceConfigRequest(req, res, { catalog, ports, changed }) {
@@ -16,8 +16,7 @@ export function handleDeviceConfigRequest(req, res, { catalog, ports, changed })
     const query = new URL(req.url, 'http://localhost').searchParams;
     const id = query.get('id'), port = query.get('port') || undefined;
     if (req.method === 'GET') {
-        const model = id ? catalog.imported().find(d => d.id === id)?.model : classifySynthPortName(port).model;
-        const config = model && catalog.exportDevice(model);
+        const config = catalog.exportDevice(id ?? deviceOfPort(port)?.id);
         if (!config) return send(404, { error: 'No configuration for this device.' });
         return send(200, config, { 'Content-Disposition': `attachment; filename="${config.id}.midirouter.json"` });
     }
@@ -29,7 +28,7 @@ export function handleDeviceConfigRequest(req, res, { catalog, ports, changed })
         if (host !== req.headers.host) return send(403, { error: 'Cross-origin requests are not allowed' });
     }
     if (req.method === 'DELETE') {
-        if (!catalog.removeDevice(id)) return send(404, { error: 'No imported device with this id.' });
+        if (!catalog.removeDevice(id)) return send(404, { error: 'No device with this id.' });
         changed();
         return send(200, { ok: true, removed: id });
     }

@@ -1,5 +1,5 @@
 import { connectedDevices } from './connected-devices.js';
-import { classifySynthPortName } from './synth-catalog.js?v=34';
+import { deviceOfPort } from './synth-catalog.js?v=35';
 /* === DAW / Clip UI — Ableton Session View style === */
 
 export class DAWUI {
@@ -648,7 +648,7 @@ export class DAWUI {
         if (!select) return;
         let wanted = select.value;
         if (!wanted) { try { wanted = localStorage.getItem('calibrate-device') || ''; } catch { /* storage unavailable */ } }
-        const synths = connectedDevices([], outputs).filter(d => d.output && classifySynthPortName(d.name).supported);
+        const synths = connectedDevices([], outputs).filter(d => d.output && deviceOfPort(d.name));
         // The device's own name ("Blofeld", not "Blofeld · MIDI 1" or its address); a second one of the same kind is numbered.
         const seen = new Map();
         const label = d => {

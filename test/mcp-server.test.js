@@ -1,3 +1,4 @@
+import { DEVICES, mapOf } from '../testing/devices.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -11,7 +12,7 @@ function setup(extra = {}) {
     const sent = [], daw = [], presets = [];
     const state = { deviceControls: [], devicePresets: [] };
     const ctx = {
-        catalog: new DeviceCatalog(new URL('../device_maps', import.meta.url).pathname),
+        catalog: new DeviceCatalog(DEVICES),
         getOutputs: () => [FREAK, NTS],
         getChannel: () => 3,
         setChannel: () => true,
@@ -59,7 +60,7 @@ test('set_parameter sends a channel CC by name and keeps the UI state in step', 
 });
 
 test('values are clamped and dropdowns take option labels', async () => {
-    const nts = new DeviceCatalog(new URL('../device_maps', import.meta.url).pathname).forPort(NTS.name).map.controls;
+    const nts = new DeviceCatalog(DEVICES).forPort(NTS.name).map.controls;
     const eg = findControl(nts, 14);
     assert.equal(encodeControlValue(eg, 'AR loop').display, 3);
     assert.throws(() => encodeControlValue(eg, 'nonsense'), /options/);
@@ -272,7 +273,7 @@ test('set_nrpn_parameters from_init sends the whole init patch with the given va
     const { call, nrpn } = setupPfm();
     const ok = await call('set_nrpn_parameters', { device: 'PreenFM', from_init: true, values: { 'Algorithm': 'Algo 14', 'op 2 frequency': 7 } });
     const writes = nrpn.pop()[2];
-    const map = JSON.parse(readFileSync(new URL('../device_maps/preenfm2.json', import.meta.url), 'utf8')).controls_nrpn;
+    const map = mapOf('preenfm2').controls_nrpn;
     assert.equal(ok.data.init, Object.keys(map.init).length - 2, 'Algorithm and Op 2 Frequency override their init values');
     assert.deepEqual(ok.data.applied.map(a => a.parameter), ['Algorithm', 'Op 2 Frequency']);
     assert.ok(writes.some(w => w.nrpn === 0 && w.raw === 13), 'Algo 14');
@@ -315,7 +316,7 @@ test('update_preset_info changes group, description and tags of a catalog preset
     const { tmpdir } = await import('node:os');
     const { join } = await import('node:path');
     const directory = mkdtempSync(join(tmpdir(), 'catalog-'));
-    cpSync(new URL('../device_maps', import.meta.url).pathname, directory, { recursive: true });
+    cpSync(DEVICES, directory, { recursive: true });
     const announced = [];
     const { call } = setup({ catalog: new DeviceCatalog(directory), presetInfoChanged: (...args) => announced.push(args) });
     const done = await call('update_preset_info', { device: 'microfreak', preset: 1, group: ' Pad ', description: 'Soft  evolving pad', tags: ['warm', 'warm', ''] });
@@ -338,7 +339,7 @@ test('favourites are kept in learned/, not in the shipped catalog', async () => 
     const { tmpdir } = await import('node:os');
     const { join } = await import('node:path');
     const directory = mkdtempSync(join(tmpdir(), 'catalog-'));
-    cpSync(new URL('../device_maps', import.meta.url).pathname, directory, { recursive: true });
+    cpSync(DEVICES, directory, { recursive: true });
     const catalog = new DeviceCatalog(directory);
     const shipped = () => readFileSync(join(directory, 'presets', 'preenfm2.json'), 'utf8');
     const before = shipped();

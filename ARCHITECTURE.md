@@ -78,7 +78,8 @@ Map files and their limitations are described in [DEVICE-MAPPING.md](DEVICE-MAPP
 - `sessions/*.json`: recorded session content via `DAWEngine.toData()` / `loadData()`.
 - `settings.json`: global calibration settings, including audio and click offsets.
 - `controller_profiles/*.json`: controller input, transport and feedback definitions.
-- `device_maps/*.json`: instrument CC maps and separate DAW/config presets.
+- `library/*.json`: configuration files of instruments; the code itself knows none of them.
+- `device_maps/`: the instruments of this router, imported from such files (not in git), and DAW/config presets.
 - `midirouter.service`: server autostart; the worker owns the metronome process.
 - `setup-shutdown-permissions.sh`: validates the service user's exact shutdown rule
   with `visudo`, then installs it as root with mode `0440`.

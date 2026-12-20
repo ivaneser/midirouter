@@ -1,4 +1,5 @@
 import { spawn, execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
 import { NoiseFilter } from './audio-clean.js';
 
@@ -6,16 +7,17 @@ import { NoiseFilter } from './audio-clean.js';
 // overrun (a click in every listener), and listening does not need the capture to be quick.
 const PERIOD_FRAMES = 2048;
 
-// Instruments that show up as USB sound cards (many have no recording input, and a synth's passthrough
-// codec makes arecord crash-loop): never the capture device.
-const INSTRUMENT_CARDS = /blofeld|microfreak|craft|nts|preenfm|lpk|launchkey|nanopad|\bmk[23]?\b|\bkit\b|\bc20\b/i;
+// Synths and controllers show up as USB sound cards too (many have no recording input, and a synth's passthrough
+// codec makes arecord crash-loop). What tells them from an audio interface is their MIDI port: a card with one is
+// never the capture device (MIDIROUTER_AUDIO_DEVICE names an interface that has MIDI as well).
+const hasMidiPort = card => existsSync(`/proc/asound/card${card}/midi0`);
 
 // The ALSA capture device for the attached audio interface, from `arecord -l`, which lists only the
 // cards that can record: a "codec" interface first, then any card that is not an instrument.
-export function pickCaptureDevice(arecordList) {
-    const cards = [...String(arecordList).matchAll(/^card\s+\d+:\s+(\w+)\s+\[([^\]]*)\],\s+device\s+(\d+)/gim)]
-        .map(([, short, description, device]) => ({ short, description, device }));
-    const usable = cards.filter(c => !INSTRUMENT_CARDS.test(`${c.short} ${c.description}`) && !/^(headphones|vc4)/i.test(c.short));
+export function pickCaptureDevice(arecordList, isInstrument = hasMidiPort) {
+    const cards = [...String(arecordList).matchAll(/^card\s+(\d+):\s+(\w+)\s+\[([^\]]*)\],\s+device\s+(\d+)/gim)]
+        .map(([, number, short, description, device]) => ({ number, short, description, device }));
+    const usable = cards.filter(c => !isInstrument(c.number) && !/^(headphones|vc4)/i.test(c.short));
     const found = usable.find(c => /codec/i.test(c.description)) || usable[0];
     return found ? `plughw:CARD=${found.short},DEV=${found.device}` : null;
 }
@@ -32,6 +34,7 @@ export class AudioCapture extends EventEmitter {
         ringSeconds = 30,
         spawnProcess = spawn,
         readCards = () => execFileSync('arecord', ['-l'], { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] }),
+        isInstrument = hasMidiPort,
         retryMs = 3000,
         stallMs = 3000,
     } = {}) {
@@ -46,6 +49,7 @@ export class AudioCapture extends EventEmitter {
         this.maxBytes = Math.round(ringSeconds * sampleRate) * this.frameBytes;
         this.spawnProcess = spawnProcess;
         this.readCards = readCards;
+        this.isInstrument = isInstrument;
         this.retryMs = retryMs;
         this.stallMs = stallMs;
         this.ring = [];
@@ -123,7 +127,7 @@ export class AudioCapture extends EventEmitter {
         if (!this.wanted || this.proc) return;
         let device = this.configuredDevice;
         if (!device) {
-            try { device = pickCaptureDevice(this.readCards()); } catch { device = null; }
+            try { device = pickCaptureDevice(this.readCards(), this.isInstrument); } catch { device = null; }
         }
         if (!device) {
             this.state = 'no-device';

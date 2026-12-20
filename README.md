@@ -166,7 +166,8 @@ midirouter/
 │       ├── synth-layout.js     # Sound-design group order
 │       ├── midi-knob.js        # Pointer/keyboard rotary controls
 │       └── connected-devices.js # Input/output pairing + display names
-├── device_maps/           # Configuration presets (daw_*.json) and synthesizer CC maps
+├── library/               # Configuration files of synthesizers, imported at the first start
+├── device_maps/           # The devices of this router (not in git) and routing presets (daw_*.json)
 ├── sessions/              # Recording sessions: sessions/<name>.json
 └── *.md                   # Documentation (SPEC, ARCHITECTURE, etc.)
 ```

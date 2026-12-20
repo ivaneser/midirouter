@@ -1,4 +1,4 @@
-import { MULTITIMBRAL_PARTS, FIXED_PARTS, MAP_FILES, buildSysexParamBytes, classifySynthPortName, controlsForPart, fixedPart } from './frontend/js/synth-catalog.js';
+import { buildSysexParamBytes, controlsForPart, deviceOfPort, fixedPart, fixedTracks, partCount } from './frontend/js/synth-catalog.js';
 import { deviceChannelKey, validMidiChannel } from './frontend/js/device-channels.js';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -26,11 +26,11 @@ export const TOOLS = [
     { name: 'get_device_state', description: 'Last values sent to a device (by parameter name) plus its current preset. MIDI has no readback, so this is what the router last sent.', inputSchema: obj({ device: DEVICE, channel: CHANNEL }, ['device']) },
     { name: 'set_parameter', description: 'Set one parameter by name or CC number. Sliders take the displayed value (signed ranges allowed), dropdowns an option label or index, toggles true/false. The UI knob moves too.', inputSchema: obj({ device: DEVICE, parameter: { type: ['string', 'integer'] }, value: { type: ['number', 'string', 'boolean'] }, channel: CHANNEL }, ['device', 'parameter', 'value']) },
     { name: 'set_parameters', description: 'Set several parameters at once: values maps parameter name (or CC number) to value.', inputSchema: obj({ device: DEVICE, values: { type: 'object', additionalProperties: { type: ['number', 'string', 'boolean'] } }, channel: CHANNEL }, ['device', 'values']) },
-    { name: 'get_device_nrpn_params', description: 'NRPN parameter map of a device (e.g. every PreenFM2 patch parameter: operator shapes, frequencies, full envelopes, matrix sources and destinations), with a sound-design guide, the FM algorithms (carriers and which operator modulates which through which IM) and the init patch. Values are in the synth\'s own units; value is what the router last sent since the preset changed (saved with DAW sessions).', inputSchema: obj({ device: DEVICE, category: { type: 'string', description: 'Only this category (engine, modindex, mixer, operators, envelopes, matrix, lfo, freeenv, stepseq, filter, arp, ...)' } }, ['device']) },
+    { name: 'get_device_nrpn_params', description: 'NRPN parameter map of a device that has one (every patch parameter, for example operator shapes, full envelopes, matrix sources and destinations), with what its configuration adds: a sound-design guide, FM algorithms (carriers and which operator modulates which through which IM), an init patch. Values are in the synth\'s own units; value is what the router last sent since the preset changed (saved with DAW sessions).', inputSchema: obj({ device: DEVICE, category: { type: 'string', description: 'Only this category (engine, modindex, mixer, operators, envelopes, matrix, lfo, freeenv, stepseq, filter, arp, ...)' } }, ['device']) },
     { name: 'set_nrpn_parameters', description: 'Set NRPN parameters (see get_device_nrpn_params): values maps parameter name (or NRPN number) to value. Sliders take the value in the synth\'s units, dropdowns an option label or value, text a string. from_init sends the whole init patch first (values override it), so a sound is built from scratch whatever was loaded. All names are checked before anything is sent.', inputSchema: obj({ device: DEVICE, values: { type: 'object', additionalProperties: { type: ['number', 'string'] } }, from_init: { type: 'boolean' }, channel: CHANNEL }, ['device', 'values']) },
-    { name: 'read_nrpn_patch', description: 'Read the patch the synth is playing now (PreenFM2: it sends every parameter back): name, algorithm with its carriers and modulation connections, and every parameter value. Use it to study a preset before rebuilding a sound, or to check what a patch really is after editing.', inputSchema: obj({ device: DEVICE, channel: CHANNEL, category: { type: 'string', description: 'Only parameters of this category' }, raw: { type: 'boolean', description: 'Return the raw [nrpn, value] pairs instead of decoded values (used to profile presets)' } }, ['device']) },
+    { name: 'read_nrpn_patch', description: 'Read the patch the synth is playing now, when the device can send its parameters back (patchRequest in its configuration): name, algorithm with its carriers and modulation connections, and every parameter value. Use it to study a preset before rebuilding a sound, or to check what a patch really is after editing.', inputSchema: obj({ device: DEVICE, channel: CHANNEL, category: { type: 'string', description: 'Only parameters of this category' }, raw: { type: 'boolean', description: 'Return the raw [nrpn, value] pairs instead of decoded values (used to profile presets)' } }, ['device']) },
     { name: 'send_cc', description: 'Send a raw Control Change (cc 1-119 except 32) for things outside the control map, e.g. part volume (7), pan (10, 64 = centre). Prefer set_parameter when the control is listed.', inputSchema: obj({ device: DEVICE, cc: { type: 'integer', minimum: 1, maximum: 119 }, value: { type: 'integer', minimum: 0, maximum: 127 }, channel: CHANNEL }, ['device', 'cc', 'value']) },
-    { name: 'send_sysex', description: 'Send a raw System Exclusive message to a device, for settings that have no CC (e.g. Blofeld effect types via Sound Parameter Change). bytes: the data bytes 0-127, with or without the leading 0xF0 and trailing 0xF7 (added when missing). Starts and ends are validated; no reply is read.', inputSchema: obj({ device: DEVICE, bytes: { type: 'array', minItems: 1, maxItems: 512, items: { type: 'integer', minimum: 0, maximum: 247 } } }, ['device', 'bytes']) },
+    { name: 'send_sysex', description: 'Send a raw System Exclusive message to a device, for settings that have no CC and are not in its control map. bytes: the data bytes 0-127, with or without the leading 0xF0 and trailing 0xF7 (added when missing). Starts and ends are validated; no reply is read.', inputSchema: obj({ device: DEVICE, bytes: { type: 'array', minItems: 1, maxItems: 512, items: { type: 'integer', minimum: 0, maximum: 247 } } }, ['device', 'bytes']) },
     { name: 'list_presets', description: 'Preset catalog of a device (preset number, name, group, tags, description) when one is available; supports a name filter. preset counts from 1 across all banks, as in the UI: pass it unchanged to select_preset.', inputSchema: obj({ device: DEVICE, query: { type: 'string' }, group: { type: 'string', description: 'Only presets of this sound group' }, offset: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: 200 } }, ['device']) },
     { name: 'update_preset_info', description: 'Correct the catalog entry of a preset when list_presets shows a wrong description or sound group (for example after listening to it with select_preset and record_audio): group is the sound category (Pad, Bass, Lead, Keys, Organ, FX, ...; use a group already shown by list_presets when one fits), description a short plain text, tags a list of words. Give only what changes; an empty string (or [] for tags) removes it. The name is not changed: it belongs to the device. Saved on this machine only (not in git) and shown in the web page at once.', inputSchema: obj({ device: DEVICE, preset: { type: ['integer', 'string'], description: 'Number from list_presets (counted from 1) or catalog name' }, group: { type: 'string', maxLength: 32 }, description: { type: 'string', maxLength: 300 }, tags: { type: 'array', maxItems: 12, items: { type: 'string', maxLength: 24 } } }, ['device', 'preset']) },
     { name: 'select_preset', description: 'Set the preset of a synth on a MIDI channel (default: the device\'s channel); it is kept for that synth and channel and saved with the DAW session. Switch preset: Bank Select + Program Change. preset is the number from list_presets (counted from 1 across all banks, as in the UI; do not subtract 1 or split it into bank and program) or a catalog name. Use this, not Program Change or Bank Select messages, to choose sounds. Returns the preset name when the device reports it.', inputSchema: obj({ device: DEVICE, preset: { type: ['integer', 'string'] }, channel: CHANNEL }, ['device', 'preset']) },
@@ -44,8 +44,8 @@ export const TOOLS = [
     { name: 'daw_sessions', description: 'List, save, load or delete DAW sessions (clips plus instrument presets and parameter values). Saving under an existing name replaces it (overwritten: true in the answer).', inputSchema: obj({ action: { enum: ['list', 'save', 'load', 'delete'] }, name: { type: 'string' } }, ['action']) },
     { name: 'daw_reset', description: 'Reset the DAW session: stop playback and transport, erase all clips, restore the default 6 tracks x 2 clips and Play mode. Does not change device presets or channels.', inputSchema: obj({}) },
     { name: 'daw_set_layout', description: 'Set the number of tracks (1-16) and/or clips per track (1-16). Stops playback; existing clips beyond the new size are dropped.', inputSchema: obj({ tracks: { type: 'integer', minimum: 1, maximum: 16 }, slots: { type: 'integer', minimum: 1, maximum: 16 } }) },
-    { name: 'daw_set_track_channel', description: 'Set the MIDI channel a track plays on, also for an empty track; its recorded notes move to that channel. A track holds only a channel and notes: the sound belongs to the synth on that channel (select_preset with device and channel). Give channel, or a device to use its channel ("Blofeld part 2" for a part). Arming the track later lets the next recording take the channel of the incoming notes.', inputSchema: obj({ track: { type: 'integer', minimum: 0, maximum: 15 }, channel: CHANNEL, device: DEVICE }, ['track']) },
-    { name: 'daw_create_session', description: 'Make a whole new DAW session in one call and save it: choose the sound of each synth on its MIDI channel, create the tracks (each plays one channel) with their melodies as clips, and save under name. Replaces the current DAW session (save it first with daw_sessions if it matters). A track may carry a song (clip order, see daw_set_song). See list_devices and list_presets for devices and sounds. Several instruments of a multitimbral synth (Blofeld) go on different channels. Everything is checked before anything changes.', inputSchema: obj({
+    { name: 'daw_set_track_channel', description: 'Set the MIDI channel a track plays on, also for an empty track; its recorded notes move to that channel. A track holds only a channel and notes: the sound belongs to the synth on that channel (select_preset with device and channel). Give channel, or a device to use its channel ("<device> part 2" for a part). Arming the track later lets the next recording take the channel of the incoming notes.', inputSchema: obj({ track: { type: 'integer', minimum: 0, maximum: 15 }, channel: CHANNEL, device: DEVICE }, ['track']) },
+    { name: 'daw_create_session', description: 'Make a whole new DAW session in one call and save it: choose the sound of each synth on its MIDI channel, create the tracks (each plays one channel) with their melodies as clips, and save under name. Replaces the current DAW session (save it first with daw_sessions if it matters). A track may carry a song (clip order, see daw_set_song). See list_devices and list_presets for devices and sounds. Several instruments of a multitimbral synth go on different channels. Everything is checked before anything changes.', inputSchema: obj({
         name: { type: 'string', description: 'Session name: Latin letters, digits, space, . _ -' }, tempo: { type: 'number', minimum: 20, maximum: 300 }, beats_per_measure: { type: 'integer', minimum: 1, maximum: 16 }, overwrite: { type: 'boolean', description: 'Replace a session of the same name' },
         instruments: { type: 'array', minItems: 1, maxItems: 32, items: obj({ device: DEVICE, channel: CHANNEL, preset: { type: ['integer', 'string'], description: 'Preset number exactly as in list_presets (counted from 1) or preset name' } }, ['device', 'channel']) },
         tracks: { type: 'array', minItems: 1, maxItems: 16, items: obj({ channel: CHANNEL, clips: { type: 'array', maxItems: 16, items: obj({ bars: { type: 'integer', minimum: 1, maximum: 64 }, notes: { type: 'array', minItems: 1, maxItems: 1024, items: obj({ note: { type: 'integer', minimum: 0, maximum: 127 }, start: { type: 'number', minimum: 0, description: 'Beats from the clip start' }, duration: { type: 'number', exclusiveMinimum: 0, description: 'Beats' }, velocity: { type: 'integer', minimum: 1, maximum: 127 } }, ['note', 'start', 'duration']) } }, ['notes']) }, song: { type: 'array', maxItems: 64, items: { type: 'integer', minimum: 0, maximum: 15 }, description: 'Optional song: 0-based numbers of this track\'s clips in the order they play round and round, e.g. [0, 1, 1, 2]. Start it later with daw_set_song' } }, ['channel']) },
@@ -63,12 +63,12 @@ export const TOOLS = [
     { name: 'daw_set_metronome', description: 'Metronome on/off and beats per measure (1-16), which sets the bar length.', inputSchema: obj({ enabled: { type: 'boolean' }, beats_per_measure: { type: 'integer', minimum: 1, maximum: 16 } }) },
     { name: 'calibrate_latency', description: 'Measure how far a melody played through the DAW lags the metronome click and set the Audio offset so they sound together. Needs the audio input to hear both the click and the synth (mixed into the interface input). It plays a test note on every beat in a temporary clip (the device gets a plain sine sound for the test and its preset is selected again afterwards), records the input, finds the click and note onsets, applies the correction and measures again. Takes about 15 s per round. Set apply:false to only measure.', inputSchema: obj({ device: DEVICE, channel: CHANNEL, note: { type: 'integer', minimum: 36, maximum: 84, description: 'Test note, default 57 (A3, 220 Hz)' }, bpm: { type: 'number', minimum: 60, maximum: 180, description: 'Default 120' }, rounds: { type: 'integer', minimum: 1, maximum: 5, description: 'Measure-correct rounds, default 3' }, apply: { type: 'boolean', description: 'Default true: change the Audio offset' }, from_offset: { type: 'integer', minimum: -200, maximum: 200, description: 'Start the first round at this Audio offset (ms) instead of the current one, to check that the measurement follows it' } }, ['device']) },
     { name: 'daw_set_quantize', description: 'Quantize grid for recorded takes in beats: 0 (off), 0.125, 0.25, 0.5, 1 or 2.', inputSchema: obj({ beats: { enum: [0, 0.125, 0.25, 0.5, 1, 2] } }, ['beats']) },
-    { name: 'set_device_part', description: 'Add or move a part of a multitimbral instrument (e.g. Blofeld part 2 on channel 6), or remove it. Afterwards address it as "<device> part <n>".', inputSchema: obj({ device: DEVICE, part: { type: 'integer', minimum: 1, maximum: 16 }, channel: CHANNEL, remove: { type: 'boolean' } }, ['device', 'part']) },
+    { name: 'set_device_part', description: 'Add or move a part of a multitimbral instrument (e.g. part 2 on channel 6), or remove it. Afterwards address it as "<device> part <n>".', inputSchema: obj({ device: DEVICE, part: { type: 'integer', minimum: 1, maximum: 16 }, channel: CHANNEL, remove: { type: 'boolean' } }, ['device', 'part']) },
     { name: 'get_device_config_guide', description: 'How to write a device configuration file: the JSON format that teaches the router a new MIDI instrument (port names, controls with CC numbers, layout, parts, presets), with an example. Read it before import_device_config.', inputSchema: obj({}) },
-    { name: 'import_device_config', description: 'Add a new instrument to the router from a configuration file (see get_device_config_guide), so it gets its panel in the UI and its parameters and presets in these tools. Nothing is sent to the instrument. Every problem in the file is reported at once. device: use the configuration for this connected port, also when its name is not listed in match. If it would replace a configuration that is in use, nothing is changed and the reason is returned: repeat with replace true only when the user wants that.', inputSchema: obj({ config: { type: ['object', 'string'], description: 'The configuration as an object, or the JSON text of the file' }, device: DEVICE, replace: { type: 'boolean' } }, ['config']) },
-    { name: 'export_device_config', description: 'The configuration file of an instrument, built in or imported: a starting point for a similar one, or to keep in a library. The preset list can be long and is left out unless presets is true (presetsLeftOut tells how many).', inputSchema: obj({ device: DEVICE, id: { type: 'string', description: 'Instead of device: an id from list_device_configs, also for an instrument that is not connected' }, presets: { type: 'boolean' } }) },
-    { name: 'list_device_configs', description: 'Instruments the router has a configuration for (built in and imported), with the port names they are recognized by and the connected ports that use them; also connected outputs without any.', inputSchema: obj({}) },
-    { name: 'remove_device_config', description: 'Remove an imported device configuration. A built-in configuration for the same instrument is used again; built-in ones cannot be removed.', inputSchema: obj({ id: { type: 'string' } }, ['id']) },
+    { name: 'import_device_config', description: 'Add a new instrument to the router from a configuration file (see get_device_config_guide), so it gets its panel in the UI and its parameters and presets in these tools. Nothing is sent to the instrument. Every problem in the file is reported at once. device: use the configuration for this connected port, also when its name is not listed in match. If it would replace an existing configuration, nothing is changed and the reason is returned: repeat with replace true only when the user wants that.', inputSchema: obj({ config: { type: ['object', 'string'], description: 'The configuration as an object, or the JSON text of the file' }, device: DEVICE, replace: { type: 'boolean' } }, ['config']) },
+    { name: 'export_device_config', description: 'The configuration file of an instrument: a starting point for a similar one, or to keep in a library. The preset list and stored patches can be long and are left out unless presets is true (presetsLeftOut tells how many).', inputSchema: obj({ device: DEVICE, id: { type: 'string', description: 'Instead of device: the id from list_device_configs, also for an instrument that is not connected' }, presets: { type: 'boolean' } }) },
+    { name: 'list_device_configs', description: 'Instruments the router has a configuration for, with the port names they are recognized by and the connected ports that use them; also connected outputs without any.', inputSchema: obj({}) },
+    { name: 'remove_device_config', description: 'Remove the configuration of an instrument from the router. Export it first when the user may want it back.', inputSchema: obj({ id: { type: 'string' } }, ['id']) },
     { name: 'play_notes', description: 'Play timed notes on a device now. An armed DAW recording captures them. notes: [{note 0-127, start beats, duration beats, velocity 1-127}].', inputSchema: obj({
         device: DEVICE, channel: CHANNEL, bpm: { type: 'number', minimum: 20, maximum: 300 },
         notes: { type: 'array', maxItems: MAX_NOTES, items: obj({ note: { type: 'integer', minimum: 0, maximum: 127 }, start: { type: 'number', minimum: 0 }, duration: { type: 'number', exclusiveMinimum: 0 }, velocity: { type: 'integer', minimum: 1, maximum: 127 } }, ['note', 'start', 'duration']) },
@@ -109,13 +109,13 @@ class ToolError extends Error {}
 
 export function createMcpServer(ctx) {
     const outputs = () => ctx.getOutputs();
-    // "Blofeld part 3" selects part 3 of a multitimbral instrument (its own channel).
+    // "<device> part 3" selects part 3 of a multitimbral instrument (its own channel).
     const resolve = device => {
         const match = /^(.*?)[\s#:_-]*part[\s#:_-]*(\d{1,2})$/i.exec(String(device ?? '').trim());
         const output = resolveOutput(outputs(), match ? match[1] : device);
         if (!match) return output;
         const part = Number(match[2]);
-        if (!MULTITIMBRAL_PARTS[ctx.catalog.forPort(output.name)?.model]) throw new ToolError(`"${output.name}" is not multitimbral`);
+        if (!partCount(ctx.catalog.forPort(output.name)?.model)) throw new ToolError(`"${output.name}" is not multitimbral`);
         if (!ctx.getParts(output.name).some(p => p.part === part)) throw new ToolError(`part ${part} is not added; add it in the UI or use list_devices`);
         return { ...output, part };
     };
@@ -168,7 +168,7 @@ export function createMcpServer(ctx) {
                 const output = resolveOutput(outputs(), match ? match[1] : entry?.device);
                 const { channel } = entry;
                 if (!validMidiChannel(channel)) throw new ToolError('channel must be 1-16');
-                const count = MULTITIMBRAL_PARTS[ctx.catalog.forPort(output.name)?.model];
+                const count = partCount(ctx.catalog.forPort(output.name)?.model);
                 if (match && !count) throw new ToolError(`"${output.name}" is not multitimbral`);
                 const taken = used.get(output.name) ?? new Map();
                 used.set(output.name, taken);
@@ -227,7 +227,7 @@ export function createMcpServer(ctx) {
 
     const sendControl = (output, channel, control, value) => {
         const { display, raw } = encodeControlValue(control, value);
-        // A sound parameter with no CC (the Blofeld's effect types) goes out as SysEx to the part.
+        // A sound parameter with no CC goes out as SysEx to the part.
         if (control.cc === undefined && control.sndp !== undefined) {
             const sysex = catalogFor(output).map.sysex;
             if (!sysex) throw new ToolError(`${control.name} has no MIDI message`);
@@ -265,7 +265,7 @@ export function createMcpServer(ctx) {
                     const nrpn = nrpnControls(entry?.map).length;
                     return { id: o.id, name: o.name, ...(part ? { part, device: `${o.name} part ${part}` } : {}), model: entry?.map.model ?? null, channel, preset: currentPreset(unit, channel)?.preset ?? null, presetName: currentPreset(unit, channel)?.name ?? null, controls: entry?.map.controls.length ?? 0, ...(nrpn ? { nrpnControls: nrpn } : {}), presetCatalog: Boolean(entry?.presets) };
                 };
-                if (MULTITIMBRAL_PARTS[entry?.model]) return ctx.getParts(o.name).map(({ part, track }) => ({ ...info({ ...o, part }, part), ...(track ? { track, controls: controlsForPart(entry.map.controls, part).length } : {}) }));
+                if (partCount(entry?.model)) return ctx.getParts(o.name).map(({ part, track }) => ({ ...info({ ...o, part }, part), ...(track ? { track, controls: controlsForPart(entry.map.controls, part).length } : {}) }));
                 return [info(o)];
             });
         },
@@ -355,7 +355,7 @@ export function createMcpServer(ctx) {
         set_parameter({ device, parameter, value, channel }) {
             const output = resolve(device);
             const ch = channelFor(output, channel);
-            return { device: output.name, channel: ch, ...sendControl(output, ch, findControl(controlsForPart(catalogFor(output).map.controls, output.part ?? (FIXED_PARTS[catalogFor(output).model] && ch)), parameter), value) };
+            return { device: output.name, channel: ch, ...sendControl(output, ch, findControl(controlsForPart(catalogFor(output).map.controls, output.part ?? (fixedTracks(catalogFor(output).model) && ch)), parameter), value) };
         },
         set_parameters({ device, values, channel }) {
             const output = resolve(device);
@@ -364,7 +364,7 @@ export function createMcpServer(ctx) {
             const entries = Object.entries(values || {});
             if (!entries.length) throw new ToolError('values is empty');
             // Resolve every parameter before sending so a typo does not leave a half-applied sound.
-            const planned = entries.map(([ref, value]) => [findControl(controlsForPart(map.controls, output.part ?? (FIXED_PARTS[catalogFor(output).model] && ch)), ref), value]);
+            const planned = entries.map(([ref, value]) => [findControl(controlsForPart(map.controls, output.part ?? (fixedTracks(catalogFor(output).model) && ch)), ref), value]);
             planned.forEach(([control, value]) => encodeControlValue(control, value));
             return { device: output.name, channel: ch, applied: planned.map(([control, value]) => sendControl(output, ch, control, value)) };
         },
@@ -393,7 +393,7 @@ export function createMcpServer(ctx) {
                 changes.tags = [...new Set(tags.map(clean).filter(Boolean))].slice(0, 12);
             }
             if (!Object.keys(changes).length) throw new ToolError('give group, description and/or tags');
-            const file = MAP_FILES[entry.model];
+            const file = entry.model;
             const info = ctx.catalog.setPresetInfo(file, number, changes);
             if (!info) throw new ToolError(`"${output.name}" has no catalog entry for preset ${number}`);
             ctx.presetInfoChanged?.(file, number, info);
@@ -412,33 +412,29 @@ export function createMcpServer(ctx) {
                 throw error;
             }
             ctx.devicesChanged?.(result);
-            const { file, ...shown } = result;
-            return { imported: true, ...shown, ...(result.connected.length ? {} : { note: 'No connected output has this name: the instrument is listed as not connected until one appears.' }) };
+            return { imported: true, ...result, ...(result.connected.length ? {} : { note: 'No connected output has this name: the instrument is listed as not connected until one appears.' }) };
         },
         export_device_config({ device, id, presets }) {
             if ((device === undefined) === (id === undefined)) throw new ToolError('give device or id');
-            const model = device !== undefined ? ctx.catalog.forPort(resolveOutput(outputs(), device).name)?.model
-                : ctx.catalog.imported().find(d => d.id === id)?.model ?? (MAP_FILES[id] ? id : undefined);
-            const config = model && ctx.catalog.exportDevice(model);
+            const config = ctx.catalog.exportDevice(id ?? deviceOfPort(resolveOutput(outputs(), device).name)?.id);
             if (!config) throw new ToolError(`no configuration for "${device ?? id}" (see list_device_configs)`);
             const count = Object.keys(config.presets ?? {}).length;
             if (presets === true || !count) return config;
             delete config.presets;
+            delete config.patches;
             return { presetsLeftOut: count, ...config };
         },
         list_device_configs() {
             const ports = outputs().map(o => o.name);
-            const imported = new Map(ctx.catalog.imported().map(d => [d.model, d]));
             return {
-                devices: Object.keys(MAP_FILES).map(model => {
-                    const { id, name, match, parts } = imported.get(model) ?? ctx.catalog.exportDevice(model, { presets: false });
-                    return { id, name, imported: imported.has(model), match, ...(parts ? { parts: Array.isArray(parts) ? parts.map(p => p.name) : parts } : {}), connected: ports.filter(p => classifySynthPortName(p).model === model) };
-                }),
-                withoutConfig: ports.filter(p => !classifySynthPortName(p).supported),
+                devices: ctx.catalog.devices().map(({ id, name, match, parts }) => ({
+                    id, name, match, ...(parts ? { parts: Array.isArray(parts) ? parts.map(p => p.name) : parts } : {}), connected: ports.filter(p => deviceOfPort(p)?.id === id),
+                })),
+                withoutConfig: ports.filter(p => !deviceOfPort(p)),
             };
         },
         remove_device_config({ id }) {
-            if (!ctx.catalog.removeDevice(id)) throw new ToolError(`no imported configuration "${id}" (see list_device_configs)`);
+            if (!ctx.catalog.removeDevice(id)) throw new ToolError(`no configuration "${id}" (see list_device_configs)`);
             ctx.devicesChanged?.();
             return { removed: id };
         },
@@ -726,7 +722,7 @@ export function createMcpServer(ctx) {
         },
         set_device_part({ device, part, channel, remove }) {
             const output = resolveOutput(outputs(), device);
-            if (!MULTITIMBRAL_PARTS[ctx.catalog.forPort(output.name)?.model]) throw new ToolError(`"${output.name}" is not multitimbral`);
+            if (!partCount(ctx.catalog.forPort(output.name)?.model)) throw new ToolError(`"${output.name}" is not multitimbral`);
             if (fixedPart(output.name, 1)) throw new ToolError(`the tracks of "${output.name}" are fixed: track N is always on channel N`);
             if (!ctx.setPart(output.name, part, remove ? undefined : channel, !!remove)) throw new ToolError('part must be 1-16' + (remove ? '' : ' and channel 1-16 is required'));
             return { device: output.name, part, channel: remove ? null : channel, removed: !!remove, parts: ctx.getParts(output.name) };
@@ -785,7 +781,7 @@ export function createMcpServer(ctx) {
                     protocolVersion: SUPPORTED_PROTOCOLS.includes(requested) ? requested : SUPPORTED_PROTOCOLS[0],
                     capabilities: { tools: { listChanged: false } },
                     serverInfo: SERVER_INFO,
-                    instructions: 'Control MIDI instruments connected to the midirouter: list_devices, then get_device_params / list_presets to choose sounds, select_preset and set_parameter(s) to apply them; devices with nrpnControls (PreenFM2) expose every patch parameter through get_device_nrpn_params / set_nrpn_parameters (from_init builds a sound from scratch) and read_nrpn_patch (what the synth is playing). DAW tools record and play clips; daw_create_session builds and saves a whole session (sounds per synth and channel, tracks, melodies, songs) in one call; daw_set_song makes a track play its clips in an order, round and round (a song). All MIDI goes through the router.' + (options.compact ? ` Not listed, but callable (schema: describe_tool): ${[...ADVANCED_TOOLS].join(', ')}.` : ''),
+                    instructions: 'Control MIDI instruments connected to the midirouter: list_devices, then get_device_params / list_presets to choose sounds, select_preset and set_parameter(s) to apply them; devices with nrpnControls expose every patch parameter through get_device_nrpn_params / set_nrpn_parameters (from_init builds a sound from scratch) and read_nrpn_patch (what the synth is playing). DAW tools record and play clips; daw_create_session builds and saves a whole session (sounds per synth and channel, tracks, melodies, songs) in one call; daw_set_song makes a track play its clips in an order, round and round (a song). All MIDI goes through the router.' + (options.compact ? ` Not listed, but callable (schema: describe_tool): ${[...ADVANCED_TOOLS].join(', ')}.` : ''),
                 });
             }
             case 'ping': return reply({});

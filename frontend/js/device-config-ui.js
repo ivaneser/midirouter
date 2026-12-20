@@ -47,7 +47,7 @@ async function send(text, port, replace) {
         if (!response.ok) return say(answer.error, { error: true, lines: answer.problems });
         const count = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
         const facts = [count(answer.controls, 'control'), ...(answer.presets ? [count(answer.presets, 'preset')] : [])].join(', ');
-        const where = answer.connected.length ? '' : ` Connect the device to use it: its port name must contain ${answer.match.map(m => `"${m}"`).join(' or ')}.`;
+        const where = answer.connected.length ? '' : ` It is listed under "Not connected" until you plug it in: its port name must contain ${answer.match.map(m => `"${m}"`).join(' or ')}.`;
         say(`"${answer.name}" is imported: ${facts}.${where}`, { lines: answer.warnings });
     } catch (error) {
         say(`The file could not be sent to the router: ${error.message}`, { error: true });
@@ -82,7 +82,7 @@ async function exportConfig(query) {
 }
 
 function removeConfig(device) {
-    say(`Remove the imported configuration "${device.name}" from the router?`, {
+    say(`Remove the configuration "${device.name}" from the router?`, {
         lines: ['Export it first to keep the file.'],
         actions: [['Remove', 'Remove the configuration', async () => {
             try {
@@ -95,10 +95,10 @@ function removeConfig(device) {
 }
 
 /**
- * The buttons in a device's title. `port`: the name of its output port, null for an imported device that is not
- * connected; `supported`: it has a configuration; `imported`: the one it uses was imported ({ id, name }).
+ * The buttons in a device's title. `port`: the name of its output port, null when it is not connected;
+ * `device`: its configuration ({ id, name }), null when there is none yet.
  */
-export function configButtons({ label, port, supported, imported }) {
+export function configButtons({ label, port, device }) {
     const box = document.createElement('div');
     box.className = 'device-config-buttons';
     const add = (text, title, run) => {
@@ -107,7 +107,9 @@ export function configButtons({ label, port, supported, imported }) {
         box.appendChild(el);
     };
     if (port) add('Import', 'Import a configuration file for this device', () => importConfig(port));
-    if (supported) add('Export', 'Export the configuration file of this device', () => exportConfig(port ? { port } : { id: imported.id }));
-    if (imported) add('Remove', 'Remove the imported configuration', () => removeConfig(imported));
+    if (device) {
+        add('Export', 'Export the configuration file of this device', () => exportConfig({ id: device.id }));
+        add('Remove', 'Remove the configuration of this device', () => removeConfig(device));
+    }
     return box;
 }
