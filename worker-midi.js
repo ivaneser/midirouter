@@ -755,7 +755,7 @@ class MIDIRouterWorker {
         const msPerBeat = this.daw._secondsPerBeat() * 1000;
         // Each clip loops on ITS OWN length (a whole number of bars), but stays
         // phase-synchronized with the shared transport cycle (tempo + tick grid).
-        const loopBeats = Math.max(1, Number(clip.length) || this.daw.loopLenBeats);
+        const loopBeats = Math.max(0.25, Number(clip.length) || this.daw.loopLenBeats);
         const loopMs = loopBeats * msPerBeat;
         const playback = { slot, interval: null, timeouts: new Set(), active: new Map() };
         playback.noteOnTimers = new Set();   // pending note-ons: re-timed when the tempo changes
@@ -774,7 +774,7 @@ class MIDIRouterWorker {
 
         if (this._externalClockActive) {
             playback.externalClock = true;
-            playback.loopTicks = Math.max(24, Math.round(loopBeats * 24));
+            playback.loopTicks = Math.max(6, Math.round(loopBeats * 24));
             const currentTick = this._externalMidiClock.tickCount;
             // Immediate start (take just recorded) or next cycle start (manual launch).
             const cycleTicks = Math.max(24, Math.round(this.daw.loopLenBeats * 24));
@@ -784,7 +784,7 @@ class MIDIRouterWorker {
                 ? currentTick + Math.round((now - performance.now()) / msPerBeat * 24)
                 : currentTick + untilCycle;
             const offsetTicks = Math.round((this.audioOffsetMs || 0) / msPerBeat * 24);
-            playback.noteEvents = clip.notes.map(note => ({
+            playback.noteEvents = clip.notes.filter(note => note.start < playback.loopTicks / 24).map(note => ({
                 ...note,
                 startTick: ((Math.round(note.start * 24) % playback.loopTicks) + playback.loopTicks) % playback.loopTicks,
                 durationTicks: Math.max(1, Math.round((note.dur || 0.25) * 24)),
@@ -824,7 +824,7 @@ class MIDIRouterWorker {
 
     _preparedFits(playback, clip) {
         return playback.msPerBeat === this.daw._secondsPerBeat() * 1000 && playback.audioOffsetMs === (this.audioOffsetMs || 0)
-            && playback.sig === clipSignature(clip) && playback.loopBeats === Math.max(1, Number(clip.length) || this.daw.loopLenBeats);
+            && playback.sig === clipSignature(clip) && playback.loopBeats === Math.max(0.25, Number(clip.length) || this.daw.loopLenBeats);
     }
 
     _dropPrepared(playback) {
@@ -842,7 +842,7 @@ class MIDIRouterWorker {
         const clip = this.daw.tracks[trackIdx]?.clips[next.slot];
         if (!clip || clip.notes.length === 0) return;
         const msPerBeat = this.daw._secondsPerBeat() * 1000;
-        const loopBeats = Math.max(1, Number(clip.length) || this.daw.loopLenBeats);
+        const loopBeats = Math.max(0.25, Number(clip.length) || this.daw.loopLenBeats);
         const fresh = { slot: next.slot, interval: null, timeouts: new Set(), active: new Map(), noteOnTimers: new Set() };
         fresh.schedule = (fn, delay, isNoteOn = false) => {
             const timer = setTimeout(() => {
@@ -872,6 +872,7 @@ class MIDIRouterWorker {
         const loopMs = loopBeats * msPerBeat;
         const bridged = loopBridgedNotes(clip.notes, loopBeats);
         for (const note of clip.notes) {
+            if (note.start >= loopBeats) continue;   // past the end of a clip made shorter: kept, not played
             // Each event is stored relative to the clip's own beat 0, repeats every clip.length.
             const eventOffset = ((note.start % loopBeats) + loopBeats) % loopBeats;
             const channel = Math.max(1, note.channel || 1);
@@ -928,7 +929,7 @@ class MIDIRouterWorker {
             playback.timeouts.delete(timer);
         }
         playback.noteOnTimers?.clear();
-        playback.loopBeats = Math.max(1, Number(clip.length) || this.daw.loopLenBeats);
+        playback.loopBeats = Math.max(0.25, Number(clip.length) || this.daw.loopLenBeats);
         this._scheduleClipNotes(playback, clip, trackIdx, now);
         return true;
     }
@@ -2196,7 +2197,7 @@ class MIDIRouterWorker {
     }
 
     _onIncomingMessage(deviceName, deltaTime, bytes) {
-        if (bytes[0] === 0xf0 && this._sequencers?.receive(deviceName, bytes)) return;
+        if (bytes[0] === 0xf0 && this._sequencerHub().receive(deviceName, bytes)) return;
         if (bytes[0] === 0xf0 && bytes.length > 6) console.log(`[SYSEX] in from ${deviceName} (${bytes.length} bytes): ${bytes.map(x => x.toString(16).padStart(2, '0')).join(' ')}`);
         if (bytes[0] === 0xf0) {
             this._presetNames ??= new PresetNames(devicesFolder());
@@ -2759,10 +2760,19 @@ class MIDIRouterWorker {
                 // keepLength: an edit of an existing clip (piano roll) must not shrink it.
                 const keep = msg.keepLength ? track?.clips[slot]?.length || 0 : 0;
                 const channel = msg.channel ?? (track?.channelAssigned ? track.channel : msg.notes?.[0]?.channel ?? track?.channel);
-                if (!daw.setClipNotes(trackIdx, slot, msg.notes, channel, msg.bars, keep)) break;
+                if (!daw.setClipNotes(trackIdx, slot, msg.notes, channel, msg.bars, keep, msg.steps)) break;
                 // A playing clip picks up the new notes: an edit keeps its beat position, any other write
                 // replays the clip from its start.
                 if (wasPlaying && !(msg.keepLength && this._refreshPlayingClip(trackIdx, slot))) this._startTrackPlayback(trackIdx, slot);
+                this._refreshPadLeds(trackIdx, slot);
+                this._broadcastState();
+                break;
+            }
+            // The clip's own length in 16th steps (null: whole bars). A playing clip carries on at the new length.
+            case 'daw_set_clip_steps': {
+                const { trackIdx, slot } = msg;
+                if (!daw.setClipSteps(trackIdx, slot, msg.steps ?? null)) break;
+                if (daw.playing && daw.clipState[trackIdx] === slot) this._startTrackPlayback(trackIdx, slot);
                 this._refreshPadLeds(trackIdx, slot);
                 this._broadcastState();
                 break;
@@ -3222,20 +3232,26 @@ class MIDIRouterWorker {
         setTimeout(() => this._drainNrpnQueue(), NRPN_GAP_MS).unref?.();
     }
 
+    // The sequencers inside the connected instruments (device-sequencers.js). Made at once: an instrument may tell of a
+    // change on its own panel before anything was asked.
+    _sequencerHub() {
+        return this._sequencers ??= new DeviceSequencers({
+            daw: this.daw, folder: path.join(__dirname, 'device_patterns'),
+            protocolOf: target => this._deviceCatalog().mapFor(target)?.sequencer,
+            send: (target, bytes) => {
+                const output = this.outputs.get(target);
+                if (!output) throw new SequencerError(`no output "${target}"`);
+                output.sendMessage(Buffer.from(bytes));
+            },
+            onPartType: (target, part, value) => parentPort?.postMessage({ type: 'device_part_type', target, part, value }),
+        });
+    }
+
     // Requests for the sequencer inside an instrument (see device-sequencers.js); the answer carries the request's id.
     async _sequencerRequest(msg) {
         const reply = result => parentPort?.postMessage({ type: 'device_sequencer_result', id: msg.id, ...result });
         try {
-            this._sequencers ??= new DeviceSequencers({
-                daw: this.daw, folder: path.join(__dirname, 'device_patterns'),
-                protocolOf: target => this._deviceCatalog().mapFor(target)?.sequencer,
-                send: (target, bytes) => {
-                    const output = this.outputs.get(target);
-                    if (!output) throw new SequencerError(`no output "${target}"`);
-                    output.sendMessage(Buffer.from(bytes));
-                },
-            });
-            reply({ ok: true, ...await this._sequencers.run(msg.target, msg.op, msg.args || {}) });
+            reply({ ok: true, ...await this._sequencerHub().run(msg.target, msg.op, msg.args || {}) });
         } catch (error) {
             if (!(error instanceof SequencerError)) console.error('[SEQUENCER]', error);
             reply({ ok: false, error: error.message });

@@ -52,6 +52,16 @@ export class PianoRoll {
             this.commit(clip);
             this.render();
         });
+        // The clip's own length in 16th steps; empty gives whole bars back.
+        this.steps = document.getElementById('piano-roll-steps');
+        this.steps?.addEventListener('change', () => {
+            const clip = this.clips?.find(c => c.key === this.clip.value);
+            if (!clip) return;
+            const text = this.steps.value.trim();
+            const steps = text === '' ? null : Math.round(Number(text));
+            if (steps !== null && !(steps >= 1 && steps <= 128)) { this.showSteps(clip); return; }
+            this.onEdit?.({ type: 'daw-set-clip-steps', trackIdx: clip.track, slot: clip.slot, steps });
+        });
         this.rootSelect = document.getElementById('piano-roll-root');
         this.scaleSelect = document.getElementById('piano-roll-scale');
         if (this.rootSelect && this.scaleSelect) {
@@ -101,13 +111,22 @@ export class PianoRoll {
         this.clips = [];
         state.tracks?.forEach((track, t) => track.clips?.forEach((clip, s) => {
             const notes = (clip.events || []).filter(n => n.channel === Number(this.channel.value));
-            if (notes.length || (requested?.track === t && requested?.slot === s)) this.clips.push({ key: `${t}:${s}`, track: t, slot: s, label: `Track ${t + 1} · Clip ${s + 1}`, length: clip.length, notes, all: clip.events || [] });
+            if (notes.length || (requested?.track === t && requested?.slot === s)) this.clips.push({ key: `${t}:${s}`, track: t, slot: s, label: `Track ${t + 1} · Clip ${s + 1}`, length: clip.length, steps: clip.steps ?? null, notes, all: clip.events || [] });
         }));
         this.clip.replaceChildren();
         for (const clip of this.clips) this.clip.add(new Option(clip.label, clip.key));
         if (this.clips.some(c => c.key === selected)) this.clip.value = selected;
         this.clip.disabled = !this.clips.length;
         this.render();
+    }
+
+    // The Steps field shows the clip's own length, or its length in whole bars as a hint.
+    showSteps(clip) {
+        if (!this.steps) return;
+        this.steps.disabled = !clip;
+        if (document.activeElement === this.steps) return;
+        this.steps.value = clip?.steps ? String(clip.steps) : '';
+        this.steps.placeholder = clip ? `${Math.round(clip.length * 4)} (bars)` : '';
     }
 
     selectClip(track, slot) {
@@ -131,8 +150,10 @@ export class PianoRoll {
         status.textContent = clip ? 'Click to add, drag to move, drag the right edge to resize, double-click a note to remove it' : 'No recorded notes on this channel.';
         const position = document.getElementById('piano-roll-position');
         if (position) position.textContent = 'Stopped';
+        this.showSteps(clip);
         if (!clip) return;
-        const notes = clip.notes.filter(n => Number.isFinite(n.note) && Number.isFinite(n.start) && Number.isFinite(n.dur));
+        // Notes past the end of a clip made shorter stay in it, unseen and silent, until it is made longer again.
+        const notes = clip.notes.filter(n => Number.isFinite(n.note) && Number.isFinite(n.start) && Number.isFinite(n.dur) && n.start < clip.length);
         // Room above and below the notes (at least two octaves) so new notes can be placed.
         const pitchesInUse = notes.length ? notes.map(n => n.note) : [60];
         let low = Math.max(0, Math.min(...pitchesInUse) - 4);

@@ -189,3 +189,111 @@ test('the signature of a clip without chances is what it was before chances exis
     for (const n of clip.notes) for (const v of [n.channel, n.note, n.velocity, Math.round(n.start * 1000), Math.round(n.dur * 1000)]) hash = (Math.imul(hash, 31) + (v | 0)) | 0;
     assert.equal(clipSignature(clip), hash >>> 0);
 });
+
+test('a clip can have its own length in 16th steps, kept through meter, master loop and session file', () => {
+    const daw = new DAWEngine();
+    daw.setClipNotes(0, 0, [note(60, 0), note(62, 3.5), note(64, 5)], 1);
+    assert.equal(daw.tracks[0].clips[0].length, 8);
+    assert.equal(daw.setClipSteps(0, 0, 13), true);
+    assert.equal(daw.tracks[0].clips[0].length, 3.25);
+    for (const bad of [0, 129, 2.5]) assert.equal(daw.setClipSteps(0, 0, bad), false);
+    daw.setMetronomeBeatsPerMeasure(3);
+    daw.setMasterLoopBars(2);
+    assert.equal(daw.tracks[0].clips[0].length, 3.25, 'its own length stays');
+    assert.equal(daw.tracks[1].clips[0].length, 6);
+    // A piano roll edit keeps it; a write with bars gives whole bars back.
+    daw.setClipNotes(0, 0, [note(60, 0)], 1, undefined, 3.25);
+    assert.equal(daw.getState().tracks[0].clips[0].steps, 13);
+    const other = new DAWEngine();
+    other.loadData(JSON.parse(JSON.stringify(daw.toData())));
+    assert.deepEqual([other.tracks[0].clips[0].steps, other.tracks[0].clips[0].length], [13, 3.25]);
+    daw.setClipNotes(0, 0, [note(60, 0)], 1, 1);
+    assert.equal(daw.tracks[0].clips[0].steps, undefined);
+    daw.setClipNotes(0, 1, [note(60, 0)], 1, undefined, 0, 5);
+    assert.equal(daw.tracks[0].clips[1].length, 1.25);
+    assert.equal(daw.setClipSteps(0, 1, null), true);
+    assert.equal(daw.tracks[0].clips[1].length, 3);
+});
+
+test('a clip of 13 steps becomes a pattern of 13 steps; notes past its end stay out', async t => {
+    const { synth, daw, run } = setup(t);
+    daw.setClipNotes(1, 0, [note(48, 0), note(50, 3), note(52, 3.5)], 8);
+    daw.setClipSteps(1, 0, 13);
+    const { written } = await run('send_tracks', { tracks: [1] });
+    assert.deepEqual(written, [{ track: 8, pattern: 1, steps: 13, notes: 2, dropped: 1 }]);
+    assert.deepEqual(synth.get('48 87 22'), [0, 13]);
+    const read = await run('read', { track: 8 });
+    assert.equal(read.patterns[0].beats, 3.25);
+});
+
+test('a drum track becomes a synth track and back: its patterns are kept first, and the DAW no longer counts on them', async t => {
+    const types = [];
+    const { synth, daw, sequencers, run } = setup(t);
+    sequencers.onPartType = (port, part, value) => types.push([part, value]);
+    daw.setClipNotes(0, 0, [note(36, 0, 0.25)], 6);
+    await run('send_tracks', { tracks: [0] });
+    assert.ok(daw.tracks[0].onDevice);
+    assert.deepEqual(await run('part_types', { parts: [6, 7, 8] }), { types: { 6: 1, 7: 1, 8: 2 } });
+    const changed = await run('set_part_type', { part: 6, value: 2 });
+    assert.equal(changed.value, 2);
+    assert.ok(changed.backup);
+    assert.equal(synth.get('1 21 60')[0], 2);
+    assert.deepEqual(synth.patterns[5][0], []);
+    assert.equal(daw.tracks[0].onDevice, null);
+    assert.deepEqual(types, [[6, 2]]);
+    assert.deepEqual(await run('set_part_type', { part: 6, value: 2 }), { part: 6, value: 2, backup: null });   // nothing to do
+    await run('set_part_type', { part: 6, value: 1 });
+    assert.equal(synth.get('1 21 60')[0], 1);
+    // The copy brings the drum pattern back.
+    await run('restore', { backup: changed.backup });
+    assert.equal(synth.patterns[5][0].length, 1);
+});
+
+test('the instrument refuses a new type while it plays; a change on its panel is heard', async t => {
+    const types = [];
+    const { synth, sequencers, run } = setup(t);
+    sequencers.onPartType = (port, part, value) => types.push([port, part, value]);
+    synth.mem.set('1 16 32', [1]);
+    await assert.rejects(run('set_part_type', { part: 2, value: 2 }), /running/);
+    synth.mem.set('1 16 32', [0]);
+    synth.refuseType = 4;   // in mixer or song mode
+    await assert.rejects(run('set_part_type', { part: 2, value: 2 }), /mixer or song mode/);
+    assert.equal(synth.get('1 17 60')[0], 1);
+    sequencers.receive(PORT, [0xf0, 0x43, 0x10, 0x7f, 0x1c, 0x0c, 1, 0x13, 0x3c, 2, 0xf7]);
+    assert.deepEqual(types, [[PORT, 4, 2]]);
+});
+
+test('a track that can change its type offers the presets of its type, in list_devices and select_preset', async () => {
+    const { registerDevices, setPartTypes, fixedPart } = await import('../frontend/js/synth-catalog.js');
+    const catalog = new DeviceCatalog(DEVICES);
+    registerDevices(catalog.devices());
+    const file = catalog.exportDevice('yamaha_seqtrak');
+    assert.deepEqual(file.parts[0].types.map(t => [t.name, t.value]), [['Drum', 1], ['Synth', 2]]);
+    assert.equal(file.parts[7].types, undefined);
+    assert.throws(() => readDeviceConfig({ ...file, map: { ...file.map, sequencer: undefined } }), /track types need/);
+    assert.throws(() => readDeviceConfig({ ...file, parts: [{ name: 'Kick', presets: [1, 2], types: [{ name: 'Drum', value: 1, presets: [1, 2] }] }] }), /parts must be/);
+    assert.deepEqual(fixedPart(PORT, 2).presets, [1, 855]);   // type not known yet: the file's
+    setPartTypes(PORT, { 2: 'Synth' });
+    assert.deepEqual([fixedPart(PORT, 2).presets, fixedPart(PORT, 2).type], [[856, 1932], 'Synth']);
+    const changes = [];
+    const server = createMcpServer({
+        catalog, getOutputs: () => [{ id: PORT, name: PORT }], getChannel: (name, part) => part || 1,
+        getParts: () => [{ part: 2, channel: 2, track: 'Snare' }, { part: 8, channel: 8, track: 'Synth 1' }],
+        getDawState: () => ({ tracks: [] }), presetName: () => null, selectPreset: () => {}, waitPresetName: async () => null,
+        changePartType: async (...args) => { changes.push(args); return { ok: true, part: 2, type: 'Drum', backup: 'b1', preset: 1 }; },
+    });
+    const call = async (name, args) => {
+        const { result } = (await server.handlePost({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })).body;
+        return result.isError ? result.content[0].text : JSON.parse(result.content[0].text);
+    };
+    const listed = await call('list_devices', {});
+    const snare = listed.find(d => d.part === 2), synth1 = listed.find(d => d.part === 8);
+    assert.deepEqual([snare.trackType, snare.trackTypes, snare.presetRange], ['Synth', ['Drum', 'Synth'], [856, 1932]]);
+    assert.equal(synth1.trackTypes, undefined);
+    assert.match(await call('select_preset', { device: 'SEQTRAK part 2', preset: 5 }), /plays presets 856-1932 only/);
+    assert.match(await call('device_sequencer', { device: 'SEQTRAK part 2', action: 'set_track_type', track_type: 'Kit' }), /one of Drum, Synth/);
+    assert.match(await call('device_sequencer', { device: 'SEQTRAK part 8', action: 'set_track_type', track_type: 'Drum' }), /cannot change its type/);
+    assert.deepEqual(await call('device_sequencer', { device: 'SEQTRAK part 2', action: 'set_track_type', track_type: 'Drum' }), { device: PORT, track: 2, part: 2, type: 'Drum', backup: 'b1', preset: 1 });
+    assert.deepEqual(changes, [[PORT, 2, 'Drum']]);
+    setPartTypes(PORT, { 2: null });
+});

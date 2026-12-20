@@ -67,7 +67,7 @@ them. Leave out what is not known.
 | `id` | 1-48 lowercase letters, digits, `-` and `_`; made from the name when missing. A file with the same id replaces the earlier import. |
 | `name` | Shown in the list; default: manufacturer and model. |
 | `match` | Parts of the MIDI **port name** (upper and lower case are equal, at least 3 characters). The first import that fits a port is used. May be missing when the file is imported for a port (*Import* at the device, `device` in MCP). |
-| `parts` | Multitimbral instruments: a number 2-16 (the user adds parts and sets their channels), or a list of fixed tracks `{ "name": "Kick", "presets": [1, 200] }` where track N is on MIDI channel N. `presets` is the range its engine plays, `null` when its sound is not chosen by preset. |
+| `parts` | Multitimbral instruments: a number 2-16 (the user adds parts and sets their channels), or a list of fixed tracks `{ "name": "Kick", "presets": [1, 200] }` where track N is on MIDI channel N. `presets` is the range its engine plays, `null` when its sound is not chosen by preset. A track that can change its engine lists `types`: `[{ "name": "Drum", "value": 1, "presets": [1, 855] }, { "name": "Synth", "value": 2, "presets": [856, 1932] }]` (2-8 types, `value` is what the instrument's protocol sends); its header then has a type switch, and it offers the presets of the type it has. Needs `sequencer` in the map, the protocol that reads and changes the type. |
 | `savedSounds` | `true` for an instrument without presets of its own: the user saves the controls' values under a name instead. |
 | `map` | The control map (below), required. |
 | `presets` | Preset number, counted from 1 across all banks, to `{ name, group, description, tags }`; only `name` is required. |

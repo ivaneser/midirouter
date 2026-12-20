@@ -2,7 +2,7 @@
 import { attachMidiKnob } from './midi-knob.js?v=26';
 import { planWidgets, createXYPad, createAdsrGraph } from './synth-widgets.js?v=5';
 import { planNrpnWidgets, createNrpnWidget } from './nrpn-widgets.js?v=24';
-import { planUniversal, createUniversalWidget, createBars, isSlider } from './universal-widgets.js?v=9';
+import { planUniversal, createUniversalWidget, createBars, isSlider } from './universal-widgets.js?v=10';
 import { connectedDevices, uniquePorts } from './connected-devices.js';
 import { groupSynthControls } from './synth-layout.js?v=24';
 import { buildStages } from './synth-stages.js?v=4';
@@ -22,7 +22,9 @@ import {
     deviceOfPort,
     registerDevices,
     registeredDevices,
-} from './synth-catalog.js?v=35';
+    partTypesOf,
+    setPartTypes,
+} from './synth-catalog.js?v=36';
 import { configButtons } from './device-config-ui.js?v=4';
 
 // CC knob position (0-127) for a raw 14-bit NRPN value: the parameter's value (min + raw / scale, or raw
@@ -394,6 +396,62 @@ export class DeviceManager {
         for (const key of followed) this.followPresets.delete(key);
     }
 
+    // DRUM / SYNTH switch of a track that can change its type (the first seven tracks of the SEQTRAK). The instrument deletes
+    // the track's patterns and loads another sound, so it asks first; the router keeps a copy of the patterns.
+    _partTypeSwitch(dev, part, trackName) {
+        const select = document.createElement('select');
+        select.className = 'device-part-type';
+        select.dataset.target = dev.id;
+        select.dataset.part = String(part);
+        select.setAttribute('aria-label', `${dev.displayName} ${trackName} track type`);
+        select.title = 'Track type: the presets offered follow it. Changing it deletes this track\'s patterns on the instrument (the router keeps a copy) and loads a new sound';
+        const option = (text, value) => Object.assign(document.createElement('option'), { textContent: text, value });
+        const unknown = option('…', '');
+        unknown.disabled = true;
+        select.append(unknown, ...fixedTracks(deviceOfPort(dev.name)?.id)[part - 1].types.map(t => option(t.name, t.name)));
+        select.value = partTypesOf(dev.id)[part] ?? '';
+        select.addEventListener('change', () => {
+            const wanted = select.value, before = partTypesOf(dev.id)[part] ?? '';
+            select.value = before;
+            if (window.app?.ws?.readyState !== WebSocket.OPEN) { window.app?.log?.('Connect to the router to change the track type.'); return; }
+            if (!confirm(`Make ${trackName} a ${wanted} track?\n\nThe instrument deletes the patterns of this track (the router keeps a copy) and loads a ${wanted} sound.`)) return;
+            select.disabled = true;
+            window.app.ws.send(JSON.stringify({ type: 'device-part-type', target: dev.id, part, partType: wanted }));
+        });
+        return select;
+    }
+
+    // The router read or changed the type of tracks: the switches show it and each track offers the presets of its type.
+    updatePartTypes({ port, types }) {
+        setPartTypes(port, types || {});
+        document.querySelectorAll('.device-part-type').forEach(select => {
+            if (select.dataset.target !== port) return;
+            select.value = types?.[select.dataset.part] ?? '';
+            select.disabled = false;
+        });
+        document.querySelectorAll('.device-program-name, .device-program-group').forEach(select => {
+            const dev = this.outputs.find(d => d.id === port);
+            const part = select.dataset.part ?? select.closest('.device-part')?.querySelector('.device-part-type')?.dataset.part;
+            if (!dev || !part || select.closest('.device-part')?.querySelector('.device-part-type')?.dataset.target !== port) return;
+            const range = fixedPart(dev.name, part)?.presets;
+            if (String(select._range) === String(range)) return;
+            select._range = range;
+            delete select.dataset.filled;
+            select._signature = null;
+            if (select.classList.contains('device-program-group')) { select.dataset.group = ''; try { localStorage.removeItem(`preset-group:${this.unitKey(dev, Number(part))}`); } catch { /* storage unavailable */ } }
+            else select.dataset.group = '';
+        });
+        this.refreshPresetLabels();
+    }
+
+    partTypeResult(msg) {
+        if (msg.ok) return;
+        window.app?.log?.(`Track type not changed: ${msg.error}`);
+        document.querySelectorAll('.device-part-type').forEach(select => {
+            if (select.dataset.target === msg.target && select.dataset.part === String(msg.part)) select.disabled = false;
+        });
+    }
+
     refreshPresetLabels() {
         this._followPresets();
         document.querySelectorAll?.('.device-program-group').forEach(select => {
@@ -640,6 +698,7 @@ export class DeviceManager {
             partName.setAttribute('aria-expanded', 'false');
             partName.addEventListener('click', () => this._toggleDevicePanel(dev, card, partName, part));
             card.appendChild(partName);
+            if (fixed?.[part - 1].types) card.appendChild(this._partTypeSwitch(dev, part, trackName));
             this._appendHeaderKnobs(card, dev, part, partName.textContent);
             this._appendUnitControls(card, dev, part);
             const remove = document.createElement('button');
@@ -899,7 +958,7 @@ export class DeviceManager {
                 button.setAttribute('aria-label', `${label}: ${description}`);
                 button.addEventListener('click', () => {
                     if (window.app?.ws?.readyState !== WebSocket.OPEN) return;
-                    const list = this.programsInGroup(baseKey, presetLabel.dataset.group, undefined, presetLabel.dataset.favorites === '1', track?.presets);
+                    const list = this.programsInGroup(baseKey, presetLabel.dataset.group, undefined, presetLabel.dataset.favorites === '1', presetLabel._range);
                     const current = this.programs.get(programKey()) ?? 0;
                     const next = (step > 0 ? list.find(index => index > current) : [...list].reverse().find(index => index < current)) ?? (step > 0 ? list.at(-1) : list[0]);
                     if (next != null) selectProgram(next);

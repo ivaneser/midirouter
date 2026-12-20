@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { clipSignature, filledClips } from './daw.js';
-import { SequencerError, SequencerLink, SEQUENCERS, clipProblem, enableReplies, notesOf, readPatterns, restorePatterns, status, writePatterns, TRACKS } from './device-sequencer.js';
+import { SequencerError, SequencerLink, SEQUENCERS, PATTERNS, clipProblem, enableReplies, notesOf, partType, readPatterns, restorePatterns, setPartType, status, writePatterns, TRACKS } from './device-sequencer.js';
 
 const KEEP_COPIES = 30;
 const folderName = target => target.split(':')[0].replace(/[^\w-]+/g, '_') || 'device';
@@ -9,20 +9,28 @@ const folderName = target => target.split(':')[0].replace(/[^\w-]+/g, '_') || 'd
 // The sequencers of the connected instruments, one request at a time for each. Before anything is written, what was
 // there goes to `folder`/<instrument>/<time>.json.
 export class DeviceSequencers {
-    constructor({ daw, folder, protocolOf, send, link }) {
-        Object.assign(this, { daw, folder, protocolOf, send, linkOptions: link });
+    constructor({ daw, folder, protocolOf, send, link, onPartType = () => {} }) {
+        Object.assign(this, { daw, folder, protocolOf, send, linkOptions: link, onPartType });
         this.links = new Map();
         this.busy = new Set();
     }
 
-    // Ports have the same name for input and output. True when the message was an answer.
-    receive(port, bytes) { return this.links.get(port)?.receive(bytes) ?? false; }
+    // Ports have the same name for input and output. True when the message was an answer. The instrument also tells, unasked,
+    // of a track type changed on its own panel (01 1t 3C): reported, and left to the other listeners.
+    receive(port, bytes) {
+        if (this.links.get(port)?.receive(bytes)) return true;
+        if (bytes.length === 11 && bytes[2] === 0x10 && bytes[6] === 1 && (bytes[7] & 0xf0) === 0x10 && bytes[8] === 0x3c && SEQUENCERS.includes(this.protocolOf(port))) {
+            this.onPartType(port, (bytes[7] & 15) + 1, bytes[9]);
+        }
+        return false;
+    }
 
     async run(target, op, args) {
         if (!SEQUENCERS.includes(this.protocolOf(target))) throw new SequencerError(`"${target}" has no sequencer the router can write to`);
         if (op === 'play' || op === 'stop') { this.send(target, [op === 'play' ? 0xfa : 0xfc]); return {}; }
         const action = { status: () => status(link), enable_replies: () => enableReplies(link), read: () => this._read(link, args), write: () => this._write(target, link, args),
-            send_tracks: () => this._sendTracks(target, link, args), restore: () => this._restore(target, link, args) }[op];
+            send_tracks: () => this._sendTracks(target, link, args), restore: () => this._restore(target, link, args),
+            part_types: () => this._partTypes(link, args), set_part_type: () => this._setPartType(target, link, args) }[op];
         if (!action) throw new SequencerError(`unknown action "${op}"`);
         if (this.busy.has(target)) throw new SequencerError('the instrument is still busy with the previous request');
         let link = this.links.get(target);
@@ -83,6 +91,26 @@ export class DeviceSequencers {
         // What the instrument plays now is not the router's clips any more.
         for (const { track } of content.tracks) this.daw.tracks.forEach((t, i) => { if (t.onDevice && t.channel === track + 1) this.daw.setOnDevice(i, null); });
         return { restored: name, tracks: content.tracks.map(t => ({ track: t.track + 1, patterns: t.patterns.map(p => p.pattern + 1) })) };
+    }
+
+    async _partTypes(link, { parts }) {
+        const types = {};
+        for (const part of parts) types[part] = await partType(link, part - 1);
+        return { types };
+    }
+
+    // Changes the type of a track (1-based). Its patterns are lost on the instrument: a copy of all six is kept first.
+    async _setPartType(target, link, { part, value }) {
+        if (!Number.isInteger(part) || part < 1 || part > TRACKS) throw new SequencerError(`there is no track ${part}`);
+        const before = await partType(link, part - 1);
+        if (before === value) return { part, value, backup: null };   // not `type`: that names the worker's message
+        const content = { project: (await status(link)).project - 1, allPatterns: await link.byte([0x30, 0x40, 0x79]), tempo: null, tracks: [{ track: part - 1, ...(await readPatterns(link, part - 1, [...Array(PATTERNS).keys()])) }] };
+        const backup = this._keep(target, content);
+        await setPartType(link, part - 1, value);
+        // The patterns the router wrote there are gone.
+        this.daw.tracks.forEach((t, i) => { if (t.onDevice && t.channel === part) this.daw.setOnDevice(i, null); });
+        this.onPartType(target, part, value);
+        return { part, value, backup };
     }
 
     _copies(target) {

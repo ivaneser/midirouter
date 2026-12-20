@@ -126,10 +126,14 @@ export function readDeviceConfig(input, { port } = {}) {
     let parts = config.parts;
     if (parts !== undefined && !inRange(parts, 2, 16)) {
         const range = r => r === undefined || r === null || (Array.isArray(r) && r.length === 2 && inRange(r[0], 1, MAX_PRESETS) && inRange(r[1], r[0], MAX_PRESETS));
-        if (!Array.isArray(parts) || !parts.length || parts.length > 16 || !parts.every(p => isText(typeof p === 'string' ? p : p?.name, 40) && range(p?.presets))) {
-            problems.push('parts must be a number 2-16 (parts the user adds) or a list of 1-16 fixed tracks { name, presets: [first, last] or null }');
+        const types = t => t === undefined || (Array.isArray(t) && t.length >= 2 && t.length <= 8 && t.every(x => isText(x?.name, 20) && inRange(x?.value, 0, 127) && range(x.presets))
+            && new Set(t.map(x => x.name)).size === t.length);
+        if (!Array.isArray(parts) || !parts.length || parts.length > 16 || !parts.every(p => isText(typeof p === 'string' ? p : p?.name, 40) && range(p?.presets) && types(p?.types))) {
+            problems.push('parts must be a number 2-16 (parts the user adds) or a list of 1-16 fixed tracks { name, presets: [first, last] or null, types?: [{ name, value, presets }, ...] }');
             parts = undefined;
-        } else parts = parts.map(p => typeof p === 'string' ? { name: p } : { name: p.name, ...(p.presets === undefined ? {} : { presets: p.presets }) });
+        } else parts = parts.map(p => typeof p === 'string' ? { name: p } : { name: p.name, ...(p.presets === undefined ? {} : { presets: p.presets }),
+            ...(p.types ? { types: p.types.map(({ name, value, presets }) => ({ name, value, presets })) } : {}) });
+        if (parts?.some(p => p.types) && !config.map?.sequencer && !config.sequencer) problems.push('track types need the protocol that switches them: sequencer');
     }
 
     // Controls: `controls`, or sections in controls_<name> lists.

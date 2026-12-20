@@ -23,7 +23,7 @@ import { serveWebRtcOffer } from './audio-webrtc.js';
 import { createUpstream } from './mcp-upstream.js';
 import { SystemStats } from './system-stats.js';
 import { deviceChannelKey } from './frontend/js/device-channels.js';
-import { deviceOfPort, fixedPart, fixedTracks } from './frontend/js/synth-catalog.js';
+import { deviceOfPort, fixedPart, fixedTracks, partTypesOf, setPartTypes } from './frontend/js/synth-catalog.js';
 import { PresetStore } from './preset-store.js';
 import { UserPresetStore } from './user-presets.js';
 
@@ -125,6 +125,9 @@ class MIDIRouterWorker {
                 this.presetNames.set(`${deviceChannelKey(msg.target)}:${msg.channel}:${msg.program}`, msg.name);
                 this.events.emit('preset-name', msg);
                 this._broadcast(msg);
+                break;
+            case 'device_part_type':
+                this.partTypeRead?.(msg.target, { [msg.part]: msg.value });
                 break;
             case 'device_sequencer_result':
                 this.events.emit('device-sequencer', msg);
@@ -438,12 +441,55 @@ function storePatch(target, channel, index) {
     if (values) router.worker?.postMessage({ type: 'remember_nrpn_patch', target, channel, values });
 }
 const portNames = () => router.getPorts().outputs.map(o => o.name);
+
+// Tracks that can change their type (a drum track of the SEQTRAK becoming a synth track): the router reads the type of each
+// when the instrument is connected, hears changes made on its panel, and every page learns them (the presets offered follow).
+const switchableParts = name => (fixedTracks(deviceOfPort(name)?.id) ?? []).flatMap((track, i) => (track.types ? [i + 1] : []));
+const partTypeMessage = port => ({ type: 'device-part-types', port, types: partTypesOf(port) });
+router.partTypeRead = (port, values) => {
+    const tracks = fixedTracks(deviceOfPort(port)?.id) ?? [];
+    const names = Object.fromEntries(Object.entries(values).map(([part, value]) => [part, tracks[part - 1]?.types?.find(t => t.value === value)?.name ?? null]));
+    setPartTypes(port, names);
+    router._broadcast(partTypeMessage(port));
+};
+const typesAsked = new Set();
+function readPartTypes() {
+    const ports = portNames();
+    for (const port of [...typesAsked]) if (!ports.includes(port)) typesAsked.delete(port);
+    for (const port of ports) {
+        const parts = switchableParts(port);
+        if (!parts.length || typesAsked.has(port)) continue;
+        typesAsked.add(port);
+        // The worker opens a new port only after this message: give it a moment.
+        setTimeout(() => router.sequencer(port, 'part_types', { parts }).then(result => {
+            if (result.ok) router.partTypeRead(port, result.types);
+            else { typesAsked.delete(port); console.log(`[DEVICES] Track types of ${port} unknown: ${result.error}`); }
+        }), 2000);
+    }
+}
+// Change a track's type: the instrument loses its patterns there (a copy is kept) and gets the first preset of the new type.
+async function changePartType(port, part, name) {
+    const type = fixedPart(port, part)?.types?.find(t => t.name === name);
+    if (!type) return { ok: false, error: `track ${part} of "${port}" cannot become "${name}"` };
+    const result = await router.sequencer(port, 'set_part_type', { part, value: type.value });
+    if (!result.ok) return result;
+    router.partTypeRead(port, { [part]: type.value });
+    if (type.presets) selectPresetOn(port, part, type.presets[0] - 1);
+    const { value, ...rest } = result;
+    return { ...rest, type: name, preset: type.presets?.[0] ?? null };
+}
+function selectPresetOn(target, channel, index) {
+    router.presetNames.delete(`${deviceChannelKey(target)}:${channel}:${index}`);
+    router.worker?.postMessage({ type: 'select_preset', target, channel, index });
+    storePatch(target, channel, index);
+}
 // An instrument that is connected for the first time gets its configuration from the library.
 router.portsChanged = () => {
     const before = deviceCatalog.devices();
     const imported = deviceCatalog.importLibrary(libraryFolder(), portNames());
     if (imported.length) console.log(`[DEVICES] Imported from the library: ${imported.join(', ')}`);
     if (deviceCatalog.devices() !== before) reloadDevices();
+    readPartTypes();
 };
 // A device was imported or removed: the MIDI worker and every open page read the list again.
 function devicesChanged(result) {
@@ -503,11 +549,8 @@ const mcp = createMcpServer({
     }),
     sequencer: (target, op, args) => router.sequencer(target, op, args),
     noteControl: (target, channel, cc, value) => router.noteControl(target, channel, cc, value),
-    selectPreset: (target, channel, index) => {
-        router.presetNames.delete(`${deviceChannelKey(target)}:${channel}:${index}`);
-        router.worker?.postMessage({ type: 'select_preset', target, channel, index });
-        storePatch(target, channel, index);
-    },
+    selectPreset: selectPresetOn,
+    changePartType,
     presetName: (target, channel, program) => router.presetNames.get(`${deviceChannelKey(target)}:${channel}:${program}`) ?? null,
     waitPresetName: (target, channel, program, ms) => new Promise(resolve => {
         const key = `${deviceChannelKey(target)}:${channel}:${program}`;
@@ -677,6 +720,7 @@ function startServer() {
         ws.send(JSON.stringify({ type: 'audio-filter', level: audioSettings.filter }));
         ws.send(JSON.stringify({ type: 'device-configs', devices: deviceCatalog.devices() }));
         for (const message of deviceLists()) ws.send(JSON.stringify(message));
+        for (const port of portNames()) if (switchableParts(port).length) ws.send(JSON.stringify(partTypeMessage(port)));
         ws.send(JSON.stringify({ type: 'audio-quality', quality: audioSettings.quality }));
         ws.send(JSON.stringify({ type: 'audio-packing', packing: audioSettings.packing }));
         ws.send(JSON.stringify({ type: 'devices', ...router.getPorts() }));
@@ -855,6 +899,19 @@ function startServer() {
                             router.sequencer(message.target, message.op, message.args)
                                 .then(result => ws.send(JSON.stringify({ type: 'device-sequencer-result', op: message.op, target: message.target, args: message.args, ...result })))
                                 .catch(error => console.error('[SEQUENCER]', error.message));
+                        }
+                        break;
+                    case 'device-part-type':
+                        // From the type switch of a track header: only the page that asked gets the answer, every page the new type.
+                        if (typeof message.target === 'string' && Number.isInteger(message.part) && typeof message.partType === 'string') {
+                            changePartType(message.target, message.part, message.partType)
+                                .then(result => ws.send(JSON.stringify({ type: 'device-part-type-result', target: message.target, part: message.part, ...result })))
+                                .catch(error => console.error('[SEQUENCER]', error.message));
+                        }
+                        break;
+                    case 'daw-set-clip-steps':
+                        if (Number.isInteger(message.trackIdx) && Number.isInteger(message.slot) && (message.steps === null || Number.isInteger(message.steps))) {
+                            router.worker.postMessage({ type: 'daw_set_clip_steps', trackIdx: message.trackIdx, slot: message.slot, steps: message.steps });
                         }
                         break;
                     case 'daw-track-from-device':

@@ -56,6 +56,11 @@ export class VirtualSeqtrak {
             sort(list);
         } else if (h === 0x72 || h === 0x22) { const e = d.slice(); if (this.corrupt) e[4] = 1; const list = this.events((h === 0x72 ? 7 : 0) + (m >> 4)); list.push(e); sort(list); }
         else if (h === 1 && l === 0x37) this.patterns[m & 15][d[0]] = [];
+        else if (h === 1 && m === 0x33 && l === 0) {   // a drum track becomes DRUM 1 / SYNTH 2 / DRUMKIT 3: its patterns are gone
+            const [t, type] = d, refused = this.mem.get('1 16 32')[0] === 1 ? 2 : this.refuseType ?? 0;
+            if (!refused && t < 7 && type >= 1 && type <= 3) { this.mem.set(`1 ${0x10 | t} 60`, [type]); this.patterns[t] = Array.from({ length: 6 }, () => []); }
+            this.reply([0xf0, 0x43, 0x10, 0x7f, 0x1c, 0x0c, 1, 0x33, 1, t, refused, 0xf7]);
+        }
         else if (h === 0x30 && l === 0x0f) { const limit = this.mem.get('48 64 121')[0] ? 5 : 2; this.mem.set(`${h} ${m} ${l}`, [Math.min(limit, d[0])]); }
         else { if (h === 0 && l === 0x10) this.replies = d[0] === 1; this.mem.set(`${h} ${m} ${l}`, d.slice()); }
     }

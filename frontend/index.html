@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#101418">
     <meta name="color-scheme" content="dark">
     <title>MIDI Router · Session</title>
-    <link rel="stylesheet" href="/css/style.css?v=117">
+    <link rel="stylesheet" href="/css/style.css?v=118">
 </head>
 <body>
     <div id="app">
@@ -78,6 +78,7 @@
                     <label>Clip <select id="piano-roll-clip" aria-label="Piano roll clip"></select></label>
                     <label>Scale <select id="piano-roll-scale" aria-label="Scale"></select></label>
                     <label>Root <select id="piano-roll-root" aria-label="Scale root note"></select></label>
+                    <label title="Length of this clip in 16th steps (1-128), as a pattern of an instrument's own sequencer. Empty: whole bars">Steps <input type="number" id="piano-roll-steps" min="1" max="128" step="1" inputmode="numeric" aria-label="Clip length in 16th steps" disabled></label>
                     <label title="How often the selected note plays on each pass">Chance <select id="piano-roll-chance" aria-label="Chance of the selected note" disabled></select></label>
                     <label>Zoom <button type="button" id="piano-roll-zoom-out" aria-label="Zoom out" title="Zoom out">&minus;</button><button type="button" id="piano-roll-zoom-in" aria-label="Zoom in" title="Zoom in">+</button></label>
                     <label><input type="checkbox" id="piano-roll-follow" checked> Follow playhead</label>
@@ -339,6 +340,6 @@
         <span data-stat="disk" title="Disk used"></span>
     </footer>
 
-    <script type="module" src="/js/app.js?v=121"></script>
+    <script type="module" src="/js/app.js?v=122"></script>
 </body>
 </html>

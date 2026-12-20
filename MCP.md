@@ -25,7 +25,8 @@ Requests with a foreign `Origin` header are rejected.
 | `set_device_channel` | Same per-device channel as the UI selector |
 | `play_notes` | Timed notes; captured by an armed DAW recording |
 | `daw_*` | State, tempo, record mode, transport, pads, sessions (list/save/load/delete) |
-| `daw_reset`, `daw_set_layout`, `daw_set_clip`, `daw_clear_clip`, `daw_stop_clip`, `daw_track` | Build a session without recording: reset, size the grid, write clips from note lists, mute/solo/arm |
+| `daw_reset`, `daw_set_layout`, `daw_set_clip`, `daw_clear_clip`, `daw_stop_clip`, `daw_track` | Build a session without recording: reset, size the grid, write clips from note lists (a note may carry `probability` in percent; a clip may be `steps` 16ths long, 1-128, instead of whole bars), mute/solo/arm |
+| `device_sequencer` `set_track_type` | Make a track that can change its type (`trackTypes` in `list_devices`; SEQTRAK tracks 1-7: Drum or Synth) the other type. The instrument deletes that track's patterns (a copy is kept for `restore`) and the first preset of the type is chosen; `presetRange` follows the type |
 | `daw_set_loop_bars`, `daw_set_clock`, `daw_set_metronome`, `daw_set_quantize` | Master loop length, clock source (internal/external) and clock output, metronome, quantize grid |
 | `daw_create_session` | One call: sounds per synth and channel, tracks with melodies, saved under a name (replaces the current session) |
 | `daw_set_track_channel` | The MIDI channel a track plays on (also for an empty track); the sound is set per synth and channel with `select_preset` |

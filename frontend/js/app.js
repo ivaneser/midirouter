@@ -1,9 +1,9 @@
 /* === MIDI Router — auto-connect all to all === */
 
-import { DeviceManager } from './device-manager.js?v=125';
-import { DAWUI } from './daw-ui.js?v=71';
+import { DeviceManager } from './device-manager.js?v=126';
+import { DAWUI } from './daw-ui.js?v=72';
 import { ConfigEditor } from './config-editor.js';
-import { PianoRoll } from './piano-roll.js?v=59';
+import { PianoRoll } from './piano-roll.js?v=60';
 import { AudioListener, sliderToGain } from './audio-listener.js?v=15';
 import { attachMidiKnob } from './midi-knob.js?v=26';
 import { MidiKeyboard } from './midi-keyboard.js?v=55';
@@ -312,6 +312,12 @@ function handleMessage(msg) {
             break;
         case 'device-channel-error':
             log('Could not save MIDI channel: ' + msg.message);
+            break;
+        case 'device-part-types':
+            deviceManager.updatePartTypes(msg);
+            break;
+        case 'device-part-type-result':
+            deviceManager.partTypeResult(msg);
             break;
         case 'device-configs':
             deviceManager.setDeviceConfigs(msg.devices || []);

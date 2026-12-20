@@ -25,9 +25,19 @@ export const fixedTracks = id => { const parts = deviceById(id)?.parts; return A
 /** How many parts a multitimbral instrument has, 0 for the others. */
 export const partCount = id => { const parts = deviceById(id)?.parts; return Array.isArray(parts) ? parts.length : parts ?? 0; };
 
-/** The fixed track a part is ({ name, presets }), or undefined for parts the user adds and names by number. */
+// The type each switchable track of a connected instrument has now (port name -> { part: type name }), as the router last read it.
+const partTypes = new Map();
+export function setPartTypes(portName, types) {
+    partTypes.set(String(portName), { ...partTypes.get(String(portName)), ...types });
+}
+export const partTypesOf = portName => partTypes.get(String(portName)) ?? {};
+
+/** The fixed track a part is ({ name, presets, types?, type? }), or undefined for parts the user adds and names by number.
+ * A track that can change its type plays the presets of the type it has now (`type`); unknown, those of the file. */
 export function fixedPart(portName, part) {
-    return fixedTracks(deviceOfPort(portName)?.id)?.[Number(part) - 1];
+    const track = fixedTracks(deviceOfPort(portName)?.id)?.[Number(part) - 1];
+    const type = track?.types?.find(t => t.name === partTypesOf(portName)[Number(part)]);
+    return type ? { ...track, presets: type.presets, type: type.name } : track;
 }
 
 /** The controls one part has: a control may list the `parts` (tracks) it exists on. */

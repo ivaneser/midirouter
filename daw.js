@@ -54,6 +54,9 @@ function loopBridgedNotes(notes, loopBeats, tolerance = 0.06) {
 }
 
 export const MAX_SONG_STEPS = 64;
+// A clip may have its own length in 16th steps instead of whole bars (an instrument's pattern holds 1-128).
+export const MAX_CLIP_STEPS = 128;
+const hasSteps = clip => Number.isInteger(clip.steps);
 
 // A cheap fingerprint of a clip's notes and length: it changes when the clip does, so the note events are
 // sent to the pages only then and not with every state message.
@@ -313,7 +316,7 @@ class DAWEngine {
             this.loopLenBeats = bars * this._metronomeBeatsPerMeasure;
             for (const track of this.tracks) {
                 for (const clip of track.clips) {
-                    clip.length = this.loopLenBeats;
+                    if (!hasSteps(clip)) clip.length = this.loopLenBeats;
                 }
             }
         }
@@ -560,6 +563,7 @@ class DAWEngine {
         for (const track of this.tracks) {
             for (const clip of track.clips) {
                 clip.notes = [];
+                delete clip.steps;
                 clip.length = resetLength;
             }
         }
@@ -598,14 +602,31 @@ class DAWEngine {
         }
         if (this.clipState[trackIdx] === slot) this.clipState[trackIdx] = -1;
         clip.notes = [];
+        delete clip.steps;
         clip.length = this._snapToBars(0);
+        return true;
+    }
+
+    // The clip's own length in 16th steps (1-MAX_CLIP_STEPS), or null for whole bars again. Notes past the end stay in
+    // the clip and are left out while it plays. False when the clip or the value is not valid.
+    setClipSteps(trackIdx, slot, steps) {
+        const clip = this.tracks[trackIdx]?.clips[slot];
+        if (!clip) return false;
+        if (steps == null) {
+            delete clip.steps;
+            clip.length = this._snapToBars(clip.notes.reduce((max, n) => Math.max(max, n.start + n.dur), 0));
+            return true;
+        }
+        if (!Number.isInteger(steps) || steps < 1 || steps > MAX_CLIP_STEPS) return false;
+        clip.steps = steps;
+        clip.length = steps / 4;
         return true;
     }
 
     // Fill a clip with authored notes ({note, start, dur, velocity} in beats). The track takes
     // `channel` (as a first recorded note would assign it) and the clip length is rounded up to
     // whole bars, at least `bars` when given. Returns the clip, or null when it does not exist.
-    setClipNotes(trackIdx, slot, notes, channel, bars, minLength = 0) {
+    setClipNotes(trackIdx, slot, notes, channel, bars, minLength = 0, steps = null) {
         const track = this.tracks[trackIdx];
         const clip = track?.clips[slot];
         if (!clip) return null;
@@ -616,7 +637,9 @@ class DAWEngine {
         const end = clip.notes.reduce((max, n) => Math.max(max, n.start + n.dur), 0);
         const bar = Math.max(1, this._metronomeBeatsPerMeasure);
         const wanted = Number.isInteger(bars) ? bars * bar : (this.masterLoopBars != null ? this.loopLenBeats : 0);
-        clip.length = Math.max(this._snapToBars(end), wanted, minLength);
+        if (Number.isInteger(steps) && steps >= 1 && steps <= MAX_CLIP_STEPS) clip.steps = steps;
+        else if (Number.isInteger(bars) || !minLength) delete clip.steps;   // whole bars again, unless an edit keeps the length
+        clip.length = hasSteps(clip) ? clip.steps / 4 : Math.max(this._snapToBars(end), wanted, minLength);
         track.channel = channel;
         track.channelAssigned = true;
         // A longer clip than the shared cycle extends the cycle unless an explicit master loop is set.
@@ -813,7 +836,7 @@ class DAWEngine {
         this._globalCycleLocked = true;
         for (const track of this.tracks) {
             for (const clip of track.clips) {
-                clip.length = this.loopLenBeats;
+                if (!hasSteps(clip)) clip.length = this.loopLenBeats;
             }
         }
         return true;
@@ -834,7 +857,7 @@ class DAWEngine {
 
         // An existing take is kept: a recording on it adds layers (overdub).
         // Length is recomputed when recording ends (from the actual span).
-        if (existing.notes.length === 0) {
+        if (existing.notes.length === 0 && !hasSteps(existing)) {
             existing.length = this._snapToBars(0);
         }
 
@@ -1027,7 +1050,9 @@ class DAWEngine {
             const maxEnd = r.notes.reduce((m, n) => Math.max(m, n.start + (n.dur || 0)), 0);
             const end = typeof endBeat === 'number' ? endBeat : r.startBeat;
             const span = Math.max(0, end - r.originBeat);
-            if (this.masterLoopBars != null) {
+            if (hasSteps(this.tracks[r.track].clips[r.slot])) {
+                // A clip with its own length in steps keeps it.
+            } else if (this.masterLoopBars != null) {
                 // Explicit master loop: the take always repeats for the full
                 // selected cycle, regardless of note density.
                 this.tracks[r.track].clips[r.slot].length = this.loopLenBeats;
@@ -1166,7 +1191,7 @@ class DAWEngine {
             maxEnd = Math.max(maxEnd, n.start + n.dur);
         }
         // grow the length only if the notes became longer; keep a whole number of bars
-        clip.length = Math.max(this._snapToBars(clip.length), this._snapToBars(maxEnd));
+        if (!hasSteps(clip)) clip.length = Math.max(this._snapToBars(clip.length), this._snapToBars(maxEnd));
     }
 
     // ---- Pad trigger: record / play-stop toggle depending on the selected Mode ----
@@ -1412,7 +1437,7 @@ class DAWEngine {
             slotCount: t.clips.length,
             clips: t.clips.map((c, s) => {
                 const sig = clipSignature(c);
-                return { notes: c.notes.length, length: c.length, sig, ...(wantEvents(i, s, sig) ? { events: c.notes.map(n => ({ ...n })) } : {}) };
+                return { notes: c.notes.length, length: c.length, ...(hasSteps(c) ? { steps: c.steps } : {}), sig, ...(wantEvents(i, s, sig) ? { events: c.notes.map(n => ({ ...n })) } : {}) };
             }),
             playing: this.clipState[i] >= 0,
             activeSlot: this.clipState[i],
@@ -1480,6 +1505,7 @@ class DAWEngine {
                 ...(t.song.steps.length ? { song: [...t.song.steps] } : {}),
                 clips: t.clips.map((c) => ({
                     length: c.length,
+                    ...(hasSteps(c) ? { steps: c.steps } : {}),
                     phase: c.phase || 0,
                     notes: c.notes.map((n) => withChance({
                         channel: n.channel, note: n.note, velocity: n.velocity,
@@ -1557,7 +1583,8 @@ class DAWEngine {
                         dur: roundBeats(Math.max(0.125, Number.isFinite(n.dur) ? n.dur : 0.25)),
                     }, n.chance));
                 // normalize the length to a whole number of bars
-                clip.length = this._snapToBars(Number.isFinite(cd.length) ? cd.length : 0);
+                if (Number.isInteger(cd.steps) && cd.steps >= 1 && cd.steps <= MAX_CLIP_STEPS) { clip.steps = cd.steps; clip.length = cd.steps / 4; }
+                else { delete clip.steps; clip.length = this._snapToBars(Number.isFinite(cd.length) ? cd.length : 0); }
                 clip.phase = Number.isFinite(cd.phase) ? ((cd.phase % Math.max(1, this.loopLenBeats)) + Math.max(1, this.loopLenBeats)) % Math.max(1, this.loopLenBeats) : 0;
             });
             if (Array.isArray(td.song)) {

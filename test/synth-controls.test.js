@@ -735,6 +735,15 @@ test('SEQTRAK shows its eleven fixed tracks, each with its own controls, channel
         assert.deepEqual(channels.map(select => Number(select.value)), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
         assert.ok(channels.every(select => select.disabled), 'the tracks cannot change channel');
         assert.equal(findAll(group, el => /device-part-(add|remove)/.test(el.className)).length, 0);
+        // Tracks 1-7 can be drum or synth tracks: a switch, which asks before it sends.
+        const switches = findAll(group, el => el.className === 'device-part-type');
+        assert.deepEqual(switches.map(select => select.dataset.part), ['1', '2', '3', '4', '5', '6', '7']);
+        assert.deepEqual(switches[0].children.map(option => option.value), ['', 'Drum', 'Synth']);
+        globalThis.confirm = () => true;
+        switches[1].value = 'Synth';
+        switches[1].listeners.change();
+        delete globalThis.confirm;
+        assert.deepEqual(sent.pop(), { type: 'device-part-type', target: 'seq', part: 2, partType: 'Synth' });
 
         const open = async n => { await cards[n - 1].children[0].click(); return findAll(cards[n - 1], el => /^uw-bar-track\b/.test(el.className || '')); };
         const name = track => track.attributes['aria-label'];

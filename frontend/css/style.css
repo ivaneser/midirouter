@@ -659,3 +659,7 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .uw-step-lane .uw-step-cell.changed .uw-step-fill { background: var(--accent); }
 .uw-step-cell.active { border-color: var(--accent); }
 .uw-step-cell.off { opacity: .35; }
+
+/* Clip length in 16th steps */
+#piano-roll-steps { width: 7.5em; }
+.device-part-type { font-size: 0.8em; padding: 0.1em 0.2em; max-width: 6.5em; }

@@ -36,10 +36,19 @@ export class SequencerLink {
         this.replyMs = replyMs;
         this.gapMs = gapMs;
         this.pending = null;
+        this.expected = new Set();
     }
 
     // True when the message answers the request that is waiting.
     receive(bytes) {
+        for (const wait of this.expected) {
+            if (bytes.length >= 10 && bytes[2] === 0x10 && wait.address.every((b, i) => bytes[6 + i] === b) && wait.first.every((b, i) => bytes[9 + i] === b)) {
+                this.expected.delete(wait);
+                clearTimeout(wait.timer);
+                wait.resolve(bytes.slice(9, -1));
+                return true;
+            }
+        }
         const wait = this.pending;
         if (!wait || bytes.length < 10 || bytes[1] !== 0x43 || (bytes[2] & 0xf0) !== 0x10 || bytes.at(-1) !== 0xf7
             || !MODEL.every((b, i) => bytes[3 + i] === b) || !wait.address.every((b, i) => bytes[6 + i] === b)) return false;
@@ -70,6 +79,14 @@ export class SequencerLink {
         return data.length > 1 ? from14(data[0], data[1]) : data[0];
     }
 
+    // The next message from the instrument at `address` whose data begins with `first`, or null after `ms`.
+    expect(address, first, ms) {
+        return new Promise(resolve => {
+            const wait = { address, first, resolve, timer: setTimeout(() => { this.expected.delete(wait); resolve(null); }, ms) };
+            this.expected.add(wait);
+        });
+    }
+
     async write(address, data = []) {
         this.send([...HEAD, 0x10, ...MODEL, ...address, ...data, 0xf7]);
         await sleep(this.gapMs);
@@ -82,6 +99,27 @@ const AT = {
     type: t => [1, 0x10 | t, 0x3c], clear: t => [1, 0x10 | t, 0x37],
     selected: t => [0x30, 0x50 | t, 0x0f], steps: (t, pattern) => [0x30, 0x50 | t, 0x16 + 2 * pattern],
 };
+
+// ---- Track types: a drum track of the instrument may become a synth track and back ----
+// Command 01 33 00 <track> <type>, acknowledged on 01 33 01 <track> <result>; the type a track has is 01 1t 3C
+// (seqtrak-docs 13-track-types.md, verified on hardware there). It deletes the track's patterns and replaces its sound.
+const RETYPE = [1, 0x33, 0], RETYPED = [1, 0x33, 1], RETYPE_MS = 5000;
+const RETYPE_REFUSED = { 1: 'it did nothing', 2: 'its sequencer is playing', 3: 'it is sampling', 4: 'it is in mixer or song mode', 5: 'it is in content mode', 6: 'it is busy' };
+
+export const partType = (link, track) => link.byte(AT.type(track));
+
+export async function setPartType(link, track, value) {
+    await assertStill(link);
+    const answer = link.expect(RETYPED, [track], RETYPE_MS);
+    await link.write(RETYPE, [track, value]);
+    const ack = await answer;
+    if (ack && ack[1] !== 0) throw new SequencerError(`The instrument refused to change track ${track + 1}: ${RETYPE_REFUSED[ack[1]] ?? `code ${ack[1]}`}`);
+    for (let i = 0; i < 10; i++) {   // without an acknowledgement the type itself tells
+        if (await partType(link, track) === value) return;
+        await sleep(300);
+    }
+    throw new SequencerError(`Track ${track + 1} did not change its type`);
+}
 
 // The settings of the instrument that matter here.
 export async function status(link) {
@@ -161,8 +199,9 @@ async function select(link, track, pattern) {
 // Clip notes (beats) as events of a pattern of `steps` steps. A drum track has one note in a step: the first stays.
 export function eventsOf(notes, steps, drum) {
     const events = [], taken = new Set();
-    let dropped = 0, noChance = 0;
+    let dropped = 0, noChance = 0, outside = 0;
     for (const n of [...notes].sort((a, b) => a.start - b.start || b.velocity - a.velocity)) {
+        if (n.start * 4 >= steps) { outside++; continue; }   // past the end of the pattern
         const tick = Math.min(steps * TICKS_PER_STEP - 1, Math.round(n.start * TICKS_PER_BEAT) + centreOf(drum));
         const step = Math.floor(tick / TICKS_PER_STEP);
         if (drum && taken.has(step)) { dropped++; continue; }
@@ -174,7 +213,7 @@ export function eventsOf(notes, steps, drum) {
         }
         events.push(event);
     }
-    return { events, dropped, noChance };
+    return { events, dropped: dropped + outside, noChance };
 }
 
 export const notesOf = events => events.filter(e => !e.raw || e.raw[2] === 0).map(e => ({
