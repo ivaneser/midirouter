@@ -54,6 +54,8 @@ export function computeRoutingStep(bytes, deviceName, { outputs = new Map(), map
     // ---- ALL-TO-ALL (default path when no explicit routes are configured) ----
     if (mappings.size === 0) {
         for (const [outName, _record] of outputs) {
+            // Never back to the device it came from: it already played it, and one that echoes would loop.
+            if (outName === deviceName) continue;
             let outMsg = Buffer.from(bytes);
 
             // CC transform per real output target — the same path used in worker-midi.js.

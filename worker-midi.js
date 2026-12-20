@@ -10,6 +10,7 @@ import { PresetNames, bankSelectMessages, presetPosition } from './preset-names.
 import { NetworkSmoother } from './network-smoother.js';
 import { deviceChannelKey } from './frontend/js/device-channels.js';
 import { computeRoutingStep } from './route-midi.js';
+import { EchoFilter } from './echo-filter.js';
 import { ControllerEngine, matches } from './controller-engine.js';
 import { ExternalMidiClock } from './external-midi-clock.js';
 import { ClockMaster, clockOutputsFor, stablePortKey } from './clock-master.js';
@@ -1931,6 +1932,7 @@ class MIDIRouterWorker {
                     const out = new midi.Output();
                     out.openPort(index, 'midirouter-out');
                     out._index = index;
+                    this._rememberSends(name, out);
                     openedOutputs.set(name, out);
                     console.log(`[WORKER] Output opened: ${name} (index: ${index})`);
                 } catch (e) {
@@ -1988,6 +1990,7 @@ class MIDIRouterWorker {
                     try { output.closePort(); } catch (_) {}
                     // Tell ClockMaster so activeOutputs/candidates stay coherent.
                     this._clockMaster.deregisterOutput(deviceName);
+                    this._echoFilter?.forget(deviceName);
                     this.outputs.delete(deviceName);
                 }
             }
@@ -2018,6 +2021,7 @@ class MIDIRouterWorker {
                     const output = new midi.Output();
                     output.openPort(newIndex, 'midirouter-out');
                     output._index = newIndex;
+                    this._rememberSends(name, output);
                     this.outputs.set(name, output);
                     this._initializeControllerOutput(name, output);
                     // Re-register the swapped-in physical port with ClockMaster.
@@ -2157,6 +2161,25 @@ class MIDIRouterWorker {
         else send();
     }
 
+    // Everything sent to a port goes through its sendMessage, whoever sends it: note it there,
+    // so that a device sending it back (see echo-filter.js) is recognised.
+    _rememberSends(name, output) {
+        this._echoFilter ??= new EchoFilter();
+        const send = output.sendMessage.bind(output);
+        output.sendMessage = (bytes) => {
+            this._echoFilter.sent(name, bytes, performance.now());
+            return send(bytes);
+        };
+    }
+
+    _isEcho(deviceName, bytes) {
+        if (!this._echoFilter) return false;
+        const known = this._echoFilter.echoes(deviceName);
+        const echo = this._echoFilter.isEcho(deviceName, bytes, performance.now());
+        if (echo && !known) console.log(`[WORKER] ${deviceName} sends back what it receives: its echoes are dropped`);
+        return echo;
+    }
+
     _onIncomingMessage(deviceName, deltaTime, bytes) {
         if (bytes[0] === 0xf0 && bytes.length > 6) console.log(`[SYSEX] in from ${deviceName} (${bytes.length} bytes): ${bytes.map(x => x.toString(16).padStart(2, '0')).join(' ')}`);
         if (bytes[0] === 0xf0) {
@@ -2172,6 +2195,7 @@ class MIDIRouterWorker {
             }
         }
         if (this._takeNrpnReadMessage(deviceName, bytes)) return;
+        if (this._isEcho(deviceName, bytes)) return;
         const status = bytes[0];
         const type = (status & 0xf0) >> 4;
         const channel = type >= 8 ? (status & 0x0f) + 1 : 1;
@@ -2311,7 +2335,7 @@ class MIDIRouterWorker {
                     console.warn(`[MIDI TX] FAIL ${deviceName} -> ${outName}: ${e.message}`);
                 }
             }
-            if (sent === 0) {
+            if (sent === 0 && !this.outputs.has(deviceName)) {
                 console.warn(`[MIDI TX] NO OUTPUTS for ${deviceName}: ${name} — check synth connections!`);
             }
         } else {
