@@ -163,13 +163,13 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .device-mix:has(.device-mute-solo) { gap: 6px; }
 .device-part > .device-program-controls { flex-grow: 5; }
 .device-mix:empty { display: none; }
-/* Mute (filled while the part plays) and solo (filled while it plays alone). */
+/* Mute (filled while the part is muted) and solo (filled while it plays alone). */
 .device-mute-solo { display: flex; flex: 0 0 auto; order: -1; }
 .device-circle { display: grid; justify-items: center; align-content: center; gap: 4px; width: 28px; min-width: 0; min-height: 44px; padding: 0; background: transparent; border: 0; color: var(--muted); }
 .device-circle[hidden] { display: none; }
-.device-circle-dot { width: 18px; height: 18px; border: 2px solid var(--accent); border-radius: 50%; }
+.device-circle-dot { width: 18px; height: 18px; border: 2px solid var(--red); border-radius: 50%; }
 .device-solo .device-circle-dot { border-color: var(--amber); }
-.device-mute.on .device-circle-dot { background: var(--accent); }
+.device-mute.on .device-circle-dot { background: var(--red); }
 .device-solo.on .device-circle-dot { background: var(--amber); }
 .device-circle-name { font-size: .625rem; line-height: 1; }
 .device-mix .synth-control { display: grid; grid-template-columns: 44px 28px; gap: 0 6px; align-items: center; justify-items: start; min-height: 0; padding: 0; background: transparent; border: 0; }
@@ -180,10 +180,10 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .device-mix .midi-knob-value { grid-column: 2; grid-row: 2; align-self: start; min-width: 0; font-size: .75rem; text-align: left; }
 .device-mix .synth-control-cc { display: none; }
 .device-program-controls { display: flex; flex-wrap: wrap; gap: 4px; flex: 1 1 280px; min-width: 0; justify-content: flex-end; }
-.device-program-pick { display: flex; gap: 4px; flex: 1 1 200px; min-width: 0; }
+.device-program-pick { display: flex; gap: 4px; flex: 1 1 200px; min-width: 0; max-width: 262px; }
 .device-program-group, .user-preset-group { align-self: center; flex: 0 1 110px; min-width: 72px; width: auto; min-height: 44px; font-size: .75rem; }
 .device-program-group[hidden], .user-preset-group[hidden] { display: none; }
-.device-program-name, .user-preset-name { align-self: center; flex: 1 1 100px; min-width: 80px; width: auto; min-height: 44px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .75rem; color: var(--accent); }
+.device-program-name, .user-preset-name { align-self: center; flex: 1 1 100px; min-width: 80px; max-width: 190px; width: auto; min-height: 44px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .75rem; color: var(--accent); }
 .piano-roll-toolbar { display: flex; flex-wrap: wrap; gap: 16px; }
 .piano-roll-toolbar label { display: flex; align-items: center; gap: 8px; }
 .piano-roll-view { overflow: auto; max-height: 440px; border-radius: 8px; }

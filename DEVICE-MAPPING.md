@@ -89,7 +89,7 @@ a small knob in its header, closed or open, and not again in its panel. Such val
 to its sound, so choosing or reloading a preset leaves them. The Blofeld and the SEQTRAK have volume and pan
 there (CC 7 and 10).
 
-A toggle with `"header": "Mute", "mute": true` gives every part two circles. Mute (M) is filled while the part plays.
+A toggle with `"header": "Mute", "mute": true` gives every part two circles. Mute (M) is filled while the part is muted.
 Solo (S) is filled while the part plays alone: it unmutes the part and mutes all others; on another part it moves there; a
 second press unmutes all. Solo is nothing but these mutes, so every page and a loaded session show it the same. The
 SEQTRAK has them (CC 23). It does not report its own mute buttons, so the page does not see those.

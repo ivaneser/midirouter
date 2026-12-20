@@ -761,25 +761,25 @@ test('SEQTRAK shows its eleven fixed tracks, each with its own controls, channel
         // Mute and solo: two circles per track. Solo is the mutes of all the others.
         const circle = (n, kind) => findAll(cards[n - 1], el => new RegExp(`device-${kind}\\b`).test(el.className || '') && el.type === 'button')[0];
         const filled = kind => cards.map((_, i) => circle(i + 1, kind).classList.contains('on') ? i + 1 : 0).filter(Boolean);
-        const all = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
-        assert.deepEqual([filled('mute'), filled('solo')], [all, []], 'every track plays at first');
+        const others = (...playing) => cards.map((_, i) => i + 1).filter(n => !playing.includes(n));
+        assert.deepEqual([filled('mute'), filled('solo')], [[], []], 'every track plays at first');
         circle(2, 'mute').listeners.click();
         assert.deepEqual(sent.at(-1).data.bytes, [0xB1, 23, 127]);
-        assert.deepEqual(filled('mute'), all.filter(n => n !== 2));
+        assert.deepEqual(filled('mute'), [2]);
         const from = sent.length;
         circle(2, 'solo').listeners.click();
-        assert.deepEqual([filled('mute'), filled('solo')], [[2], [2]], 'solo unmutes the track and mutes the others');
+        assert.deepEqual([filled('mute'), filled('solo')], [others(2), [2]], 'solo unmutes the track and mutes the others');
         assert.deepEqual(sent.slice(from).map(m => m.data.bytes).slice(0, 2), [[0xB1, 23, 0], [0xB0, 23, 127]]);
         assert.equal(sent.length - from, 11);
         circle(8, 'solo').listeners.click();
-        assert.deepEqual([filled('mute'), filled('solo')], [[8], [8]], 'solo on another track moves there');
+        assert.deepEqual([filled('mute'), filled('solo')], [others(8), [8]], 'solo on another track moves there');
         manager._discardControls(cards[7], manager.getAllDevices()[0], 8);
         assert.deepEqual(filled('solo'), [8], 'a new sound leaves mute and solo');
         manager.applyRemoteControl({ target: 'seq', channel: 1, cc: 23, value: 0 });
-        assert.deepEqual([filled('mute'), filled('solo')], [[1, 8], []], 'a change made on another page');
+        assert.deepEqual([filled('mute'), filled('solo')], [others(1, 8), []], 'a change made on another page');
         circle(8, 'solo').listeners.click();
         circle(8, 'solo').listeners.click();
-        assert.deepEqual([filled('mute'), filled('solo')], [all, []], 'pressed again, all play');
+        assert.deepEqual([filled('mute'), filled('solo')], [[], []], 'pressed again, all play');
         assert.ok(!kick.some(t => /Mute|Solo/.test(name(t))), 'not repeated in the panel');
 
         press(dx.find(t => name(t) === 'Amount'));

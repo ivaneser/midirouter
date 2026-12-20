@@ -686,7 +686,7 @@ export class DeviceManager {
         }
     }
 
-    // Mute and solo of a part as two circles. Mute is filled while the part plays. Solo is filled while the part is the
+    // Mute and solo of a part as two circles. Mute is filled while the part is muted. Solo is filled while the part is the
     // only one that plays: it is made of the mutes of all parts, so the circles always agree, on every page.
     _createMuteSolo(entry, partName) {
         const box = document.createElement('div');
@@ -742,7 +742,7 @@ export class DeviceManager {
     _syncMutes() {
         for (const entry of this._headerKnobs.filter(knob => knob.mute)) {
             const muted = this._isMuted(entry), solo = this._isSolo(entry);
-            entry.mute.classList.toggle('on', !muted);
+            entry.mute.classList.toggle('on', muted);
             entry.mute.setAttribute('aria-pressed', String(muted));
             entry.mute.title = muted ? 'Muted: click to play' : 'Playing: click to mute';
             entry.solo.classList.toggle('on', solo);
