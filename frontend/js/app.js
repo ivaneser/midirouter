@@ -1,6 +1,6 @@
 /* === MIDI Router — auto-connect all to all === */
 
-import { DeviceManager } from './device-manager.js?v=127';
+import { DeviceManager } from './device-manager.js?v=128';
 import { DAWUI } from './daw-ui.js?v=73';
 import { ConfigEditor } from './config-editor.js';
 import { PianoRoll } from './piano-roll.js?v=60';
@@ -315,6 +315,9 @@ function handleMessage(msg) {
             break;
         case 'device-part-types':
             deviceManager.updatePartTypes(msg);
+            break;
+        case 'device-sound-values':
+            deviceManager.updateSoundValues(msg);
             break;
         case 'device-part-type-result':
             deviceManager.partTypeResult(msg);

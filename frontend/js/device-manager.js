@@ -1292,6 +1292,19 @@ export class DeviceManager {
             }
             this._sndpValues.set(`${target}:${channel}:${definition.sndp}`, value);
         }
+        this._showSoundValues(target, channel);
+    }
+
+    // Sound values the router read from an instrument ({ part: { sndp: value } }: the effects of its tracks): the controls
+    // show them, and an effect's sliders take the names of that effect.
+    updateSoundValues({ port, values }) {
+        for (const [channel, sounds] of Object.entries(values || {})) {
+            for (const [sndp, value] of Object.entries(sounds || {})) if (Number.isInteger(value)) this._sndpValues.set(`${port}:${channel}:${sndp}`, value);
+            this._showSoundValues(port, Number(channel));
+        }
+    }
+
+    _showSoundValues(target, channel) {
         for (const panel of document.querySelectorAll?.('.synth-controls[data-device-id]') || []) {
             if (panel.dataset.deviceId !== target || this.channelForKey(panel.dataset.unitKey, panel.dataset.part) !== channel) continue;
             for (const input of panel.querySelectorAll('[data-sndp]')) {

@@ -108,6 +108,19 @@ const RETYPE_REFUSED = { 1: 'it did nothing', 2: 'its sequencer is playing', 3: 
 
 export const partType = (link, track) => link.byte(AT.type(track));
 
+// The two insertion effects of a track: their types (2 bytes) at 31 2p 00 (A) and 31 3p 00 (B), as the device file's
+// "Track FX Type" (sndp 0) and "Track FX B Type" (sndp 128) give them.
+export const EFFECT_SNDP = { a: 0, b: 128 };
+export async function trackEffects(link, track) {
+    return { [EFFECT_SNDP.a]: await link.byte([0x31, 0x20 | track, 0]), [EFFECT_SNDP.b]: await link.byte([0x31, 0x30 | track, 0]) };
+}
+// The effect type a Parameter Change to the instrument sets, as { track (from 0), sndp, value }, or null.
+export function effectWrite(bytes) {
+    if (bytes.length !== 12 || bytes[0] !== 0xf0 || bytes[1] !== 0x43 || (bytes[2] & 0xf0) !== 0x10 || !MODEL.every((b, i) => bytes[3 + i] === b)) return null;
+    if (bytes[6] !== 0x31 || bytes[8] !== 0 || ![0x20, 0x30].includes(bytes[7] & 0xf0)) return null;
+    return { track: bytes[7] & 15, sndp: (bytes[7] & 0xf0) === 0x20 ? EFFECT_SNDP.a : EFFECT_SNDP.b, value: bytes[9] * 128 + bytes[10] };
+}
+
 export async function setPartType(link, track, value) {
     await assertStill(link);
     const answer = link.expect(RETYPED, [track], RETYPE_MS);

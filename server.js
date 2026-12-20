@@ -24,6 +24,7 @@ import { createUpstream } from './mcp-upstream.js';
 import { SystemStats } from './system-stats.js';
 import { deviceChannelKey } from './frontend/js/device-channels.js';
 import { deviceOfPort, fixedPart, fixedTracks, partTypesOf, setPartTypes } from './frontend/js/synth-catalog.js';
+import { effectWrite } from './device-sequencer.js';
 import { PresetStore } from './preset-store.js';
 import { UserPresetStore } from './user-presets.js';
 
@@ -128,6 +129,9 @@ class MIDIRouterWorker {
                 break;
             case 'device_part_type':
                 this.partTypeRead?.(msg.target, { [msg.part]: msg.value });
+                break;
+            case 'device_part_sound':
+                this.partSoundChanged?.(msg.target, msg.part);
                 break;
             case 'device_sequencer_result':
                 this.events.emit('device-sequencer', msg);
@@ -464,8 +468,44 @@ function readPartTypes() {
         setTimeout(() => router.sequencer(port, 'part_types', { parts }).then(result => {
             if (result.ok) router.partTypeRead(port, result.types);
             else { typesAsked.delete(port); console.log(`[DEVICES] Track types of ${port} unknown: ${result.error}`); }
+            if (result.ok) readTrackEffects(port, (fixedTracks(deviceOfPort(port)?.id) ?? []).map((_, i) => i + 1));
         }), 2000);
     }
+}
+
+// The effects of the instrument's tracks (insertion A and B): read when it is connected and after a track gets another sound,
+// noted when the router sets one, and every page gets them, so the effect's sliders carry their names from the start.
+const trackEffectValues = new Map();   // port -> { part: { sndp: value } }
+const soundValuesMessage = port => ({ type: 'device-sound-values', port, values: trackEffectValues.get(port) ?? {} });
+function noteTrackEffects(port, values) {
+    const known = trackEffectValues.get(port) ?? {};
+    for (const [part, sounds] of Object.entries(values)) known[part] = { ...known[part], ...sounds };
+    trackEffectValues.set(port, known);
+    router._broadcast({ ...soundValuesMessage(port), values });
+}
+function readTrackEffects(port, parts, tries = 3) {
+    router.sequencer(port, 'track_effects', { parts }).then(result => {
+        if (result.ok) noteTrackEffects(port, result.values);
+        // Busy with another request (a pattern written, a type read): later.
+        else if (tries > 1) setTimeout(() => readTrackEffects(port, parts, tries - 1), 1500);
+        else console.log(`[DEVICES] Track effects of ${port} unknown: ${result.error}`);
+    });
+}
+// A new sound brings its own effects: read them once the instrument has loaded it (several changes share one read).
+const effectRereads = new Map();
+router.partSoundChanged = (port, part) => {
+    if (!trackEffectValues.has(port)) return;   // never read: the instrument cannot answer
+    const waiting = effectRereads.get(port) ?? { parts: new Set() };
+    waiting.parts.add(part);
+    clearTimeout(waiting.timer);
+    waiting.timer = setTimeout(() => { effectRereads.delete(port); readTrackEffects(port, [...waiting.parts].sort((a, b) => a - b)); }, 700);
+    effectRereads.set(port, waiting);
+};
+// MIDI the router sends to an instrument: an effect type it sets is noted.
+function noteSentMidi(port, bytes) {
+    if (bytes?.[0] !== 0xf0 || !trackEffectValues.has(port)) return;
+    const write = effectWrite(bytes);
+    if (write) noteTrackEffects(port, { [write.track + 1]: { [write.sndp]: write.value } });
 }
 // Change a track's type: the instrument loses its patterns there (a copy is kept) and gets the first preset of the new type.
 async function changePartType(port, part, name) {
@@ -479,6 +519,7 @@ async function changePartType(port, part, name) {
     return { ...rest, type: name, preset: type.presets?.[0] ?? null };
 }
 function selectPresetOn(target, channel, index) {
+    router.partSoundChanged(target, channel);
     router.presetNames.delete(`${deviceChannelKey(target)}:${channel}:${index}`);
     router.worker?.postMessage({ type: 'select_preset', target, channel, index });
     storePatch(target, channel, index);
@@ -537,7 +578,7 @@ const mcp = createMcpServer({
         router.publishChannels(deviceChannels.channels);
         return true;
     },
-    sendMidi: (target, bytes) => router._sendMidiToTarget(bytes, target),
+    sendMidi: (target, bytes) => { router._sendMidiToTarget(bytes, target); noteSentMidi(target, bytes); },
     sendNrpn: (target, channel, writes) => router.sendNrpn(target, channel, writes),
     // The device's current patch as [[nrpn, raw], ...] (empty when it did not answer).
     readNrpnPatch: (target, channel) => new Promise(resolve => {
@@ -722,6 +763,7 @@ function startServer() {
         ws.send(JSON.stringify({ type: 'device-configs', devices: deviceCatalog.devices() }));
         for (const message of deviceLists()) ws.send(JSON.stringify(message));
         for (const port of portNames()) if (switchableParts(port).length) ws.send(JSON.stringify(partTypeMessage(port)));
+        for (const port of portNames()) if (trackEffectValues.has(port)) ws.send(JSON.stringify(soundValuesMessage(port)));
         ws.send(JSON.stringify({ type: 'audio-quality', quality: audioSettings.quality }));
         ws.send(JSON.stringify({ type: 'audio-packing', packing: audioSettings.packing }));
         ws.send(JSON.stringify({ type: 'devices', ...router.getPorts() }));
@@ -1122,6 +1164,7 @@ function startServer() {
                             // `preset` counts from 1 like everywhere else; the page's own lists send the 0-based `index`.
                             if (Number.isInteger(message.preset)) message.index = message.preset - 1;
                             router.worker.postMessage({ type: 'select_preset', target: message.target, channel: message.channel, index: message.index, reset: message.reset === true, reloadPreset: message.reloadPreset === true });
+                            if (Number.isInteger(message.channel)) router.partSoundChanged(message.target, message.channel);
                             if (Number.isInteger(message.channel) && Number.isInteger(message.index) && (message.reset !== true || message.reloadPreset === true)) storePatch(message.target, message.channel, message.index);
                         }
                         break;
@@ -1131,6 +1174,7 @@ function startServer() {
                         if (message.data && message.target) {
                             const bytes = Array.isArray(message.data) ? message.data : (message.data.bytes || Array.from(message.data));
                             router._sendMidiToTarget(bytes, message.target);
+                            noteSentMidi(message.target, bytes);
                             if ((bytes[0] & 0xf0) === 0xb0 && bytes.length === 3 && bytes[1] > 0 && bytes[1] !== 32 && bytes[1] < 120) {
                                 router.noteControl(message.target, (bytes[0] & 15) + 1, bytes[1], bytes[2]);
                             }

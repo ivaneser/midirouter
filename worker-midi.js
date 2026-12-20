@@ -3291,6 +3291,7 @@ class MIDIRouterWorker {
                 output.sendMessage(Buffer.from(bytes));
             },
             onPartType: (target, part, value) => parentPort?.postMessage({ type: 'device_part_type', target, part, value }),
+            onSound: (target, part) => parentPort?.postMessage({ type: 'device_part_sound', target, part }),
         });
     }
 

@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { clipSignature, filledClips } from './daw.js';
-import { SequencerError, SequencerLink, SEQUENCERS, PATTERNS, clipProblem, enableReplies, notesOf, partType, readPatterns, restorePatterns, selectNow, setPartType, status, writePatterns, TRACKS } from './device-sequencer.js';
+import { SequencerError, SequencerLink, SEQUENCERS, PATTERNS, clipProblem, enableReplies, notesOf, partType, readPatterns, trackEffects, restorePatterns, selectNow, setPartType, status, writePatterns, TRACKS } from './device-sequencer.js';
 
 const KEEP_COPIES = 30;
 const folderName = target => target.split(':')[0].replace(/[^\w-]+/g, '_') || 'device';
@@ -9,18 +9,23 @@ const folderName = target => target.split(':')[0].replace(/[^\w-]+/g, '_') || 'd
 // The sequencers of the connected instruments, one request at a time for each. Before anything is written, what was
 // there goes to `folder`/<instrument>/<time>.json.
 export class DeviceSequencers {
-    constructor({ daw, folder, protocolOf, send, link, onPartType = () => {} }) {
-        Object.assign(this, { daw, folder, protocolOf, send, linkOptions: link, onPartType });
+    constructor({ daw, folder, protocolOf, send, link, onPartType = () => {}, onSound = () => {} }) {
+        Object.assign(this, { daw, folder, protocolOf, send, linkOptions: link, onPartType, onSound });
         this.links = new Map();
         this.busy = new Set();
     }
 
     // Ports have the same name for input and output. True when the message was an answer. The instrument also tells, unasked,
-    // of a track type changed on its own panel (01 1t 3C): reported, and left to the other listeners.
+    // of a track type changed on its own panel (01 1t 3C) and of a track's new sound (01 1t 33): reported, and left to the
+    // other listeners.
     receive(port, bytes) {
         if (this.links.get(port)?.receive(bytes)) return true;
         if (bytes.length === 11 && bytes[2] === 0x10 && bytes[6] === 1 && (bytes[7] & 0xf0) === 0x10 && bytes[8] === 0x3c && SEQUENCERS.includes(this.protocolOf(port))) {
             this.onPartType(port, (bytes[7] & 15) + 1, bytes[9]);
+        }
+        // A track got another sound (01 1t 33, CurrentSound): its effects may have changed with it.
+        if (bytes.length >= 11 && bytes[2] === 0x10 && bytes[6] === 1 && (bytes[7] & 0xf0) === 0x10 && bytes[8] === 0x33 && SEQUENCERS.includes(this.protocolOf(port))) {
+            this.onSound(port, (bytes[7] & 15) + 1);
         }
         return false;
     }
@@ -30,7 +35,7 @@ export class DeviceSequencers {
         if (op === 'play' || op === 'stop') { this.send(target, [op === 'play' ? 0xfa : 0xfc]); return {}; }
         const action = { status: () => status(link), enable_replies: () => enableReplies(link), read: () => this._read(link, args), write: () => this._write(target, link, args),
             send_tracks: () => this._sendTracks(target, link, args), restore: () => this._restore(target, link, args),
-            part_types: () => this._partTypes(link, args), set_part_type: () => this._setPartType(target, link, args) }[op];
+            part_types: () => this._partTypes(link, args), track_effects: () => this._trackEffects(link, args), set_part_type: () => this._setPartType(target, link, args) }[op];
         if (!action) throw new SequencerError(`unknown action "${op}"`);
         if (this.busy.has(target)) throw new SequencerError('the instrument is still busy with the previous request');
         let link = this.links.get(target);
@@ -104,6 +109,13 @@ export class DeviceSequencers {
         if (!link) this.links.set(target, link = new SequencerLink(bytes => this.send(target, bytes), this.linkOptions));
         selectNow(link, track - 1, pattern);
         return true;
+    }
+
+    // { part: { sndp: effect type } } for the tracks (from 1) asked.
+    async _trackEffects(link, { parts }) {
+        const values = {};
+        for (const part of parts) values[part] = await trackEffects(link, part - 1);
+        return { values };
     }
 
     async _partTypes(link, { parts }) {
