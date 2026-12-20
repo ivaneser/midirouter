@@ -3316,7 +3316,7 @@ class MIDIRouterWorker {
                 program: Number.isInteger(saved?.preset) ? saved.preset - 1 : saved?.program,
                 name: saved?.presetName ?? saved?.name };
             if (typeof preset.target !== 'string' || !Number.isInteger(preset.channel) || preset.channel < 1 || preset.channel > 16 ||
-                !Number.isInteger(preset.program) || preset.program < 0 || preset.program > 1023) continue;
+                !Number.isInteger(preset.program) || preset.program < 0 || preset.program > 16383) continue;
             const candidates = [...this.outputs.keys()].filter(name => deviceChannelKey(name) === deviceChannelKey(preset.target));
             const target = this.outputs.has(preset.target) ? preset.target : candidates.length === 1 ? candidates[0] : null;
             this._presetNames ??= new PresetNames(path.join(__dirname, 'device_maps'));

@@ -246,3 +246,11 @@ test('a session saved with the 0-based program still loads, and is saved again w
     assert.deepEqual(worker._exportDevicePresets(),
         [{ target: 'Blofeld:Blofeld MIDI 1 20:0', channel: 1, preset: 395, presetName: 'Dark Quiet Pad' }]);
 });
+
+test('a session restores presets above 1024 (the SEQTRAK has 2032)', () => {
+    const worker = Object.create(MIDIRouterWorker.prototype), sent = [];
+    worker.outputs = new Map([['SEQTRAK:SEQTRAK MIDI 1 40:0', { sendMessage: bytes => sent.push([...bytes]) }]]);
+    worker._restoreDevicePrograms([{ target: 'SEQTRAK:SEQTRAK MIDI 1 36:0', channel: 10, preset: 1936 }]);
+    assert.deepEqual(sent, [[0xB9, 0, 63], [0xB9, 32, 15], [0xC9, 15]]);
+    assert.equal([...worker._devicePrograms.values()][0].program, 1935);
+});

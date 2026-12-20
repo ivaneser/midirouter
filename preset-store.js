@@ -22,7 +22,7 @@ export class PresetStore {
 
     // Returns true when the stored name or sound changed.
     learn({ file, program, name, dump }) {
-        if (typeof file !== 'string' || !/^[\w-]+$/.test(file) || !Number.isInteger(program) || program < 0 || program > 1023) return false;
+        if (typeof file !== 'string' || !/^[\w-]+$/.test(file) || !Number.isInteger(program) || program < 0 || program > 16383) return false;
         const entry = this._load(file);
         const key = String(program + 1);
         let changed = false;
@@ -37,7 +37,7 @@ export class PresetStore {
 
     // The stored sound (raw SysEx, hex) of a preset, or null.
     dump(file, program) {
-        if (typeof file !== 'string' || !/^[\w-]+$/.test(file) || !Number.isInteger(program) || program < 0 || program > 1023) return null;
+        if (typeof file !== 'string' || !/^[\w-]+$/.test(file) || !Number.isInteger(program) || program < 0 || program > 16383) return null;
         return this._load(file).dumps[String(program + 1)] ?? null;
     }
 
