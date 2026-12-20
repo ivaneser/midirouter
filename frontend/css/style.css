@@ -183,8 +183,9 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .device-program-group, .user-preset-group { align-self: center; flex: 0 1 110px; min-width: 72px; width: auto; min-height: 44px; font-size: .75rem; }
 .device-program-group[hidden], .user-preset-group[hidden] { display: none; }
 .device-program-name, .user-preset-name { align-self: center; flex: 1 1 100px; min-width: 80px; max-width: 190px; width: auto; min-height: 44px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .75rem; color: var(--accent); }
-.piano-roll-toolbar { display: flex; flex-wrap: wrap; gap: 16px; }
-.piano-roll-toolbar label { display: flex; align-items: center; gap: 8px; }
+.piano-roll-toolbar { display: flex; flex-wrap: wrap; gap: 8px 12px; font-size: .75rem; color: #c9d6e0; }
+.piano-roll-toolbar label { display: flex; align-items: center; gap: 6px; }
+.piano-roll-toolbar select, .piano-roll-toolbar input:not([type="checkbox"]) { width: auto; min-height: 32px; padding: 4px 8px; font-size: .75rem; border-radius: 7px; }
 .piano-roll-view { overflow: auto; max-height: 440px; border-radius: 8px; }
 .piano-roll-view, .piano-roll-view * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }   /* a double-click on a note must not select the whole roll */
 .piano-roll-status { margin: 6px 0 0; font-size: .75rem; line-height: 1.4; color: var(--muted, #8b9aa8); }
@@ -194,7 +195,8 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .piano-roll-wrap { display: grid; width: max-content; }
 .piano-roll-wrap > svg { grid-area: 1 / 1; }
 .piano-roll-wrap > .piano-roll-keys { position: sticky; left: 0; z-index: 2; pointer-events: none; }
-.piano-roll-toolbar button { min-width: 36px; min-height: 36px; margin-left: 4px; }
+.piano-roll-toolbar input[type="checkbox"] { width: 18px; min-height: 18px; height: 18px; margin: 0; }
+.piano-roll-toolbar button { min-width: 32px; min-height: 32px; margin-left: 4px; padding: 4px 8px; font-size: .8125rem; }
 .keyboard-scroll { overflow-x: auto; padding-bottom: 8px; }
 #midi-keyboard-section, #midi-keyboard-section * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .keyboard-keys { display: flex; position: relative; width: max-content; padding-top: 8px; }
@@ -662,5 +664,5 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .uw-step-cell.off { opacity: .35; }
 
 /* Clip length in 16th steps */
-#piano-roll-steps { width: 7.5em; }
+#piano-roll-steps { width: 8.5em; }
 .device-part-type { font-size: 0.8em; padding: 0.1em 0.2em; max-width: 6.5em; }
