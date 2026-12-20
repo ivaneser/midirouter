@@ -30,6 +30,7 @@ Requests with a foreign `Origin` header are rejected.
 | `daw_create_session` | One call: sounds per synth and channel, tracks with melodies, saved under a name (replaces the current session) |
 | `daw_set_track_channel` | The MIDI channel a track plays on (also for an empty track); the sound is set per synth and channel with `select_preset` |
 | `daw_set_song` | A track's song: the order of its clips (0-based slots) played round and round; `[]` forgets it. Also `song` per track in `daw_create_session` |
+| `device_sequencer` | The sequencer inside an instrument (SEQTRAK): read patterns, write notes or whole DAW tracks into them, restore the copy kept before each write, start and stop it. The instrument must have *USB MIDI Transmit System Exclusive* on and its sequencer stopped |
 | `set_device_part` | Add, move or remove a part of a multitimbral instrument |
 
 **Preset numbers.** Every tool takes and returns one number, `preset`: counted from 1 across all banks, the same as

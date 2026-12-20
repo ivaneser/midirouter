@@ -103,6 +103,18 @@ class MIDIRouterWorker {
         });
     }
 
+    // Ask the sequencer inside an instrument; resolves with { ok, ... } or { ok: false, error }.
+    sequencer(target, op, args = {}) {
+        return new Promise(resolve => {
+            const id = `${Date.now()}-${Math.random()}`;
+            const done = msg => { clearTimeout(timer); this.events.off('device-sequencer', onResult); const { type, id: _, ...result } = msg; resolve(result); };
+            const onResult = msg => { if (msg.id === id) done(msg); };
+            const timer = setTimeout(() => done({ ok: false, error: 'the instrument did not finish in time' }), 180000);
+            this.events.on('device-sequencer', onResult);
+            this.worker?.postMessage({ type: 'device_sequencer', id, target, op, args });
+        });
+    }
+
     _handleWorkerMessage(msg) {
         switch (msg.type) {
             case 'session-device-parts':
@@ -113,6 +125,9 @@ class MIDIRouterWorker {
                 this.presetNames.set(`${deviceChannelKey(msg.target)}:${msg.channel}:${msg.program}`, msg.name);
                 this.events.emit('preset-name', msg);
                 this._broadcast(msg);
+                break;
+            case 'device_sequencer_result':
+                this.events.emit('device-sequencer', msg);
                 break;
             case 'nrpn_read_result':
                 this.events.emit('nrpn-read', msg);
@@ -486,6 +501,7 @@ const mcp = createMcpServer({
         router.events.on('nrpn-read', onResult);
         router.worker?.postMessage({ type: 'nrpn_read', id, target, channel });
     }),
+    sequencer: (target, op, args) => router.sequencer(target, op, args),
     noteControl: (target, channel, cc, value) => router.noteControl(target, channel, cc, value),
     selectPreset: (target, channel, index) => {
         router.presetNames.delete(`${deviceChannelKey(target)}:${channel}:${index}`);
@@ -833,6 +849,17 @@ function startServer() {
                         break;
 
                     // ---- Clock master selection (MIDI Clock source) ----
+                    case 'device-sequencer':
+                        // From a button of the page: only the page that asked gets the answer.
+                        if (['send_tracks', 'restore', 'enable_replies'].includes(message.op)) {
+                            router.sequencer(message.target, message.op, message.args)
+                                .then(result => ws.send(JSON.stringify({ type: 'device-sequencer-result', op: message.op, target: message.target, args: message.args, ...result })))
+                                .catch(error => console.error('[SEQUENCER]', error.message));
+                        }
+                        break;
+                    case 'daw-track-from-device':
+                        if (Number.isInteger(message.trackIdx)) router.worker.postMessage({ type: 'daw_track_from_device', trackIdx: message.trackIdx });
+                        break;
                     case 'clock-source-select':
                         router.worker.postMessage({
                             type: 'clock_source_select',

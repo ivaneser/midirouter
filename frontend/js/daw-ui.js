@@ -435,6 +435,8 @@ export class DAWUI {
             this._recent = Array.isArray(msg.recent) ? msg.recent : [];
             this._renderSessions();
             this._renderRecentSessions();
+        } else if (msg.type === 'device-sequencer-result') {
+            this._sequencerResult(msg);
         } else if (msg.type === 'daw_session_error') {
             if (msg.name && msg.name === this._activeSession) {
                 this._activeSession = null;
@@ -649,6 +651,9 @@ export class DAWUI {
         let wanted = select.value;
         if (!wanted) { try { wanted = localStorage.getItem('calibrate-device') || ''; } catch { /* storage unavailable */ } }
         const synths = connectedDevices([], outputs).filter(d => d.output && deviceOfPort(d.name));
+        // The grid offers to write a track into an instrument with a sequencer: it has to know who is connected.
+        const sequencer = synths.map(d => d.name).find(name => deviceOfPort(name).sequencer) ?? null;
+        if (sequencer !== this._sequencerDevice) { this._sequencerDevice = sequencer; if (this.dawState) this._renderGrid(); }
         // The device's own name ("Blofeld", not "Blofeld · MIDI 1" or its address); a second one of the same kind is numbered.
         const seen = new Map();
         const label = d => {
@@ -910,6 +915,8 @@ export class DAWUI {
             addRow.appendChild(songBtn);
 
             block.appendChild(addRow);
+            const deviceRow = this._deviceSequencerRow(ch, t);
+            if (deviceRow) block.appendChild(deviceRow);
             if (songStrip) block.appendChild(songStrip);
 
             grid.appendChild(block);
@@ -930,6 +937,52 @@ export class DAWUI {
         addTrackBlock.appendChild(addTrackBtn);
         grid.appendChild(addTrackBlock);
         this._updateClipProgress(this.dawState.clipProgress);
+    }
+
+    // For a track on an instrument with a sequencer of its own: write the clips there (it plays them itself then), or take
+    // the track back. Null for the other tracks.
+    _deviceSequencerRow(track, index) {
+        const device = this._sequencerDevice;
+        const part = deviceOfPort(device)?.parts?.[track.channel - 1];
+        if (!device || !part || !track.channelAssigned) return null;
+        const clips = (track.clips || []).filter(clip => clip?.notes > 0).length;
+        if (!clips && !track.onDevice) return null;
+        const name = deviceOfPort(device).name.split(' ').at(-1);
+        const button = (text, title, className, onClick) => {
+            const b = Object.assign(document.createElement('button'), { type: 'button', textContent: text, title, className });
+            b.addEventListener('click', onClick);
+            return b;
+        };
+        const send = () => {
+            if (!confirm(`Write ${clips === 1 ? 'the clip' : `the ${clips} clips`} of track ${index + 1} into ${clips === 1 ? 'pattern 1' : `patterns 1-${clips}`} of ${part.name ?? part} on the ${name}?\n\nThey replace what is there in the project chosen on the ${name}. A copy is kept. The ${name} plays this track from then on.`)) return;
+            this._sequencerBusy = index;
+            this._renderGrid();
+            this._send({ type: 'device-sequencer', target: device, op: 'send_tracks', args: { tracks: [index] } });
+            clearTimeout(this._sequencerTimer);   // no answer can come when the connection broke meanwhile
+            this._sequencerTimer = setTimeout(() => { this._sequencerBusy = null; if (this.dawState) this._renderGrid(); }, 190000);
+        };
+        const row = document.createElement('div');
+        row.className = 'track-device-row';
+        const busy = this._sequencerBusy === index;
+        if (busy) row.append(Object.assign(button('Writing…', '', 'btn-on-device', () => {}), { disabled: true }));
+        else if (track.onDevice === 'current') row.append(Object.assign(document.createElement('span'), { className: 'on-device', textContent: name, title: `The ${name} plays this track itself; the router is silent here` }));
+        else if (clips) row.append(button(track.onDevice ? 'Send again' : `To ${name}`, track.onDevice ? `The clips were changed since they were written into the ${name}` : `Write this track's clips into the sequencer of the ${name}`, `btn-on-device${track.onDevice ? ' changed' : ''}`, send));
+        if (track.onDevice && !busy) row.append(button('Take back', 'The router plays this track again', 'btn-on-device', () => this._send({ type: 'daw-track-from-device', trackIdx: index })));
+        return row;
+    }
+
+    _sequencerResult(msg) {
+        clearTimeout(this._sequencerTimer);
+        this._sequencerBusy = null;
+        if (this.dawState) this._renderGrid();
+        if (msg.ok && msg.op === 'send_tracks') {
+            const { track, pattern } = msg.written.at(-1);
+            const dropped = msg.written.reduce((sum, w) => sum + (w.dropped || 0), 0);
+            this._flashSessionStatus(`Written and checked: track ${track}, ${pattern === 1 ? 'pattern 1' : `patterns 1-${pattern}`}${dropped ? `; ${dropped} notes left out (one note per step on drum tracks)` : ''}${msg.followsMidiClock ? '' : '. The instrument does not follow MIDI clock: set its MIDI Sync to Auto'}`);
+        } else if (msg.ok && msg.op === 'enable_replies') this._flashSessionStatus('The instrument answers now: send the track again');
+        else if (!msg.ok && /does not answer/.test(msg.error) && msg.op === 'send_tracks') {
+            if (confirm('The instrument does not answer, and nothing was written.\n\nMost likely its USB MIDI setting "Transmit System Exclusive" is off. Switch it on?')) this._send({ type: 'device-sequencer', target: msg.target, op: 'enable_replies' });
+        } else if (!msg.ok) this._flashSessionStatus(msg.error, true);
     }
 
     _renderTrackControls() {

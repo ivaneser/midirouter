@@ -1,7 +1,7 @@
 /* === MIDI Router — auto-connect all to all === */
 
 import { DeviceManager } from './device-manager.js?v=125';
-import { DAWUI } from './daw-ui.js?v=70';
+import { DAWUI } from './daw-ui.js?v=71';
 import { ConfigEditor } from './config-editor.js';
 import { PianoRoll } from './piano-roll.js?v=57';
 import { AudioListener, sliderToGain } from './audio-listener.js?v=15';
@@ -337,6 +337,7 @@ function handleMessage(msg) {
         case 'daw_visual_event':
         case 'daw_session_list':
         case 'daw_session_error':
+        case 'device-sequencer-result':
             dawUI.handleMessage(msg);
             break;
 

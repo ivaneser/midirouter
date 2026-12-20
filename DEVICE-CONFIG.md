@@ -107,6 +107,7 @@ DEVICE-MAPPING.md. The files in `library/` are complete examples (`export_device
 | `controls_nrpn.algorithms`, `guide`, `init` | FM algorithms for the picker, a sound-design text and an init patch for MCP clients. |
 | `patterns` (on `Arp Pattern`) | Rhythms as 16-step bit masks, bit 0 = first step; further values are patterns stored on the device. |
 | `sketches` (on `Filter Type`) | The curve drawn for each option: `lp`, `hp`, `bp`, `band`, `notch`, `peak`, `low`, `high`, `tilt`, `allpass`, `sat`, `fold`, `wrap`, `crush`, `reso`, `flat`, `off`, `other`. |
+| `sequencer` | The protocol of the instrument's own sequencer, when the router can write patterns into it: `"patterns-7f1c0c"`, the SEQTRAK's (device-sequencer.js). |
 | `ccFunctions` | The CCs of `volume`, `pan`, `cutoff`, `resonance`, for controllers whose profile names such functions (`ccFunctions` in `controller_profiles/`). |
 
 ## Preset selection (`map.presetName`)

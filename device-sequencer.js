@@ -1,0 +1,277 @@
+// Patterns inside an instrument: read them, write clips into them, put them back.
+//
+// A device has this when its map says `sequencer: "patterns-7f1c0c"`: the protocol its sequencer
+// speaks, named by the model bytes of its System Exclusive messages (the SEQTRAK's).
+// The messages are described in github.com/jaeggerr/seqtrak-docs (MIT), docs/04-sequencer-editing.md. What shapes this file:
+//   - a write is never acknowledged, so everything written is read back and compared
+//   - a write lands in the pattern that is SELECTED on the track, in the CURRENT project: both are checked around it
+//   - a request is sometimes lost, so silence is asked again and never taken for "empty"
+//   - the instrument's own sequencer must stand still
+
+export class SequencerError extends Error {}
+
+export const SEQUENCERS = ['patterns-7f1c0c'];
+export const TICKS_PER_BEAT = 480, TICKS_PER_STEP = 120, MAX_STEPS = 128, PATTERNS = 6, TRACKS = 11;
+const CENTRE = 60;          // a note on the grid stands at tick 60 of its step
+const GAP_MS = 2, REPLY_MS = 250, TRIES = 4, MAX_EVENTS = 1024;
+const DRUM_TYPE = 1, MAX_GATE = 16383;
+const HEAD = [0xf0, 0x43], MODEL = [0x7f, 0x1c, 0x0c];
+
+const to14 = n => [n >> 7, n & 127];
+const from14 = (msb, lsb) => (msb << 7) | lsb;
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+// One instrument's request and reply channel. `send(bytes)` puts a message on its port; feed it what arrives with receive().
+export class SequencerLink {
+    constructor(send, { replyMs = REPLY_MS, gapMs = GAP_MS } = {}) {
+        this.send = send;
+        this.replyMs = replyMs;
+        this.gapMs = gapMs;
+        this.pending = null;
+    }
+
+    // True when the message answers the request that is waiting.
+    receive(bytes) {
+        const wait = this.pending;
+        if (!wait || bytes.length < 10 || bytes[1] !== 0x43 || (bytes[2] & 0xf0) !== 0x10 || bytes.at(-1) !== 0xf7
+            || !MODEL.every((b, i) => bytes[3 + i] === b) || !wait.address.every((b, i) => bytes[6 + i] === b)) return false;
+        this.pending = null;
+        clearTimeout(wait.timer);
+        wait.resolve(bytes.slice(9, -1));
+        return true;
+    }
+
+    _ask(address) {
+        return new Promise(resolve => {
+            this.pending = { address, resolve, timer: setTimeout(() => { this.pending = null; resolve(null); }, this.replyMs) };
+            this.send([...HEAD, 0x30, ...MODEL, ...address, 0xf7]);
+        });
+    }
+
+    async read(address) {
+        for (let i = 0; i < TRIES; i++) {
+            const data = await this._ask(address);
+            if (data) return data;
+        }
+        throw new SequencerError('The instrument does not answer. Check that it is on and that its USB MIDI setting "Transmit System Exclusive" is on (enable_replies switches it on)');
+    }
+
+    async byte(address) {
+        const data = await this.read(address);
+        if (!data.length) throw new SequencerError(`The instrument gave no value for ${address.map(b => b.toString(16)).join(' ')}`);
+        return data.length > 1 ? from14(data[0], data[1]) : data[0];
+    }
+
+    async write(address, data = []) {
+        this.send([...HEAD, 0x10, ...MODEL, ...address, ...data, 0xf7]);
+        await sleep(this.gapMs);
+    }
+}
+
+const AT = {
+    replies: [0, 0, 0x10], sync: [0, 0, 0x2a], playing: [1, 0x10, 0x20], recording: [1, 0x10, 0x21], sampling: [1, 0x10, 0x22],
+    project: [1, 0x10, 0x15], tempo: [0x30, 0x40, 0x76], allPatterns: [0x30, 0x40, 0x79],
+    type: t => [1, 0x10 | t, 0x3c], clear: t => [1, 0x10 | t, 0x37],
+    selected: t => [0x30, 0x50 | t, 0x0f], steps: (t, pattern) => [0x30, 0x50 | t, 0x16 + 2 * pattern],
+};
+
+// The settings of the instrument that matter here.
+export async function status(link) {
+    const out = {};
+    for (const key of ['project', 'tempo', 'playing', 'recording', 'sync']) out[key] = await link.byte(AT[key]);
+    return { project: out.project + 1, tempo: out.tempo, playing: out.playing === 1, recording: out.recording === 1, followsMidiClock: out.sync === 1 };
+}
+
+// Lets the instrument answer at all; the only setting this file changes without reading it first.
+export async function enableReplies(link) {
+    await link.write(AT.replies, [1]);
+    return { enabled: await link.byte(AT.replies) === 1 };
+}
+
+async function assertStill(link) {
+    if (await link.byte(AT.playing)) throw new SequencerError('The sequencer of the instrument is running: stop it first');
+    if (await link.byte(AT.recording) || await link.byte(AT.sampling)) throw new SequencerError('The instrument is recording: stop it first');
+}
+
+// ---- The two ways a track keeps its notes. Both speak in events { tick, note, velocity, gate, raw } ----
+
+// Drum tracks: at most one note in a step, addressed by the step.
+const stepGrid = track => ({
+    async read(link, steps) {
+        const events = [];
+        for (let step = 0; step < steps; step++) {
+            const d = await link.read([0x70, 0x40 | track, step]);
+            if (d.length >= 6) events.push({ tick: step * TICKS_PER_STEP + d[3], note: d[0], velocity: d[1], gate: from14(d[4], d[5]), retrigger: d[2] });
+        }
+        return events;
+    },
+    async add(link, e) {
+        const step = Math.floor(e.tick / TICKS_PER_STEP), micro = e.tick % TICKS_PER_STEP;
+        await link.write([0x70, track, 0], [step, e.note, e.velocity, ...to14(e.gate)]);
+        if (micro !== CENTRE) await link.write([0x70, 0x10 | track, 0], [step, micro]);
+        if (e.retrigger) await link.write([0x70, 0x10 | track, 3], [step, e.retrigger]);
+    },
+});
+
+// The other tracks: a list of events, several at a time allowed. Drum tracks turned into synths count from 0 in their own
+// block; the synths, DX and the sampler count from 0 in another.
+const eventList = track => {
+    const [add, get, n] = track < 7 ? [0x22, 0x25, track] : [0x72, 0x75, track - 7];
+    return {
+        async read(link) {
+            const events = [];
+            for (let i = 0; i < MAX_EVENTS; i++) {
+                const d = await link.read([get, (n << 4) | (i >> 7), i & 127]);
+                if (d.length < 8) return events;
+                events.push({ tick: from14(d[0], d[1]), note: d[3], velocity: d[4], gate: from14(d[6], d[7]), raw: d.slice(0, 8) });
+            }
+            throw new SequencerError(`The pattern holds more than ${MAX_EVENTS} events`);
+        },
+        add: (link, e) => link.write([add, n << 4, 0], e.raw ?? [...to14(e.tick), 0, e.note, e.velocity, 0, ...to14(e.gate)]),
+    };
+};
+
+const same = (a, b) => {
+    const keys = list => list.map(e => (e.raw ?? [...to14(e.tick), 0, e.note, e.velocity, 0, ...to14(e.gate)]).filter((_, i) => i !== 5).join() + `,${e.retrigger || 0}`).sort();
+    const [x, y] = [keys(a), keys(b)];
+    return x.length === y.length && x.every((k, i) => k === y[i]);
+};
+
+const storeOf = async (link, track) => (await link.byte(AT.type(track)) === DRUM_TYPE ? { drum: true, ...stepGrid(track) } : eventList(track));
+
+async function select(link, track, pattern) {
+    await link.write(AT.selected(track), [pattern]);
+    const now = await link.byte(AT.selected(track));
+    if (now !== pattern) throw new SequencerError(`Pattern ${pattern + 1} of track ${track + 1} could not be selected (the instrument stays on ${now + 1})`);
+}
+
+// ---- Clips and events ----
+
+// Clip notes (beats) as events of a pattern of `steps` steps. A drum track has one note in a step: the first stays.
+export function eventsOf(notes, steps, drum) {
+    const events = [], taken = new Set();
+    let dropped = 0;
+    for (const n of [...notes].sort((a, b) => a.start - b.start || b.velocity - a.velocity)) {
+        const tick = Math.min(steps * TICKS_PER_STEP - 1, Math.round(n.start * TICKS_PER_BEAT) + CENTRE);
+        const step = Math.floor(tick / TICKS_PER_STEP);
+        if (drum && taken.has(step)) { dropped++; continue; }
+        taken.add(step);
+        events.push({ tick, note: n.note, velocity: Math.max(1, Math.min(127, n.velocity || 80)), gate: Math.max(1, Math.min(MAX_GATE, Math.round(n.dur * TICKS_PER_BEAT))) });
+    }
+    return { events, dropped };
+}
+
+export const notesOf = events => events.filter(e => !e.raw || e.raw[2] === 0).map(e => ({
+    note: e.note, velocity: e.velocity, start: Math.max(0, Math.round((e.tick - CENTRE) / TICKS_PER_BEAT * 1000) / 1000), dur: Math.round(e.gate / TICKS_PER_BEAT * 1000) / 1000,
+}));
+
+// Why a set of clips cannot go into one track, or null. `length` is in beats.
+export function clipProblem(clips) {
+    if (clips.length > PATTERNS) return `a track of the instrument has ${PATTERNS} patterns and ${clips.length} clips were given`;
+    const long = clips.find(c => c.length * 4 > MAX_STEPS);
+    if (long) return `a clip of ${long.length} beats is too long: a pattern holds ${MAX_STEPS / 4} beats at most`;
+    if (clips.some(c => !Number.isInteger(c.pattern) || c.pattern < 0 || c.pattern >= PATTERNS)) return `patterns are numbered 1-${PATTERNS}`;
+    return new Set(clips.map(c => c.pattern)).size < clips.length ? 'two clips were given for one pattern' : null;
+}
+
+// ---- Reading ----
+
+async function readContent(link, track, store, pattern) {
+    await select(link, track, pattern);
+    const steps = await link.byte(AT.steps(track, pattern));
+    return { pattern, steps, events: await store.read(link, steps) };
+}
+
+// Reading a pattern that is not selected selects it for a moment; the selection is put back.
+export async function readPatterns(link, track, patterns) {
+    await assertStill(link);
+    const selected = await link.byte(AT.selected(track));
+    const store = await storeOf(link, track);
+    const restoreMode = await openPatterns(link, patterns ?? [selected]);
+    const out = [];
+    try { for (const pattern of patterns ?? [selected]) out.push(await readContent(link, track, store, pattern)); }
+    finally {
+        await select(link, track, selected);
+        await restoreMode();
+    }
+    return { selected, patterns: out };
+}
+
+// Patterns 4-6 exist only in the advanced mode of the project: without it the instrument silently stays on 3.
+async function openPatterns(link, patterns) {
+    if (patterns.every(p => p < 3) || await link.byte(AT.allPatterns) === 1) return async () => {};
+    await link.write(AT.allPatterns, [1]);
+    return async () => { await link.write(AT.allPatterns, [0]); };
+}
+
+// ---- Writing ----
+
+async function putContent(link, track, store, { pattern, steps, events }) {
+    await select(link, track, pattern);
+    await link.write(AT.clear(track), [pattern]);
+    await link.write(AT.steps(track, pattern), to14(steps));
+    if (await link.byte(AT.steps(track, pattern)) !== steps) throw new SequencerError(`The length of pattern ${pattern + 1} on track ${track + 1} was not taken over`);
+    if ((await store.read(link, steps)).length) throw new SequencerError(`Pattern ${pattern + 1} of track ${track + 1} could not be emptied`);
+    for (const event of events) await store.add(link, event);
+    if (await link.byte(AT.selected(track)) !== pattern) throw new SequencerError('Another pattern was selected on the instrument during the writing');
+    if (!same(await store.read(link, steps), events)) throw new SequencerError(`Pattern ${pattern + 1} of track ${track + 1} reads back differently from what was sent`);
+}
+
+// Puts back what keepPatterns() returned.
+export async function restorePatterns(link, backup) {
+    await assertStill(link);
+    if (await link.byte(AT.project) !== backup.project) throw new SequencerError(`The copy belongs to project ${backup.project + 1}: choose it on the instrument first`);
+    await openPatterns(link, backup.tracks.flatMap(t => [t.selected, ...t.patterns.map(p => p.pattern)]));
+    for (const { track, selected, patterns } of backup.tracks) {
+        const store = await storeOf(link, track);
+        for (const content of patterns) await putContent(link, track, store, content);
+        await select(link, track, selected);
+    }
+    if (backup.tempo != null) await link.write(AT.tempo, to14(backup.tempo));
+    await link.write(AT.allPatterns, [backup.allPatterns]);
+}
+
+// Writes clips into the instrument. `tracks`: [{ track, clips: [{ pattern, length, notes }] }], track and pattern from 0.
+// `keep(backup)` gets what was there before and must have stored it before anything is changed. When a write fails, the
+// old content is put back. The first pattern written on each track stays selected.
+export async function writePatterns(link, tracks, { tempo, keep }) {
+    await assertStill(link);
+    for (const { track, clips } of tracks) {
+        const problem = clipProblem(clips);
+        if (problem) throw new SequencerError(`Track ${track + 1}: ${problem}`);
+    }
+    const backup = { project: await link.byte(AT.project), allPatterns: await link.byte(AT.allPatterns), tempo: tempo == null ? null : await link.byte(AT.tempo), tracks: [] };
+    const stores = new Map();
+    for (const { track, clips } of tracks) {
+        stores.set(track, await storeOf(link, track));
+        const { selected, patterns } = await readPatterns(link, track, clips.map(c => c.pattern));
+        backup.tracks.push({ track, selected, patterns });
+    }
+    await keep(backup);
+
+    const written = [];
+    try {
+        await openPatterns(link, tracks.flatMap(t => t.clips.map(c => c.pattern)));
+        for (const { track, clips } of tracks) {
+            const store = stores.get(track);
+            for (const clip of clips) {
+                const steps = Math.max(1, Math.round(clip.length * 4));
+                const { events, dropped } = eventsOf(clip.notes, steps, store.drum);
+                if (await link.byte(AT.project) !== backup.project) throw new SequencerError('Another project was chosen on the instrument during the writing');
+                await putContent(link, track, store, { pattern: clip.pattern, steps, events });
+                written.push({ track: track + 1, pattern: clip.pattern + 1, steps, notes: events.length, ...(dropped ? { dropped } : {}) });
+            }
+            await select(link, track, clips[0].pattern);
+        }
+        if (tempo != null) {
+            const bpm = Math.max(5, Math.min(300, Math.round(tempo)));
+            await link.write(AT.tempo, to14(bpm));
+            if (await link.byte(AT.tempo) !== bpm) throw new SequencerError('The tempo was not taken over');
+        }
+    } catch (error) {
+        try { await restorePatterns(link, backup); }
+        catch (again) { throw new SequencerError(`${error.message}. The old patterns could not be put back (${again.message}); their copy is kept`); }
+        throw new SequencerError(`${error.message}. The old patterns were put back`);
+    }
+    return { project: backup.project + 1, written };
+}

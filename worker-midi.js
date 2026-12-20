@@ -21,6 +21,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'url';
+import { DeviceSequencers } from './device-sequencers.js';
+import { SequencerError } from './device-sequencer.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -876,7 +878,7 @@ class MIDIRouterWorker {
             let nextAt = first + pass * loopMs;
             const fire = () => {
                 if (playback.stopAtMs != null && nextAt >= playback.stopAtMs) return;
-                this._sendToSynthOutputs(noteOn(channel - 1, note.note, note.velocity > 0 ? note.velocity : 80));
+                if (!this.daw?.tracks[trackIdx]?.onDevice) this._sendToSynthOutputs(noteOn(channel - 1, note.note, note.velocity > 0 ? note.velocity : 80));
                 if (bridged.has(note)) {
                     // Its note-off would land on the next pass's note-on of the same note: leave it out.
                     (playback.held ??= new Set()).add(key);   // still sounding: a stop must release it
@@ -1199,7 +1201,7 @@ class MIDIRouterWorker {
                 event.nextOnTick = first + (Math.floor((tick - first) / playback.loopTicks) + 1) * playback.loopTicks;
                 const channel = Math.max(1, event.channel || 1);
                 const key = `${channel}:${event.note}`;
-                this._sendToSynthOutputs(noteOn(channel - 1, event.note, event.velocity > 0 ? event.velocity : 80));
+                if (!this.daw?.tracks[trackIdx]?.onDevice) this._sendToSynthOutputs(noteOn(channel - 1, event.note, event.velocity > 0 ? event.velocity : 80));
                 if (event.bridged) { (playback.held ??= new Set()).add(key); continue; }   // no note-off at the loop end: the next pass retriggers it
                 playback.active.set(key, (playback.active.get(key) || 0) + 1);
                 const offTick = tick + event.durationTicks;
@@ -2185,6 +2187,7 @@ class MIDIRouterWorker {
     }
 
     _onIncomingMessage(deviceName, deltaTime, bytes) {
+        if (bytes[0] === 0xf0 && this._sequencers?.receive(deviceName, bytes)) return;
         if (bytes[0] === 0xf0 && bytes.length > 6) console.log(`[SYSEX] in from ${deviceName} (${bytes.length} bytes): ${bytes.map(x => x.toString(16).padStart(2, '0')).join(' ')}`);
         if (bytes[0] === 0xf0) {
             this._presetNames ??= new PresetNames(devicesFolder());
@@ -2703,6 +2706,11 @@ class MIDIRouterWorker {
                     this._broadcastState();
                 }
                 break;
+            // The router plays the track again (it goes to the instrument through a sequencer request).
+            case 'daw_track_from_device':
+                daw.setOnDevice(msg.trackIdx, null);
+                this._broadcastState();
+                break;
             case 'daw_add_clip':
                 if (Number.isInteger(msg.trackIdx)) {
                     daw.addClip(msg.trackIdx);
@@ -3205,6 +3213,27 @@ class MIDIRouterWorker {
         setTimeout(() => this._drainNrpnQueue(), NRPN_GAP_MS).unref?.();
     }
 
+    // Requests for the sequencer inside an instrument (see device-sequencers.js); the answer carries the request's id.
+    async _sequencerRequest(msg) {
+        const reply = result => parentPort?.postMessage({ type: 'device_sequencer_result', id: msg.id, ...result });
+        try {
+            this._sequencers ??= new DeviceSequencers({
+                daw: this.daw, folder: path.join(__dirname, 'device_patterns'),
+                protocolOf: target => this._deviceCatalog().mapFor(target)?.sequencer,
+                send: (target, bytes) => {
+                    const output = this.outputs.get(target);
+                    if (!output) throw new SequencerError(`no output "${target}"`);
+                    output.sendMessage(Buffer.from(bytes));
+                },
+            });
+            reply({ ok: true, ...await this._sequencers.run(msg.target, msg.op, msg.args || {}) });
+        } catch (error) {
+            if (!(error instanceof SequencerError)) console.error('[SEQUENCER]', error);
+            reply({ ok: false, error: error.message });
+        }
+        this._broadcastState();
+    }
+
     _deviceCatalog() { return this._catalog ??= new DeviceCatalog(devicesFolder()); }
 
     // Patch read-back: the NRPN write `controls_nrpn.patchRequest` of its configuration makes a device send its
@@ -3495,6 +3524,8 @@ if (parentPort) {
         worker._handleUiPerformance(msg);
     } else if (msg.type === 'net_smoothing') {
         (worker.netSmoother ??= new NetworkSmoother('auto')).setMode(msg.mode);
+    } else if (msg.type === 'device_sequencer') {
+        worker._sequencerRequest(msg);
     } else if (msg.type === 'nrpn_read') {
         if (Number.isInteger(msg.channel) && msg.channel >= 1 && msg.channel <= 16) {
             try { worker._startNrpnRead(msg.id, msg.target, msg.channel); }

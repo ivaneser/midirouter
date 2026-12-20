@@ -1,0 +1,60 @@
+// A SEQTRAK's sequencer as far as the router uses it, answering like the real one is documented to (including its traps:
+// patterns 4-6 silently refused in normal mode, drum tracks answering only step requests, lost requests).
+export class VirtualSeqtrak {
+    constructor(reply = () => {}) {
+        Object.assign(this, { reply, replies: true, lose: 0, requests: 0, corrupt: false, writes: 0 });
+        this.mem = new Map([['0 0 16', [1]], ['0 0 42', [1]], ['1 16 32', [0]], ['1 16 33', [0]], ['1 16 34', [0]], ['1 16 21', [0]], ['48 64 118', [0, 120]], ['48 64 121', [0]]]);
+        for (let t = 0; t < 11; t++) {
+            this.mem.set(`1 ${0x10 | t} 60`, [t < 7 ? 1 : 2]);
+            this.mem.set(`48 ${0x50 | t} 15`, [0]);
+            for (let p = 0; p < 6; p++) this.mem.set(`48 ${0x50 | t} ${0x16 + 2 * p}`, [0, 16]);
+        }
+        this.patterns = Array.from({ length: 11 }, () => Array.from({ length: 6 }, () => []));   // raw events of 8 bytes
+        this.retrigger = new Map();
+    }
+    get(key) { return this.mem.get(key); }
+    selected(t) { return this.mem.get(`48 ${0x50 | t} 15`)[0]; }
+    events(t) { return this.patterns[t][this.selected(t)]; }
+    isDrum(t) { return this.mem.get(`1 ${0x10 | t} 60`)[0] === 1; }
+    receive(b) {
+        if (b[0] === 0xfa || b[0] === 0xfc) { this.mem.set('1 16 32', [b[0] === 0xfa ? 1 : 0]); return; }
+        if (b[0] !== 0xf0) return;
+        const [h, m, l] = b.slice(6, 9), data = b.slice(9, -1);
+        if (b[2] === 0x30) {
+            if (!this.replies || (this.lose && ++this.requests % this.lose === 0)) return;
+            const found = this._read(h, m, l);
+            if (found) this.reply([0xf0, 0x43, 0x10, 0x7f, 0x1c, 0x0c, h, m, l, ...found, 0xf7]);
+        } else if (b[2] === 0x10) this._write(h, m, l, data);
+    }
+    _roll(h, m, get, base) { return h === get && (m >> 4) < (base ? 4 : 7) ? base + (m >> 4) : null; }
+    _read(h, m, l) {
+        if (h === 0x70) {
+            const t = m & 15;
+            if (t > 6 || !this.isDrum(t)) return null;
+            const e = this.events(t).find(x => Math.floor((x[0] << 7 | x[1]) / 120) === l);
+            return e ? [e[3], e[4], e.retrigger || 0, (e[0] << 7 | e[1]) % 120, e[6], e[7]] : [];
+        }
+        const t = this._roll(h, m, 0x75, 7) ?? this._roll(h, m, 0x25, 0);
+        if (t != null) return this.events(t)[(m & 15) << 7 | l]?.slice() ?? [];
+        return this.mem.get(`${h} ${m} ${l}`) ?? null;
+    }
+    _write(h, m, l, d) {
+        this.writes++;
+        const sort = list => list.sort((a, b) => (a[0] << 7 | a[1]) - (b[0] << 7 | b[1]));
+        if (h === 0x70) {
+            const t = m & 15, list = this.events(t);
+            if (!this.isDrum(t)) return;
+            const at = list.findIndex(x => Math.floor((x[0] << 7 | x[1]) / 120) === d[0]);
+            if ((m & 0x70) === 0 && l === 0) {
+                if (at >= 0) list.splice(at, 1);
+                const tick = d[0] * 120 + 60;
+                list.push([tick >> 7, tick & 127, 0, d[1], this.corrupt ? 1 : d[2], 0, d[3], d[4]]);
+            } else if ((m & 0x70) === 0x10 && at >= 0 && l === 0) { const tick = d[0] * 120 + d[1]; list[at][0] = tick >> 7; list[at][1] = tick & 127; }
+            else if ((m & 0x70) === 0x10 && at >= 0 && l === 3) list[at].retrigger = d[1];
+            sort(list);
+        } else if (h === 0x72 || h === 0x22) { const e = d.slice(); if (this.corrupt) e[4] = 1; const list = this.events((h === 0x72 ? 7 : 0) + (m >> 4)); list.push(e); sort(list); }
+        else if (h === 1 && l === 0x37) this.patterns[m & 15][d[0]] = [];
+        else if (h === 0x30 && l === 0x0f) { const limit = this.mem.get('48 64 121')[0] ? 5 : 2; this.mem.set(`${h} ${m} ${l}`, [Math.min(limit, d[0])]); }
+        else { if (h === 0 && l === 0x10) this.replies = d[0] === 1; this.mem.set(`${h} ${m} ${l}`, d.slice()); }
+    }
+}

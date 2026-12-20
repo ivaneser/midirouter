@@ -25,6 +25,7 @@
   "presetName": {"programs":2032,"bankSelectCc":32,"bankSelectPrefix":[{"cc":0,"value":63}]},
   "note": "Track N always listens on MIDI channel N. A control with \"parts\" exists on those tracks only; one with \"channel\" is for the whole project and is sent on that channel. Every Program Change needs both Bank Selects (CC 0 = 63, CC 32 = bank).",
   "source": "Yamaha SEQTRAK Data List (OS V2.00) and User Guide, as transcribed in github.com/jaeggerr/seqtrak-docs (MIT) and checked against midi.guide/d/yamaha/seqtrak",
+  "sequencer": "patterns-7f1c0c",
   "sysex": {"description":"Parameter Change: F0 43 10 7F 1C 0C <address, 3 bytes> <data> F7. Here: insertion effect A of a track, address 31 2p 00 (p = track - 1), two data bytes: the effect type.","parameterChange":[240,67,16,127,28,12,49,"location+32","low","valueHigh","valueLow",247]},
   "controls": [
    {"cc":7,"name":"Track Volume","header":"Vol","type":"slider","min":0,"max":127,"category":"mix","description":"Track volume","default":100},

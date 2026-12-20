@@ -1,5 +1,6 @@
 import { flattenControls } from './frontend/js/synth-catalog.js';
 import { buildStages } from './frontend/js/synth-stages.js';
+import { SEQUENCERS } from './device-sequencer.js';
 
 // A device configuration file: everything the router needs to know about one instrument, in one JSON file that
 // can be exported, kept in a library and imported on another router. DEVICE-CONFIG.md describes the format.
@@ -148,6 +149,7 @@ export function readDeviceConfig(input, { port } = {}) {
     }
     const mute = controls.find(c => c?.mute !== undefined && !(c.mute === true && c.type === 'toggle' && c.header && inRange(c.cc, 0, 127)));
     if (mute) problems.push(`"${mute.name}": mute must be true, on a toggle with cc and header`);
+    if (map.sequencer !== undefined && !SEQUENCERS.includes(map.sequencer)) problems.push(`sequencer must be one of: ${SEQUENCERS.join(', ')}`);
     if (map.sysex !== undefined) {
         const template = map.sysex?.parameterChange;
         if (!isObject(map.sysex) || !Array.isArray(template) || template.length > 256 || template[0] !== 0xF0 || template.at(-1) !== 0xF7 ||

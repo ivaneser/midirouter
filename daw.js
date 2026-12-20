@@ -61,6 +61,8 @@ export function clipSignature(clip) {
     return hash >>> 0;
 }
 
+export const filledClips = track => track.clips.filter(clip => clip.notes.length > 0);
+
 class DAWEngine {
     constructor(opts = {}) {
         this.tempo = opts.tempo || 120;          // BPM
@@ -163,6 +165,8 @@ class DAWEngine {
             armed: false,
             muted: false,
             soloed: false,
+            // Signatures of the clips as they were written into the instrument, which plays this track itself; null: the router plays it.
+            onDevice: null,
             // Song: the order in which the track plays its clips, over and over. mode: 'off' (clips are
             // launched by hand), 'fill' (a press on a clip adds it to the order) or 'play'; pos is the step
             // that plays now.
@@ -559,8 +563,22 @@ class DAWEngine {
         this.tracks.forEach((track, i) => {
             track.channel = i + 1;
             track.channelAssigned = false;
+            track.onDevice = null;
         });
         this.clipState.fill(-1);
+    }
+
+    // 'current' or 'changed' (edited since it was sent) when the instrument plays the track itself, else null.
+    deviceState(track) {
+        if (!track?.onDevice) return null;
+        const now = filledClips(track).map(clipSignature);
+        return now.length === track.onDevice.length && now.every((sig, i) => sig === track.onDevice[i]) ? 'current' : 'changed';
+    }
+
+    // `signatures`: the clips that were sent; null: the router plays the track again.
+    setOnDevice(trackIdx, signatures) {
+        const track = this.tracks[trackIdx];
+        if (track) track.onDevice = signatures?.length ? signatures : null;
     }
 
     // Clear a single clip (long-press on a pad): drop its notes and reset its
@@ -1209,6 +1227,7 @@ class DAWEngine {
             // A new array, so a clip that is playing is read afresh.
             clip.notes = clip.notes.map(n => (n.channel === track.channel ? { ...n, channel } : n));
         }
+        if (track.channel !== channel) track.onDevice = null;   // another part of the instrument, or another instrument
         track.channel = channel;
         track.channelAssigned = true;
         return true;
@@ -1395,6 +1414,7 @@ class DAWEngine {
             armed: t.armed,
             muted: t.muted,
             soloed: t.soloed,
+            onDevice: this.deviceState(t),
             song: { steps: [...t.song.steps], mode: t.song.mode, pos: t.song.pos },
         }));
         return {
@@ -1451,6 +1471,7 @@ class DAWEngine {
                 armed: t.armed,
                 muted: t.muted,
                 soloed: t.soloed,
+                ...(t.onDevice ? { onDevice: [...t.onDevice] } : {}),
                 ...(t.song.steps.length ? { song: [...t.song.steps] } : {}),
                 clips: t.clips.map((c) => ({
                     length: c.length,
@@ -1512,6 +1533,7 @@ class DAWEngine {
             track.armed = !!td.armed;
             track.muted = !!td.muted;
             track.soloed = !!td.soloed;
+            track.onDevice = Array.isArray(td.onDevice) && td.onDevice.length ? td.onDevice.filter(Number.isInteger) : null;
             track.song = { steps: [], mode: 'off', pos: 0 };
             // The saved track defines its own clip count.
             track.clips = this._makeClips(Math.max(1, Math.min(MAX_SLOTS_PER_TRACK, td.clips.length)));

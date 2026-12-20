@@ -17,3 +17,5 @@ sessions/.recent
 user_presets/
 # DAW sessions with the instruments' presets (per machine)
 sessions/
+# copies of the patterns that were in the instruments before the router wrote there (per machine)
+device_patterns/
