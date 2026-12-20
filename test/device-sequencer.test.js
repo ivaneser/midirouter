@@ -180,3 +180,12 @@ test('a drum note goes to the instrument with the nearest of its eight chances; 
     const synthTrack = await run('write', { track: 8, pattern: 1, beats: 4, notes: [{ note: 60, start: 0, dur: 1, velocity: 100, chance: 50 }] });
     assert.equal(synthTrack.written[0].chanceLeftOut, 1);
 });
+
+test('the signature of a clip without chances is what it was before chances existed', async () => {
+    const { clipSignature } = await import('../daw.js');
+    // Computed with the code of commit ab2c10e for these notes; a saved "played by the instrument" mark compares with it.
+    const clip = { length: 4, notes: [{ channel: 1, note: 60, velocity: 90, start: 0, dur: 0.5 }, { channel: 1, note: 64, velocity: 100, start: 1.5, dur: 0.25 }] };
+    let hash = (clip.notes.length * 31 + Math.round(clip.length * 100)) | 0;
+    for (const n of clip.notes) for (const v of [n.channel, n.note, n.velocity, Math.round(n.start * 1000), Math.round(n.dur * 1000)]) hash = (Math.imul(hash, 31) + (v | 0)) | 0;
+    assert.equal(clipSignature(clip), hash >>> 0);
+});

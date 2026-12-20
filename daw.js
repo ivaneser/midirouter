@@ -60,7 +60,8 @@ export const MAX_SONG_STEPS = 64;
 export function clipSignature(clip) {
     let hash = (clip.notes.length * 31 + Math.round((clip.length || 0) * 100)) | 0;
     for (const n of clip.notes) {
-        for (const v of [n.channel, n.note, n.velocity, Math.round(n.start * 1000), Math.round(n.dur * 1000), n.chance ?? 100]) hash = (Math.imul(hash, 31) + (v | 0)) | 0;
+        for (const v of [n.channel, n.note, n.velocity, Math.round(n.start * 1000), Math.round(n.dur * 1000)]) hash = (Math.imul(hash, 31) + (v | 0)) | 0;
+        if (n.chance) hash = (Math.imul(hash, 31) + 1000 + n.chance) | 0;   // only when set: older signatures of the same notes stay equal
     }
     return hash >>> 0;
 }
