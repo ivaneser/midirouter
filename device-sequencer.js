@@ -12,7 +12,10 @@ export class SequencerError extends Error {}
 
 export const SEQUENCERS = ['patterns-7f1c0c'];
 export const TICKS_PER_BEAT = 480, TICKS_PER_STEP = 120, MAX_STEPS = 128, PATTERNS = 6, TRACKS = 11;
-const CENTRE = 60;          // a note on the grid stands at tick 60 of its step
+// Where a note on the grid stands in its step: tick 60 on a drum track (the instrument puts it there), tick 0 in an event
+// list. Measured on a SEQTRAK by its audio output: list notes at tick 60 sounded half a step late, drum notes on time.
+const CENTRE = 60;
+const centreOf = drum => (drum ? CENTRE : 0);
 const GAP_MS = 2, REPLY_MS = 250, TRIES = 4, MAX_EVENTS = 1024;
 const DRUM_TYPE = 1, MAX_GATE = 16383;
 const HEAD = [0xf0, 0x43], MODEL = [0x7f, 0x1c, 0x0c];
@@ -152,7 +155,7 @@ export function eventsOf(notes, steps, drum) {
     const events = [], taken = new Set();
     let dropped = 0;
     for (const n of [...notes].sort((a, b) => a.start - b.start || b.velocity - a.velocity)) {
-        const tick = Math.min(steps * TICKS_PER_STEP - 1, Math.round(n.start * TICKS_PER_BEAT) + CENTRE);
+        const tick = Math.min(steps * TICKS_PER_STEP - 1, Math.round(n.start * TICKS_PER_BEAT) + centreOf(drum));
         const step = Math.floor(tick / TICKS_PER_STEP);
         if (drum && taken.has(step)) { dropped++; continue; }
         taken.add(step);
@@ -162,7 +165,7 @@ export function eventsOf(notes, steps, drum) {
 }
 
 export const notesOf = events => events.filter(e => !e.raw || e.raw[2] === 0).map(e => ({
-    note: e.note, velocity: e.velocity, start: Math.max(0, Math.round((e.tick - CENTRE) / TICKS_PER_BEAT * 1000) / 1000), dur: Math.round(e.gate / TICKS_PER_BEAT * 1000) / 1000,
+    note: e.note, velocity: e.velocity, start: Math.max(0, Math.round((e.tick - centreOf(!e.raw)) / TICKS_PER_BEAT * 1000) / 1000), dur: Math.round(e.gate / TICKS_PER_BEAT * 1000) / 1000,
 }));
 
 // Why a set of clips cannot go into one track, or null. `length` is in beats.

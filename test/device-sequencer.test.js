@@ -24,9 +24,10 @@ function setup(t) {
     return { synth, daw, sequencers, folder, run: (op, args = {}) => sequencers.run(PORT, op, args) };
 }
 
-test('clip notes become events at the middle of their step, and back', () => {
+test('clip notes become events on the grid (drum steps: at their middle), and back', () => {
     const { events } = eventsOf([note(60, 0), note(64, 1.25, 0.25), note(67, 1.27)], 16, false);
-    assert.deepEqual(events.map(e => e.tick), [60, 660, 670]);
+    assert.deepEqual(events.map(e => e.tick), [0, 600, 610]);
+    events.forEach(e => { e.raw = [0, 0, 0, 0, 0, 0, 0, 0]; });   // as read from the instrument
     assert.deepEqual(notesOf(events).map(n => [n.note, n.start, n.dur]), [[60, 0, 0.5], [64, 1.25, 0.25], [67, 1.271, 0.5]]);
     // A drum track has one note in a step; a note just before the end stays inside the pattern.
     const drum = eventsOf([note(60, 0), note(62, 0.01), note(60, 3.99)], 16, true);
