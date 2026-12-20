@@ -48,6 +48,36 @@ export const FIXED_PARTS = {
     ],
 };
 
+// Port names each built-in configuration is recognized by, as an exported file lists them.
+export const BUILT_IN_MATCH = {
+    'craft-synth': ['craft synth'],
+    'korg-nts-1': ['nts-1 digital kit'],
+    'arturia-microfreak': ['microfreak', 'micro freak', 'micro-freak', 'micro_freak'],
+    'waldorf-blofeld': ['blofeld'],
+    'preenfm2': ['preenfm', 'preen fm', 'pre-enfm'],
+    'yamaha-seqtrak': ['seqtrak'],
+};
+
+// Instruments without presets of their own: the sounds the user saves on the router (map file per model).
+export const SAVED_SOUND_FILES = { 'korg-nts-1': 'korg_nts1' };
+
+// Devices imported from configuration files (device-config.js): { model, file, id, name, match, parts, savedSounds },
+// the newest first. They extend the tables above and win over a built-in configuration for the same port.
+let imported = [];
+
+export function registerDevices(devices) {
+    for (const { model } of imported) for (const table of [MAP_FILES, MULTITIMBRAL_PARTS, FIXED_PARTS, SAVED_SOUND_FILES]) delete table[model];
+    imported = (Array.isArray(devices) ? devices : []).filter(d => /^user_[\w-]+$/.test(d?.model) && Array.isArray(d.match));
+    for (const { model, file, parts, savedSounds } of imported) {
+        MAP_FILES[model] = file;
+        if (Array.isArray(parts)) FIXED_PARTS[model] = parts;
+        if (parts) MULTITIMBRAL_PARTS[model] = Array.isArray(parts) ? parts.length : parts;
+        if (savedSounds) SAVED_SOUND_FILES[model] = file;
+    }
+}
+
+export const importedDevices = () => imported;
+
 /** The fixed track a part is ({ name, presets }), or undefined for parts the user adds and names by number. */
 export function fixedPart(portName, part) {
     return FIXED_PARTS[classifySynthPortName(portName).model]?.[Number(part) - 1];
@@ -79,6 +109,13 @@ export function flattenControls(map) {
  * @returns {{supported: boolean, model: string|null}}
  */
 export function classifySynthPortName(name) {
+    const look = String(name ?? '').toLowerCase();
+    const own = imported.find(device => device.match.some(part => look.includes(part)));
+    return own ? { supported: true, model: own.model } : classifyBuiltIn(name);
+}
+
+/** The same for the configurations that come with the router only. */
+export function classifyBuiltIn(name) {
     if (name == null) {
         return { supported: false, model: null };
     }
@@ -216,10 +253,16 @@ export function arpStepControls(arp) {
 }
 
 // The SysEx message that sets one sound parameter: the map's template with the part (location), the
-// parameter index (high and low 7 bits) and the value filled in.
+// parameter index (high and low 7 bits) and the value filled in: `value` is one byte, `valueHigh` and
+// `valueLow` are the two halves of a 14-bit one. A name may add a number ("location+32").
 export function buildSysexParamBytes(sysex, param, value, part = 0) {
-    const fill = { location: Math.max(0, Math.min(15, part | 0)), high: (param >> 7) & 127, low: param & 127, value: Math.max(0, Math.min(127, Math.round(Number(value)) || 0)) };
-    return (sysex?.parameterChange || []).map(b => typeof b === 'string' ? fill[b] : b);
+    const number = Math.max(0, Math.round(Number(value)) || 0);
+    const fill = { location: Math.max(0, Math.min(15, part | 0)), high: (param >> 7) & 127, low: param & 127, value: Math.max(0, Math.min(127, number)), valueHigh: Math.min(16383, number) >> 7, valueLow: Math.min(16383, number) & 127 };
+    return (sysex?.parameterChange || []).map(b => {
+        if (typeof b !== 'string') return b;
+        const [name, plus] = b.split('+');
+        return fill[name] + Number(plus || 0);
+    });
 }
 
 /**

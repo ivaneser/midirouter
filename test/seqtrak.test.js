@@ -15,9 +15,9 @@ const { map, presets } = catalog.forPort(PORT.name);
 const named = name => map.controls.find(c => c.name === name);
 
 test('every SEQTRAK control is placed once on every track that has it', () => {
-    assert.equal(new Set(map.controls.map(c => c.cc)).size, map.controls.length, 'no CC twice');
+    assert.equal(new Set(map.controls.map(c => c.cc ?? `sysex ${c.sndp}`)).size, map.controls.length, 'no CC twice');
     for (let part = 1; part <= 11; part++) {
-        const own = controlsForPart(map.controls, part);
+        const own = controlsForPart(map.controls, part).filter(c => !c.header);   // volume and pan are in the header
         const placed = buildStages(own, map.ui).flatMap(s => s.modules).flatMap(m => m.groups).flatMap(g => g.controls.map(c => c.name));
         assert.deepEqual([...placed].sort(), own.map(c => c.name).sort(), `track ${part}`);
     }
@@ -72,5 +72,18 @@ test('MCP: SEQTRAK tracks have their own parameters and sounds; project controls
     assert.ok((await call('select_preset', { device: 'seqtrak', channel: 11, preset: 1 })).error);
     assert.equal((await call('list_presets', { device: 'seqtrak part 10' })).data.total, 100);
     assert.equal((await call('list_presets', { device: 'seqtrak part 11' })).data.total, 0);
+    for (const device of [{ device: 'seqtrak part 10' }, { device: 'seqtrak', channel: 10 }]) {
+        sent.length = 0;
+        assert.ok(!(await call('set_parameter', { ...device, parameter: 'Track FX Type', value: 'BEAT REPEAT' })).error);
+        assert.deepEqual(sent, [[0xF0, 0x43, 0x10, 0x7F, 0x1C, 0x0C, 0x31, 0x29, 0x00, 0x0C, 0x7C, 0xF7]], 'effect type of the DX track');
+    }
     assert.ok((await call('set_device_part', { device: 'seqtrak', part: 1, channel: 5 })).error);
+});
+
+test('SEQTRAK track effects: every effect has its own code, a group and names for the three sliders', () => {
+    const fx = named('Track FX Type');
+    assert.equal(fx.options.length, 86);
+    for (const list of [fx.options, fx.values]) assert.equal(new Set(list).size, 86);
+    for (const list of [fx.values, fx.optionGroups, fx.sliders]) assert.equal(list.length, 86);
+    assert.deepEqual(fx.sliders[fx.options.indexOf('UNI COMP DOWN')], ['Ratio', 'Threshold', 'Make Up Gain']);
 });

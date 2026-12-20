@@ -1,5 +1,5 @@
 import { connectedDevices } from './connected-devices.js';
-import { classifySynthPortName } from './synth-catalog.js?v=32';
+import { classifySynthPortName } from './synth-catalog.js?v=34';
 /* === DAW / Clip UI — Ableton Session View style === */
 
 export class DAWUI {

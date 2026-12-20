@@ -1,0 +1,91 @@
+# Device configuration files
+
+A configuration file teaches the router one MIDI instrument: how its port is recognized, its controls, their
+layout, its parts and its presets. It is one JSON file, so files can be kept in a library and shared.
+
+- **Page, section Devices:** *Import device* in the section's title adds a device from a file. Each device has *Import*
+  (use a file for exactly this port), *Export* (its file, also for the built-in instruments) and, when its configuration
+  was imported, *Remove*.
+- **MCP:** `get_device_config_guide` (this text), `import_device_config`, `export_device_config`,
+  `list_device_configs`, `remove_device_config`.
+
+Imported devices are stored on the router in `device_maps/user_<id>.json` and `device_maps/presets/user_<id>.json`
+(not in git) and stay after a restart. No restart is needed. An imported configuration is used instead of a
+built-in one for the same port name; the import asks before it replaces anything.
+
+## Example
+
+```json
+{
+  "format": "midirouter-device",
+  "version": 1,
+  "id": "example-poly-8",
+  "name": "Example Poly-8",
+  "match": ["poly-8"],
+  "map": {
+    "manufacturer": "Example",
+    "model": "Poly-8",
+    "controls": [
+      { "cc": 43, "name": "Filter Cutoff", "type": "slider", "min": 0, "max": 127, "category": "filter" },
+      { "cc": 44, "name": "Filter Resonance", "type": "slider", "min": 0, "max": 127, "category": "filter" },
+      { "cc": 16, "name": "Amp Attack", "type": "slider", "min": 0, "max": 127, "category": "env" },
+      { "cc": 17, "name": "Amp Decay", "type": "slider", "min": 0, "max": 127, "category": "env" },
+      { "cc": 18, "name": "Amp Sustain", "type": "slider", "min": 0, "max": 127, "category": "env" },
+      { "cc": 19, "name": "Amp Release", "type": "slider", "min": 0, "max": 127, "category": "env" },
+      { "cc": 50, "name": "Osc 1 Wave", "type": "dropdown", "options": ["Square", "Triangle", "Saw"], "values": [0, 64, 127], "category": "osc" }
+    ],
+    "presetName": { "programs": 200, "bankSize": 100, "bankSelectCc": 32 }
+  },
+  "presets": { "1": { "name": "First sound", "group": "Bass" } }
+}
+```
+
+The instrument is invented. Take the real numbers from the instrument's MIDI implementation chart, never guess
+them. Leave out what is not known.
+
+## Top level
+
+| Field | Meaning |
+|---|---|
+| `format`, `version` | `"midirouter-device"`, `1`. |
+| `id` | 1-48 lowercase letters, digits and `-`; made from the name when missing. A file with the same id replaces the earlier import. |
+| `name` | Shown in the list; default: manufacturer and model. |
+| `match` | Parts of the MIDI **port name** (upper and lower case are equal, at least 3 characters). The first import that fits a port is used. May be missing when the file is imported for a port (*Import* at the device, `device` in MCP). |
+| `parts` | Multitimbral instruments: a number 2-16 (the user adds parts and sets their channels), or a list of fixed tracks `{ "name": "Kick", "presets": [1, 200] }` where track N is on MIDI channel N. `presets` is the range its engine plays, `null` when its sound is not chosen by preset. |
+| `savedSounds` | `true` for an instrument without presets of its own: the user saves the controls' values under a name instead. |
+| `map` | The control map (below), required. |
+| `presets` | Preset number, counted from 1 across all banks, to `{ name, group, description, tags }`; only `name` is required. |
+
+## Controls (`map.controls`)
+
+Each control needs `name`, `type` and `cc` (0-119).
+
+| Field | Meaning |
+|---|---|
+| `type` | `slider`, `dropdown` or `toggle` (sends 127 / 0). |
+| `min`, `max` | Displayed range of a slider: within 0 to 127, or signed within -64 to 63 (64 is added when it is sent). |
+| `default`, `center` | Where the knob starts. |
+| `options`, `values` | Labels of a dropdown and the CC value each one sends; without `values` the option's index plus `min` is sent. |
+| `category` | Group: `osc`, `mix`, `filter`, `env`, `lfo`, `mod`, `amp`, `fx`, `arp`, ... |
+| `unit`, `description` | Shown text. |
+| `primary` | `true`: one main control of its group. |
+| `channel` | The control always uses this MIDI channel (a global setting). |
+| `parts` | Only these parts have the control (list of numbers). |
+| `header` | Short label (`"Vol"`, `"Pan"`): the control is shown in the title of each part. |
+| `sndp` | Instead of `cc`: parameter number sent by SysEx with the template `map.sysex.parameterChange`. |
+
+The page draws graphs by itself when the names tell what belongs together: "... Attack / Decay / Sustain / Release",
+"Filter Cutoff / Resonance", "LFO 1 Speed / Shape", "Osc 1 Wave", "... Level". Use such names.
+`map.ui` (optional) arranges the groups; `map.controls_nrpn`, `map.sysex` and `map.presetName.reply` are described in
+DEVICE-MAPPING.md. `export_device_config` shows complete files of the built-in instruments.
+
+## Preset selection (`map.presetName`)
+
+`programs` is the number of presets (default 128), `bankSize` the presets per bank (default 128), `bankSelectCc` the
+controller that carries the bank number (0 or 32) and `bankSelectPrefix` controllers sent before it, such as
+`[{ "cc": 0, "value": 63 }]`. The names can be read from the instrument with `request` and `reply`.
+
+## Checks
+
+The file may have 4 MB. Every problem is reported in one answer with the control it belongs to, and nothing is stored
+until the file is right. Importing sends nothing to the instrument.

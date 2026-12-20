@@ -11,6 +11,11 @@ audio-settings.json
 audio-settings.json.tmp
 # preset names and sounds learned from the devices (per machine)
 device_maps/learned/
+# devices imported from configuration files (per machine)
+device_maps/user_*.json
+device_maps/user_*.json.tmp
+device_maps/presets/user_*.json
+device_maps/presets/user_*.json.tmp
 # order in which sessions were loaded or saved (per machine)
 sessions/.recent
 # presets the user saved for instruments without their own (per machine)

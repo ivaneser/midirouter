@@ -36,10 +36,17 @@ export class PresetNames {
         this.profiles = [];
         this.pending = new Map();
         this.sequence = 0;
+        const own = [];
         for (const file of readdirSync(directory).filter(f => f.endsWith('.json'))) {
-            const profile = JSON.parse(readFileSync(`${directory}/${file}`, 'utf8')).presetName;
-            if (profile) this.profiles.push({ ...profile, file: file.replace(/\.json$/, '') });
+            let map;
+            try { map = JSON.parse(readFileSync(`${directory}/${file}`, 'utf8')); } catch (error) { console.error(`[PRESET] ${file} cannot be read: ${error.message}`); continue; }
+            const profile = { ...map.presetName, file: file.replace(/\.json$/, '') };
+            // An imported device is recognized by its own port names and comes before the built-in ones, also when
+            // it says nothing about preset names: the built-in profile of that port must not be used for it.
+            if (map.importedDevice) own.push({ ...profile, match: map.importedDevice.match, importedAt: map.importedDevice.importedAt ?? 0 });
+            else if (map.presetName) this.profiles.push(profile);
         }
+        this.profiles.unshift(...own.sort((a, b) => b.importedAt - a.importedAt));
     }
 
     // `program` is the full preset index: bank * 128 + Program Change number.

@@ -11,6 +11,7 @@ import { UiLayoutSettings } from './ui-layout.js';
 import { EventEmitter } from 'events';
 import { DeviceCatalog, nrpnControls } from './device-catalog.js';
 import { createMcpServer } from './mcp-server.js';
+import { handleDeviceConfigRequest } from './device-config-http.js';
 import { scaleById } from './frontend/js/scales.js';
 import { serveLiveAudio } from './audio-capture.js';
 import { createAudioThread } from './audio-thread.js';
@@ -21,7 +22,7 @@ import { serveWebRtcOffer } from './audio-webrtc.js';
 import { createUpstream } from './mcp-upstream.js';
 import { SystemStats } from './system-stats.js';
 import { deviceChannelKey } from './frontend/js/device-channels.js';
-import { FIXED_PARTS, classifySynthPortName, fixedPart } from './frontend/js/synth-catalog.js';
+import { FIXED_PARTS, MAP_FILES, SAVED_SOUND_FILES, classifySynthPortName, fixedPart } from './frontend/js/synth-catalog.js';
 import { PresetStore } from './preset-store.js';
 import { UserPresetStore } from './user-presets.js';
 
@@ -419,10 +420,25 @@ function storePatch(target, channel, index) {
     const values = deviceCatalog.storedPatch(target, index + 1);
     if (values) router.worker?.postMessage({ type: 'remember_nrpn_patch', target, channel, values });
 }
+const portNames = () => router.getPorts().outputs.map(o => o.name);
+// A device was imported or removed: the MIDI worker and every open page read the list again.
+function devicesChanged(result) {
+    console.log(result ? `[DEVICES] Imported "${result.name}" (${result.controls} controls, ${result.presets} presets)` : '[DEVICES] Imported device removed');
+    router.worker?.postMessage({ type: 'reload_devices' });
+    router._broadcast({ type: 'imported-devices', devices: deviceCatalog.imported() });
+    for (const message of deviceLists()) router._broadcast(message);
+    router._broadcast({ type: 'devices', ...router.getPorts() });
+}
+// Starred presets and the user's own sounds, per configuration file.
+function deviceLists() {
+    return [...Object.values(MAP_FILES).map(file => ({ type: 'favorites', file, numbers: deviceCatalog.favorites(file) })),
+        ...Object.values(SAVED_SOUND_FILES).map(file => ({ type: 'user-presets', file, presets: router.userPresets.list(file) }))];
+}
 let calibrating = false;   // one latency calibration at a time
 const mcp = createMcpServer({
     upstream: createUpstream({ url: process.env.MCPI_URL ?? 'http://127.0.0.1:8000/mcp', token: process.env.MCPI_TOKEN }),
     catalog: deviceCatalog,
+    devicesChanged,
     presetInfoChanged: (file, number, info) => router._broadcast({ type: 'preset-info', file, number, group: info.group }),
     getOutputs: () => router.getPorts().outputs,
     getChannel: (name, part) => fixedPart(name, part) ? Number(part) : deviceChannels.channels[part ? `${deviceChannelKey(name)}#${part}` : deviceChannelKey(name)] || part || 1,
@@ -509,7 +525,8 @@ function handleMcpRequest(req, res) {
     let raw = '';
     req.on('data', chunk => {
         raw += chunk;
-        if (raw.length > 1_000_000) { send(413, { error: 'Request too large' }); req.destroy(); }
+        // A device configuration may have 4 MB.
+        if (raw.length > 4_500_000) { send(413, { error: 'Request too large' }); req.destroy(); }
     });
     req.on('end', async () => {
         if (res.writableEnded) return;
@@ -538,6 +555,11 @@ function startServer() {
 
         if (cleanUrl === '/mcp') {
             handleMcpRequest(req, res);
+            return;
+        }
+
+        if (cleanUrl === '/devices/config') {
+            handleDeviceConfigRequest(req, res, { catalog: deviceCatalog, ports: portNames, changed: devicesChanged });
             return;
         }
 
@@ -589,7 +611,7 @@ function startServer() {
 
         try {
             const data = readFileSync(filePath);
-            if (ext === '.js' || ext === '.css') {
+            if (ext === '.js' || ext === '.css' || cleanUrl.startsWith('/device_maps/')) {
                 res.setHeader('Cache-Control', 'no-cache, no-store');
             }
             res.writeHead(200, { 'Content-Type': mimeTypes[ext] || 'application/octet-stream' });
@@ -621,8 +643,8 @@ function startServer() {
         ws.send(JSON.stringify({ type: 'device-channels', channels: deviceChannels.channels }));
         ws.send(JSON.stringify({ type: 'ui-layout', order: uiLayout.order }));
         ws.send(JSON.stringify({ type: 'audio-filter', level: audioSettings.filter }));
-        for (const file of ['preenfm2']) ws.send(JSON.stringify({ type: 'favorites', file, numbers: deviceCatalog.favorites(file) }));
-        for (const file of ['korg_nts1']) ws.send(JSON.stringify({ type: 'user-presets', file, presets: router.userPresets.list(file) }));
+        ws.send(JSON.stringify({ type: 'imported-devices', devices: deviceCatalog.imported() }));
+        for (const message of deviceLists()) ws.send(JSON.stringify(message));
         ws.send(JSON.stringify({ type: 'audio-quality', quality: audioSettings.quality }));
         ws.send(JSON.stringify({ type: 'audio-packing', packing: audioSettings.packing }));
         ws.send(JSON.stringify({ type: 'devices', ...router.getPorts() }));

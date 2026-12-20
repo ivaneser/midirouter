@@ -2,7 +2,7 @@
 import { attachMidiKnob } from './midi-knob.js?v=26';
 import { planWidgets, createXYPad, createAdsrGraph } from './synth-widgets.js?v=5';
 import { planNrpnWidgets, createNrpnWidget } from './nrpn-widgets.js?v=23';
-import { planUniversal, createUniversalWidget, createBars, isSlider } from './universal-widgets.js?v=6';
+import { planUniversal, createUniversalWidget, createBars, isSlider } from './universal-widgets.js?v=8';
 import { connectedDevices, uniquePorts } from './connected-devices.js';
 import { groupSynthControls } from './synth-layout.js?v=24';
 import { buildStages } from './synth-stages.js?v=4';
@@ -21,10 +21,11 @@ import {
     dropdownRaw,
     dropdownIndex,
     buildSysexParamBytes,
-} from './synth-catalog.js?v=32';
-
-// Instruments without presets of their own: the user saves the CCs they set as named presets (stored on the router).
-const USER_PRESET_FILES = { 'korg-nts-1': 'korg_nts1' };
+    SAVED_SOUND_FILES,
+    registerDevices,
+    importedDevices,
+} from './synth-catalog.js?v=34';
+import { configButtons } from './device-config-ui.js?v=1';
 
 // CC knob position (0-127) for a raw 14-bit NRPN value: the parameter's value (min + raw / scale, or raw
 // when it has no scale) placed in its range.
@@ -58,6 +59,7 @@ export class DeviceManager {
         this.outputs = [];  // [{id, name}]
         this.onStateChange = null;
         this._synthControlCache = new Map();
+        this._headerKnobs = [];   // the volume and pan knobs in the headers of the parts now shown
         // Last value sent per device+CC, so a re-opened panel shows what the synth was set to.
         this._controlValues = new Map();
         // NRPN values (raw, 14-bit) per device+channel+NRPN, from sessions and the MCP server. A knob whose
@@ -287,6 +289,7 @@ export class DeviceManager {
         this._controlsRevision = revision;
         this._controlValues.clear();
         for (const { target, channel, cc, value } of controls || []) this._controlValues.set(`${target}:${channel}:${cc}`, value);
+        this._syncHeaderKnobs();
         if (!first) this.render();   // closes open panels; reopening shows the loaded values
     }
 
@@ -327,6 +330,7 @@ export class DeviceManager {
     // value and move the matching widget in an open panel without sending any MIDI.
     applyRemoteControl({ target, channel, cc, value }) {
         this._controlValues.set(`${target}:${channel}:${cc}`, value);
+        this._syncHeaderKnobs(document.activeElement);   // not the one the user is dragging
         for (const panel of document.querySelectorAll?.('.synth-controls[data-device-id]') || []) {
             const nrpn = panel.querySelector(`[data-cc="${Number(cc)}"]`)?.dataset.nrpn
                 ?? [...panel.querySelectorAll('.nrpn-widget[data-pairs]')].flatMap(widget => this._widgetPairs(widget)).find(pair => Number(pair.cc) === Number(cc))?.nrpn;
@@ -452,6 +456,7 @@ export class DeviceManager {
         document.querySelectorAll?.('.device-midi-channel').forEach(select => {
             select.value = String(this.channelForKey(select.dataset.deviceKey, select.dataset.part));
         });
+        this._syncHeaderKnobs();   // a part on another channel has that channel's values
         this.refreshPresetLabels();
     }
 
@@ -492,6 +497,16 @@ export class DeviceManager {
         this.render();
     }
 
+    // Devices imported from configuration files (the router's list). After a change everything read for the old
+    // list is forgotten; the cards are drawn again by the port list that follows.
+    setImportedDevices(devices) {
+        const before = JSON.stringify(importedDevices());
+        registerDevices(devices);
+        if (JSON.stringify(importedDevices()) === before) return;
+        for (const cache of [this._synthControlCache, this._sysexByModel, this.presetCounts, this.presetCatalogs, this.presetFiles, this.presetGroups]) cache.clear();
+        this.render();
+    }
+
     /** Get all devices */
     getAllDevices() {
         return connectedDevices(this.inputs, this.outputs);
@@ -512,6 +527,7 @@ export class DeviceManager {
         if (!deviceList) return;
 
         deviceList.innerHTML = '';
+        this._headerKnobs = [];
         for (const dev of this.getAllDevices()) {
 
             const el = document.createElement('div');
@@ -540,12 +556,36 @@ export class DeviceManager {
                     tag.textContent = 'Controller';
                     el.appendChild(tag);
                 }
+                if (dev.output) this._appendConfigButtons(el, dev);
             }
+            deviceList.appendChild(el);
+        }
+        // Imported instruments that are not plugged in are listed too, so an import shows and can be exported or removed.
+        const used = new Set(this.getAllDevices().filter(d => d.output).map(d => classifySynthPortName(d.name).model));
+        for (const device of importedDevices().filter(d => !used.has(d.model))) {
+            const el = document.createElement('div');
+            el.className = 'device-item device-absent';
+            const name = document.createElement('span');
+            name.className = 'device-absent-name';
+            name.textContent = device.name;
+            name.title = `Recognized by a port name with ${device.match.map(m => `"${m}"`).join(' or ')}`;
+            const tag = document.createElement('span');
+            tag.className = 'device-controller-tag';
+            tag.textContent = 'Not connected';
+            el.appendChild(name);
+            el.appendChild(tag);
+            el.appendChild(configButtons({ label: device.name, port: null, supported: true, imported: device }));
             deviceList.appendChild(el);
         }
         // New lists start from the group saved on this page: move them to the presets that are selected.
         for (const key of this.programs.keys()) this.followPresets.add(key);
         this.refreshPresetLabels();
+    }
+
+    // Import and export of the device's configuration file.
+    _appendConfigButtons(el, dev) {
+        const { model } = classifySynthPortName(dev.name);
+        el.appendChild(configButtons({ label: dev.displayName, port: dev.name, supported: !!model, imported: importedDevices().find(d => d.model === model) }));
     }
 
     _renderParts(group, nameEl, dev, maxParts) {
@@ -573,6 +613,7 @@ export class DeviceManager {
         });
         const fixed = FIXED_PARTS[classifySynthPortName(dev.name).model];
         if (!fixed) group.appendChild(add);
+        this._appendConfigButtons(group, dev);
         if (!parts.length) {
             const empty = document.createElement('div');
             empty.className = 'synth-controls-message';
@@ -591,6 +632,7 @@ export class DeviceManager {
             partName.setAttribute('aria-expanded', 'false');
             partName.addEventListener('click', () => this._toggleDevicePanel(dev, card, partName, part));
             card.appendChild(partName);
+            this._appendHeaderKnobs(card, dev, part, partName.textContent);
             this._appendUnitControls(card, dev, part);
             const remove = document.createElement('button');
             remove.type = 'button';
@@ -607,6 +649,54 @@ export class DeviceManager {
         group.appendChild(list);
     }
 
+    // The controls of a model, read once.
+    _controlsOf(model) {
+        let definitions = this._synthControlCache.get(model);
+        if (!definitions) {
+            definitions = getControlsForModel(model);
+            this._synthControlCache.set(model, definitions);
+        }
+        return definitions;
+    }
+
+    // The part's own mixer controls (volume, pan) as small knobs in its header, when the map marks some
+    // with `header` (their short label).
+    async _appendHeaderKnobs(card, device, part, partName) {
+        const { model } = classifySynthPortName(device.name);
+        const box = document.createElement('div');
+        box.className = 'device-mix';
+        card.appendChild(box);
+        const shown = this._headerKnobs;   // a newer render has its own list
+        let controls;
+        try { controls = await this._controlsOf(model); } catch (error) { console.error(`Failed to load controls for ${model}:`, error); }
+        if (shown !== this._headerKnobs) return;   // the cards were drawn again meanwhile
+        if (!controls?.length) { this._synthControlCache.delete(model); return; }
+        for (const definition of controlsForPart(controls, part).filter(c => c.header)) {
+            const row = this._createDeviceControl(device, model, { ...definition, name: definition.header }, part);
+            row.title = `${definition.name} (CC ${definition.cc})`;
+            const input = row.querySelector('.midi-knob-input');
+            input.setAttribute('aria-label', `${partName} ${definition.name}`);
+            box.appendChild(row);
+            shown.push({ device, part, definition, input });
+        }
+    }
+
+    _headerKey({ device, part, definition }) {
+        return `${device.id}:${this.channelOf(device, part, definition)}:${definition.cc}`;
+    }
+
+    // Put the header knobs on the values known for their channels (nothing is sent).
+    _syncHeaderKnobs(except) {
+        for (const knob of this._headerKnobs) {
+            if (except && knob.input === except) continue;
+            const raw = this._controlValues.get(this._headerKey(knob));
+            const value = raw === undefined ? knob.input.dataset.start : String(raw + Math.min(0, Number(knob.definition.min) || 0));
+            if (knob.input.value === value) continue;
+            knob.input.value = value;
+            knob.input.dispatchEvent(new Event('knob-sync'));
+        }
+    }
+
     // Preset ‹ › buttons with the preset name, and the MIDI channel selector, for a device
     // or for one part of a multitimbral device.
     // A new or reloaded sound replaces every knob tweak: forget the remembered values and put every
@@ -614,7 +704,9 @@ export class DeviceManager {
     // keepKnobs: leave the knobs where they are (a new preset's values arrive from the synth and move them).
     _discardControls(el, dev, part, keepKnobs = false) {
         const prefix = `${dev.id}:${this.channelForDevice(dev, part)}:`;
-        for (const key of [...this._controlValues.keys()]) if (key.startsWith(prefix)) this._controlValues.delete(key);
+        // Volume and pan in the header belong to the part, not to its sound: a new preset leaves them.
+        const mixer = new Set(this._headerKnobs.map(knob => this._headerKey(knob)));
+        for (const key of [...this._controlValues.keys()]) if (key.startsWith(prefix) && !mixer.has(key)) this._controlValues.delete(key);
         // The router reads the reloaded patch back; its NRPN values must reach the knobs even when they equal the old ones.
         for (const map of [this._nrpnValues, this._nrpnSeen, this._sndpValues]) for (const key of [...map.keys()]) if (key.startsWith(prefix)) map.delete(key);
         const panel = el.querySelector('.synth-controls');
@@ -638,10 +730,9 @@ export class DeviceManager {
         this.loadPresetCatalog(dev);
         const presets = document.createElement('div');
         presets.className = 'device-program-controls';
-        const userPresetFile = USER_PRESET_FILES[classifySynthPortName(dev.name).model];
+        const userPresetFile = SAVED_SOUND_FILES[classifySynthPortName(dev.name).model];
         if (userPresetFile) this._fillUserPresetControls(presets, el, dev, part, label, userPresetFile);
-        else if (track && !track.presets) presets.hidden = true;   // its sounds are not chosen by preset
-        else {
+        else if (!track || track.presets) {   // else its sounds are not chosen by preset: the empty place keeps the knobs in line
             const groupSelect = document.createElement('select');
             groupSelect.className = 'device-program-group';
             groupSelect.dataset.baseKey = baseKey;
@@ -821,13 +912,9 @@ export class DeviceManager {
         panel.appendChild(loading);
 
         try {
-            let definitions = this._synthControlCache.get(model);
-            if (!definitions) {
-                definitions = getControlsForModel(model);
-                this._synthControlCache.set(model, definitions);
-            }
-            const all = await definitions;
-            const controls = all && Object.assign(controlsForPart(all, part), { layout: all.layout, controlStyle: all.controlStyle, algorithms: all.algorithms, nrpnParams: all.nrpnParams, sysex: all.sysex });
+            const all = await this._controlsOf(model);
+            // What a part shows in its header is not repeated in its panel.
+            const controls = all && Object.assign(controlsForPart(all, part).filter(c => !(part && c.header)), { layout: all.layout, controlStyle: all.controlStyle, algorithms: all.algorithms, nrpnParams: all.nrpnParams, sysex: all.sysex });
             if (!itemElement.contains(panel)) return;
             if (!controls || controls.length === 0) {
                 this._synthControlCache.delete(model);
@@ -859,6 +946,12 @@ export class DeviceManager {
                     if (cc === undefined) return undefined;
                     // A signed control (pan) is given in its own range, as `set` takes it.
                     return definition.nrpn === undefined ? cc - (Number(definition.min) < 0 ? -Number(definition.min) : 0) : nativeFromCc(definition, cc);
+                },
+                // The name of an effect's slider: what it controls in the effect chosen now.
+                label: definition => {
+                    const effect = definition.sliderOf && controls.find(c => c.name === definition.sliderOf);
+                    const type = effect && this._sndpValues.get(`${device.id}:${this.channelForDevice(device, part)}:${effect.sndp}`);
+                    return type === undefined || !effect ? undefined : effect.sliders[effect.values.indexOf(type)]?.[definition.slider - 1] ?? undefined;
                 },
                 // A real knob for a control, for graphs that host knobs (the modulation matrix).
                 knob: definition => this._createDeviceControl(device, model, definition, part),
@@ -996,11 +1089,11 @@ export class DeviceManager {
         if (!sysex) return;
         this._sndpValues.set(`${device.id}:${this.channelForDevice(device, part)}:${param}`, Math.round(value));
         this.sendMidi(device.id, buildSysexParamBytes(sysex, param, value, part ? part - 1 : 0), part);
-        // Graphs that read this parameter (the step editor reads the pattern length) redraw; they send nothing.
+        // Graphs that read this parameter (the step editor reads the pattern length, bars the effect's name) redraw; they send nothing.
         const channel = this.channelForDevice(device, part);
         for (const panel of document.querySelectorAll?.('.synth-controls[data-device-id]') || []) {
             if (panel.dataset.deviceId !== device.id || this.channelForKey(panel.dataset.unitKey, panel.dataset.part) !== channel) continue;
-            for (const widget of panel.querySelectorAll('.uw-steps-widget')) widget.dispatchEvent(new Event('widget-sync'));
+            for (const widget of panel.querySelectorAll('.uw-steps-widget, .uw-bars')) widget.dispatchEvent(new Event('widget-sync'));
         }
     }
 
@@ -1008,7 +1101,7 @@ export class DeviceManager {
     // with the name); the reply (applySoundDump) moves the knobs to the preset's values.
     requestSound(device, part) {
         const model = classifySynthPortName(device.name).model;
-        if (!this._sysexByModel.has(model) || window.app?.ws?.readyState !== WebSocket.OPEN) return;
+        if (this._sysexByModel.get(model)?.soundOffset === undefined || window.app?.ws?.readyState !== WebSocket.OPEN) return;
         const channel = this.channelForDevice(device, part);
         const program = this.programs.get(`${deviceChannelKey(device.name)}:${channel}`);
         if (program == null) return;
@@ -1068,9 +1161,23 @@ export class DeviceManager {
         let input;
         if (instruction.tag === 'select') {
             input = document.createElement('select');
-            for (const optionText of instruction.options || []) {
+            let group = null;
+            (instruction.options || []).forEach((optionText, i) => {
                 const option = document.createElement('option');
                 option.textContent = String(optionText);
+                const groupName = definition.optionGroups?.[i];
+                if (groupName && group?.label !== groupName) {
+                    group = document.createElement('optgroup');
+                    group.label = groupName;
+                    input.appendChild(group);
+                }
+                (groupName ? group : input).appendChild(option);
+            });
+            if (definition.placeholder) {
+                // Shown until something is chosen: what the synth has now is not known. Last, so option numbers stay.
+                const option = document.createElement('option');
+                option.textContent = definition.placeholder;
+                option.disabled = option.hidden = true;
                 input.appendChild(option);
             }
         } else if (instruction.tag === 'input') {
@@ -1108,6 +1215,10 @@ export class DeviceManager {
             // A list starts on the value the synth starts with, not on its first option.
             input.dataset.start = String(dropdownIndex(definition, Number(definition.default)));
             input.selectedIndex = Number(input.dataset.start);
+        }
+        if (definition.placeholder) {
+            input.dataset.start = String(definition.options.length);
+            input.selectedIndex = definition.options.length;
         }
         input.setAttribute('aria-label', instruction.label.text);
         if (input.type === 'checkbox') {

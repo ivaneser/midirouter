@@ -5,7 +5,7 @@
 // Values go through `io`: io.get(def) gives a control's value (sliders in their own min..max, drop-downs as the
 // raw value the synth takes, toggles 0/127) or undefined when unknown; io.set(def, value) sends one.
 
-import { dropdownIndex, dropdownRaw } from './synth-catalog.js?v=32';
+import { dropdownIndex, dropdownRaw } from './synth-catalog.js?v=34';
 
 const NS = 'http://www.w3.org/2000/svg';
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -861,11 +861,13 @@ export function createBars(controls, io) {
     wrap.appendChild(list);
     const syncs = controls.map(d => {
         const row = html('div', 'uw-bar');
-        const name = html('span', 'uw-bar-name', label(d));
+        // What an effect's slider controls depends on the effect: io.label knows its name now.
+        const title = () => io.label?.(d) ?? label(d);
+        const name = html('span', 'uw-bar-name', title());
         const track = html('div', 'uw-bar-track' + (bipolar(d) ? ' bipolar' : ''));
         track.tabIndex = 0;
         track.setAttribute('role', 'slider');
-        track.setAttribute('aria-label', label(d));
+        track.setAttribute('aria-label', title());
         track.setAttribute('aria-valuemin', String(lo(d)));
         track.setAttribute('aria-valuemax', String(hi(d)));
         if (d.description) track.title = d.description;
@@ -899,7 +901,12 @@ export function createBars(controls, io) {
         });
         track.addEventListener('dblclick', () => set(d.default ?? (bipolar(d) ? zeroOf(d) : lo(d))));
         draw();
-        return () => { current = read(io, d); draw(); };
+        return () => {
+            current = read(io, d);
+            name.textContent = title();
+            track.setAttribute('aria-label', title());
+            draw();
+        };
     });
     return wrap;
 }

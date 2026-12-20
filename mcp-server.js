@@ -1,9 +1,10 @@
-import { MULTITIMBRAL_PARTS, FIXED_PARTS, MAP_FILES, buildSysexParamBytes, controlsForPart, fixedPart } from './frontend/js/synth-catalog.js';
+import { MULTITIMBRAL_PARTS, FIXED_PARTS, MAP_FILES, buildSysexParamBytes, classifySynthPortName, controlsForPart, fixedPart } from './frontend/js/synth-catalog.js';
 import { deviceChannelKey, validMidiChannel } from './frontend/js/device-channels.js';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { measureLag } from './latency-calibration.js';
+import { DeviceConfigConflict, DeviceConfigError } from './device-config.js';
 import { resolveOutput, findControl, encodeControlValue, decodeControlValue, nrpnControls, encodeNrpnValue, decodeNrpnValue } from './device-catalog.js';
 
 // Minimal MCP server (Streamable HTTP, JSON responses, stateless). It exposes the "MIDI devices"
@@ -63,6 +64,11 @@ export const TOOLS = [
     { name: 'calibrate_latency', description: 'Measure how far a melody played through the DAW lags the metronome click and set the Audio offset so they sound together. Needs the audio input to hear both the click and the synth (mixed into the interface input). It plays a test note on every beat in a temporary clip (the device gets a plain sine sound for the test and its preset is selected again afterwards), records the input, finds the click and note onsets, applies the correction and measures again. Takes about 15 s per round. Set apply:false to only measure.', inputSchema: obj({ device: DEVICE, channel: CHANNEL, note: { type: 'integer', minimum: 36, maximum: 84, description: 'Test note, default 57 (A3, 220 Hz)' }, bpm: { type: 'number', minimum: 60, maximum: 180, description: 'Default 120' }, rounds: { type: 'integer', minimum: 1, maximum: 5, description: 'Measure-correct rounds, default 3' }, apply: { type: 'boolean', description: 'Default true: change the Audio offset' }, from_offset: { type: 'integer', minimum: -200, maximum: 200, description: 'Start the first round at this Audio offset (ms) instead of the current one, to check that the measurement follows it' } }, ['device']) },
     { name: 'daw_set_quantize', description: 'Quantize grid for recorded takes in beats: 0 (off), 0.125, 0.25, 0.5, 1 or 2.', inputSchema: obj({ beats: { enum: [0, 0.125, 0.25, 0.5, 1, 2] } }, ['beats']) },
     { name: 'set_device_part', description: 'Add or move a part of a multitimbral instrument (e.g. Blofeld part 2 on channel 6), or remove it. Afterwards address it as "<device> part <n>".', inputSchema: obj({ device: DEVICE, part: { type: 'integer', minimum: 1, maximum: 16 }, channel: CHANNEL, remove: { type: 'boolean' } }, ['device', 'part']) },
+    { name: 'get_device_config_guide', description: 'How to write a device configuration file: the JSON format that teaches the router a new MIDI instrument (port names, controls with CC numbers, layout, parts, presets), with an example. Read it before import_device_config.', inputSchema: obj({}) },
+    { name: 'import_device_config', description: 'Add a new instrument to the router from a configuration file (see get_device_config_guide), so it gets its panel in the UI and its parameters and presets in these tools. Nothing is sent to the instrument. Every problem in the file is reported at once. device: use the configuration for this connected port, also when its name is not listed in match. If it would replace a configuration that is in use, nothing is changed and the reason is returned: repeat with replace true only when the user wants that.', inputSchema: obj({ config: { type: ['object', 'string'], description: 'The configuration as an object, or the JSON text of the file' }, device: DEVICE, replace: { type: 'boolean' } }, ['config']) },
+    { name: 'export_device_config', description: 'The configuration file of an instrument, built in or imported: a starting point for a similar one, or to keep in a library. The preset list can be long and is left out unless presets is true (presetsLeftOut tells how many).', inputSchema: obj({ device: DEVICE, id: { type: 'string', description: 'Instead of device: an id from list_device_configs, also for an instrument that is not connected' }, presets: { type: 'boolean' } }) },
+    { name: 'list_device_configs', description: 'Instruments the router has a configuration for (built in and imported), with the port names they are recognized by and the connected ports that use them; also connected outputs without any.', inputSchema: obj({}) },
+    { name: 'remove_device_config', description: 'Remove an imported device configuration. A built-in configuration for the same instrument is used again; built-in ones cannot be removed.', inputSchema: obj({ id: { type: 'string' } }, ['id']) },
     { name: 'play_notes', description: 'Play timed notes on a device now. An armed DAW recording captures them. notes: [{note 0-127, start beats, duration beats, velocity 1-127}].', inputSchema: obj({
         device: DEVICE, channel: CHANNEL, bpm: { type: 'number', minimum: 20, maximum: 300 },
         notes: { type: 'array', maxItems: MAX_NOTES, items: obj({ note: { type: 'integer', minimum: 0, maximum: 127 }, start: { type: 'number', minimum: 0 }, duration: { type: 'number', exclusiveMinimum: 0 }, velocity: { type: 'integer', minimum: 1, maximum: 127 } }, ['note', 'start', 'duration']) },
@@ -76,6 +82,7 @@ const ADVANCED_TOOLS = new Set([
     'daw_stop_clip', 'daw_trigger_pad', 'daw_set_loop_bars', 'daw_set_clock', 'daw_set_metronome', 'daw_set_quantize',
     'daw_set_record_mode', 'profile_patch', 'profile_device', 'profile_attached_synth', 'probe_patch_params',
     'refresh_patch_sample', 'render_patch_sample', 'get_patch_sample', 'start_recording', 'stop_recording',
+    'get_device_config_guide', 'import_device_config', 'export_device_config', 'list_device_configs', 'remove_device_config',
 ]);
 const DESCRIBE_TOOL = { name: 'describe_tool', description: 'Full description and input schema of any tool by name, including the advanced tools left out of this list.', inputSchema: obj({ name: { type: 'string' } }, ['name']) };
 
@@ -119,7 +126,7 @@ export function createMcpServer(ctx) {
     };
     const catalogFor = output => {
         const entry = ctx.catalog.forPort(output.name);
-        if (!entry) throw new ToolError(`no control map for "${output.name}" (supported: Craft Synth, NTS-1 digital kit, MicroFreak, Blofeld, PreenFM2, SEQTRAK)`);
+        if (!entry) throw new ToolError(`no control map for "${output.name}" (list_device_configs shows the known instruments; import_device_config adds one)`);
         return entry;
     };
     // A preset given by number or catalog name -> its 1-based global number.
@@ -224,7 +231,7 @@ export function createMcpServer(ctx) {
         if (control.cc === undefined && control.sndp !== undefined) {
             const sysex = catalogFor(output).map.sysex;
             if (!sysex) throw new ToolError(`${control.name} has no MIDI message`);
-            ctx.sendMidi(output.id, buildSysexParamBytes(sysex, control.sndp, raw, (output.part || 1) - 1));
+            ctx.sendMidi(output.id, buildSysexParamBytes(sysex, control.sndp, raw, (output.part || (fixedPart(output.name, channel) ? channel : 1)) - 1));
             return { parameter: control.name, sysex: control.sndp, value: display, raw };
         }
         channel = control.channel ?? channel;   // a control of the whole instrument has a channel of its own
@@ -391,6 +398,49 @@ export function createMcpServer(ctx) {
             if (!info) throw new ToolError(`"${output.name}" has no catalog entry for preset ${number}`);
             ctx.presetInfoChanged?.(file, number, info);
             return { device: output.name, preset: number, ...info };
+        },
+        get_device_config_guide() {
+            return { guide: readFileSync(new URL('./DEVICE-CONFIG.md', import.meta.url), 'utf8') };
+        },
+        import_device_config({ config, device, replace }) {
+            const port = device === undefined ? undefined : resolveOutput(outputs(), device).name;
+            const ports = outputs().map(o => o.name);
+            let result;
+            try { result = ctx.catalog.importDevice(config, { port, replace: replace === true, ports }); } catch (error) {
+                if (error instanceof DeviceConfigConflict) throw new ToolError(`Not imported. ${error.message} Repeat with replace: true if the user wants this.`);
+                if (error instanceof DeviceConfigError) throw new ToolError(`Not imported, the configuration has problems: ${error.message}`);
+                throw error;
+            }
+            ctx.devicesChanged?.(result);
+            const { file, ...shown } = result;
+            return { imported: true, ...shown, ...(result.connected.length ? {} : { note: 'No connected output has this name: the instrument is listed as not connected until one appears.' }) };
+        },
+        export_device_config({ device, id, presets }) {
+            if ((device === undefined) === (id === undefined)) throw new ToolError('give device or id');
+            const model = device !== undefined ? ctx.catalog.forPort(resolveOutput(outputs(), device).name)?.model
+                : ctx.catalog.imported().find(d => d.id === id)?.model ?? (MAP_FILES[id] ? id : undefined);
+            const config = model && ctx.catalog.exportDevice(model);
+            if (!config) throw new ToolError(`no configuration for "${device ?? id}" (see list_device_configs)`);
+            const count = Object.keys(config.presets ?? {}).length;
+            if (presets === true || !count) return config;
+            delete config.presets;
+            return { presetsLeftOut: count, ...config };
+        },
+        list_device_configs() {
+            const ports = outputs().map(o => o.name);
+            const imported = new Map(ctx.catalog.imported().map(d => [d.model, d]));
+            return {
+                devices: Object.keys(MAP_FILES).map(model => {
+                    const { id, name, match, parts } = imported.get(model) ?? ctx.catalog.exportDevice(model, { presets: false });
+                    return { id, name, imported: imported.has(model), match, ...(parts ? { parts: Array.isArray(parts) ? parts.map(p => p.name) : parts } : {}), connected: ports.filter(p => classifySynthPortName(p).model === model) };
+                }),
+                withoutConfig: ports.filter(p => !classifySynthPortName(p).supported),
+            };
+        },
+        remove_device_config({ id }) {
+            if (!ctx.catalog.removeDevice(id)) throw new ToolError(`no imported configuration "${id}" (see list_device_configs)`);
+            ctx.devicesChanged?.();
+            return { removed: id };
         },
         async describe_tool({ name }) {
             const tool = (await allTools()).find(t => t.name === name);

@@ -1,5 +1,8 @@
 # Connected devices and instrument controls
 
+To add an instrument without changing the code, or to share one, see [DEVICE-CONFIG.md](DEVICE-CONFIG.md):
+the same map in a file that the page and the MCP server import and export.
+
 ## Port identity and display names
 
 The worker opens each ALSA/RtMidi port and sends its full name/ID to the server.
@@ -80,6 +83,18 @@ offers only its engine's presets: drums 1-855, synths 856-1932, DX 1933-2032; th
 In its map a control with `parts` exists on those tracks only, and one with `channel` belongs to the
 whole project and is sent on that channel from any track. `displayScale` is what one step is worth in
 the shown unit. MCP addresses a track as `device: "SEQTRAK part 8"`.
+
+`Track FX Type` chooses a track's effect by SysEx (insertion effect A, address `31 2p 00`): `values` are
+the effect codes, `optionGroups` the headings of the list, `sliders` what Track FX 1-3 control in each
+effect, and `placeholder` is shown until one is chosen, because the panel cannot read the SEQTRAK. The choice
+is not saved with a router session; it belongs to the project on the SEQTRAK.
+
+## Volume and pan in the header of a part
+
+A control with `"header": "Vol"` (the short label) is the part's own mixer control: every part shows it as
+a small knob in its header, closed or open, and not again in its panel. Such values belong to the part, not
+to its sound, so choosing or reloading a preset leaves them. The Blofeld and the SEQTRAK have volume and pan
+there (CC 7 and 10).
 
 ## Control-map schema
 

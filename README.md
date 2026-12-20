@@ -60,7 +60,8 @@ panel sends no MIDI. Bipolar knobs start at zero with the pointer centered; for
 
 Groups follow sound design: sound/oscillators → filter/amplifier → envelopes
 (including cycling envelope) → effects → modulation → performance controls.
-See [DEVICE-MAPPING.md](DEVICE-MAPPING.md) for map formats and supported parameters.
+See [DEVICE-MAPPING.md](DEVICE-MAPPING.md) for map formats and supported parameters, and
+[DEVICE-CONFIG.md](DEVICE-CONFIG.md) for adding an instrument from a configuration file (import and export in the page and over MCP).
 
 ### 7. Responsive session workspace
 The dark interface adapts to phone, tablet and desktop widths. Controls have touch
@@ -209,6 +210,7 @@ sudo bash enable-autostart.sh
 - `ARCHITECTURE.md` — project architecture
 - `AUTO-CONNECT.md` — automatic port connection
 - `DEVICE-MAPPING.md` — device mapping
+- `DEVICE-CONFIG.md` — device configuration files (import, export)
 - `DEBUGGING.md` — diagnostics
 - `SETUP.md` — installation and shutdown permissions
 - `METRONOME.md` — audio click and clock configuration

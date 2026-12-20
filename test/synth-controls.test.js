@@ -586,7 +586,13 @@ test('Blofeld is one group card with a separate card, channel and controls per p
         // Each part has its own controls; values go out on the part's channel and stay separate.
         await cards[1].children[0].click();
         // The Blofeld's amounts are bars, not knobs.
-        assert.equal(findAll(cards[1], el => el.type === 'range' && el.dataset.cc).length, 0, 'no CC knobs');
+        const knobs = card => findAll(card, el => el.type === 'range' && el.dataset.cc);
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepEqual(knobs(cards[1]).map(el => el.attributes['aria-label']), ['Part 3 Part Volume', 'Part 3 Part Pan'], 'only the header has knobs');
+        const pan = knobs(cards[1])[1];
+        pan.value = '-64';
+        pan.listeners.input();
+        assert.deepEqual(sent.at(-1).data.bytes, [0xB4, 10, 0], 'pan goes to the channel of the part');
         const bar3 = findAll(cards[1], el => el.className === 'uw-bar-track')[0];
         bar3.listeners.keydown({ key: 'ArrowRight', shiftKey: false, preventDefault() {} });
         assert.equal(sent.at(-1).type, 'midi-send');
@@ -608,6 +614,7 @@ test('Blofeld is one group card with a separate card, channel and controls per p
         assert.deepEqual(sent.at(-1), { type: 'remove-device-part', target: 'blofeld-out', part: 1 });
         manager.updateChannels({ [`${key}#3`]: 9 });
         assert.equal(findAll(deviceList.children[0], el => el.className === 'device-midi-channel').length, 1);
+        await new Promise(resolve => setImmediate(resolve));
     } finally {
         globalThis.document = previous.document;
         globalThis.window = previous.window;
@@ -727,12 +734,41 @@ test('SEQTRAK shows its eleven fixed tracks, each with its own controls, channel
         const name = track => track.attributes['aria-label'];
         const press = track => track.listeners.keydown({ key: 'ArrowRight', shiftKey: true, preventDefault() {} });
         const kick = await open(1), dx = await open(10);
+        // Volume and pan sit in the header of every track, opened or not, and only there.
+        const headers = cards.map(card => findAll(card, el => el.className === 'device-mix')[0]);
+        const knobsOf = n => findAll(headers[n - 1], el => el.type === 'range');
+        assert.ok(cards.every((_, i) => knobsOf(i + 1).map(el => el.dataset.cc).join() === '7,10'));
+        assert.deepEqual(knobsOf(1).map(el => el.value), ['100', '64']);
+        assert.ok(!kick.some(t => /Volume|Pan/.test(name(t))), 'not repeated in the panel');
+        knobsOf(2)[0].value = '80';
+        knobsOf(2)[0].listeners.input();
+        assert.deepEqual(sent.at(-1).data.bytes, [0xB1, 7, 80]);
+        const count = sent.length;
+        manager.applyRemoteControl({ target: 'seq', channel: 3, cc: 7, value: 55 });
+        assert.deepEqual([knobsOf(2)[0].value, knobsOf(3)[0].value], ['80', '55'], 'a change made elsewhere moves the knob of its track');
+        manager._discardControls(cards[2], manager.getAllDevices()[0], 3);
+        assert.equal(manager._controlValues.get('seq:3:7'), 55, 'a new sound leaves the volume of the track');
+        assert.equal(sent.length, count, 'nothing is sent for changes made elsewhere');
         assert.ok(kick.some(t => name(t) === 'Drum Pitch') && !kick.some(t => /Amount|ARP|Portamento/.test(name(t))));
         assert.ok(dx.some(t => name(t) === 'Amount') && !dx.some(t => name(t) === 'Drum Pitch'));
         press(dx.find(t => name(t) === 'Amount'));
         assert.deepEqual(sent.at(-1).data.bytes, [0xB9, 117, 65], 'a track control goes to the track');
         press(dx.find(t => name(t) === 'Master FX 2'));
         assert.deepEqual(sent.at(-1).data.bytes, [0xB0, 105, 1], 'a project control goes to channel 1 from any track');
+
+        // Choosing a track effect sends its type to the track (SysEx) and is listed under its group.
+        const effect = findAll(cards[7], el => el.dataset.sndp === '0');
+        assert.equal(effect.length, 0, 'panel of Synth 1 is closed');
+        await open(8);
+        const list = findAll(cards[7], el => el.dataset.sndp === '0')[0];
+        assert.equal(list.selectedIndex, 86, 'nothing is claimed before something is chosen');
+        assert.deepEqual(list.children.filter(el => el.tagName === 'optgroup').map(el => el.label), ['Reverb', 'Delay', 'Filter', 'Compressor', 'Distortion', 'Modulation', 'Other']);
+        list.selectedIndex = 1;
+        list.listeners.change();
+        assert.deepEqual(sent.at(-1).data.bytes, [0xF0, 0x43, 0x10, 0x7F, 0x1C, 0x0C, 0x31, 0x27, 0x00, 0x01, 0x02, 0xF7], 'SPX HALL on track 8');
+        const fxBars = findAll(cards[7], el => /\buw-bars\b/.test(el.className || '') && findAll(el, t => t.attributes['aria-label'] === 'Track FX 1').length)[0];
+        fxBars.listeners['widget-sync']();
+        assert.deepEqual(findAll(fxBars, el => el.className === 'uw-bar-name').map(el => el.textContent), ['Dry/Wet', 'Reverb Time', 'LPF Cutoff Frequency']);
 
         // Each track offers only the sounds of its engine.
         manager.presetCounts.set('seqtrak:seqtrak midi 1 port:0', 2032);

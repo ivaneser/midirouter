@@ -1331,6 +1331,7 @@
     {
       "cc": 7,
       "name": "Part Volume",
+      "header": "Vol",
       "min": 0,
       "max": 127,
       "type": "slider",
@@ -1341,6 +1342,7 @@
     {
       "cc": 10,
       "name": "Part Pan",
+      "header": "Pan",
       "min": -64,
       "max": 63,
       "type": "slider",

@@ -44,6 +44,10 @@ Typical flow to build and play a session: `daw_reset` → `daw_set_layout` → `
 → `daw_trigger_pad` for each clip → `daw_sessions save`.
 With the transport stopped, `daw_trigger_pad` and `daw_set_song` only queue clips (`tracks[].queued`); `daw_transport play` then starts them all together. `daw_transport pause` stops where it is (state `paused: true`), `play` carries on from the same beat, `stop` starts over.
 | `panic` | All notes off |
+| `get_device_config_guide` | The format of a device configuration file with an example ([DEVICE-CONFIG.md](DEVICE-CONFIG.md)) |
+| `import_device_config` | Add a new instrument from such a file (`config`: object or JSON text; `device`: for this port; `replace`). All problems are reported at once, nothing is sent to the instrument |
+| `export_device_config` | The file of a built-in or imported instrument (`presets: true` with its preset list) |
+| `list_device_configs` / `remove_device_config` | Known instruments and outputs without a configuration / remove an imported one |
 
 Multitimbral instruments appear once per added part in `list_devices`; address a part as `device: "Blofeld part 3"` (it uses that part's channel).
 

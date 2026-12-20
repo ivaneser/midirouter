@@ -127,8 +127,10 @@ test('selecting or reloading a sound drops the remembered knob values of that ch
     worker.outputs = new Map([[synth, { sendMessage() {} }]]);
     worker._rememberDeviceControl(synth, 1, 71, 99);
     worker._rememberDeviceControl(synth, 2, 71, 50);
+    worker._rememberDeviceControl(synth, 1, 7, 60);
     worker._sendPreset(synth, 1, 7, 'Name');
-    assert.deepEqual([...worker._deviceControls.values()].map(c => c.channel), [2]);
+    assert.deepEqual([...worker._deviceControls.values()].map(c => [c.channel, c.cc, c.value]), [[2, 71, 50], [1, 7, 60]], "the part's volume is not part of its sound");
+    worker._deviceControls.delete([...worker._deviceControls.keys()].at(-1));
     worker._rememberDeviceControl(synth, 2, 72, 10);
     worker._forgetDeviceControls(synth, 2);
     assert.equal(worker._deviceControls.size, 0);

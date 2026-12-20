@@ -3266,10 +3266,13 @@ class MIDIRouterWorker {
         if (control) this._deviceNrpns.delete(`${deviceChannelKey(target)}:${channel}:${control.nrpn}`);
     }
 
-    // Drop the remembered knob and NRPN values of one channel (a preset reload discards them).
+    // Drop the remembered knob and NRPN values of one channel (a preset reload discards them). The volume and
+    // pan of a part (`header` in the map) are not part of its sound: the synth keeps them, so they stay.
     _forgetDeviceControls(target, channel) {
         const prefix = `${deviceChannelKey(target)}:${channel}:`;
-        for (const key of [...(this._deviceControls?.keys() || [])]) if (key.startsWith(prefix)) this._deviceControls.delete(key);
+        this._catalog ??= new DeviceCatalog(path.join(__dirname, 'device_maps'));
+        const mixer = new Set((this._catalog.forPort(target)?.map.controls || []).filter(c => c.header).map(c => `${prefix}${c.cc}`));
+        for (const key of [...(this._deviceControls?.keys() || [])]) if (key.startsWith(prefix) && !mixer.has(key)) this._deviceControls.delete(key);
         for (const key of [...(this._deviceNrpns?.keys() || [])]) if (key.startsWith(prefix)) this._deviceNrpns.delete(key);
     }
 
@@ -3500,6 +3503,9 @@ if (parentPort) {
                 }
             } catch (e) { console.error(`[MIDI] NRPN send failed for ${msg.target}:`, e.message); }
         }
+    } else if (msg.type === 'reload_devices') {
+        // A device was imported or removed: read the maps again when they are needed next.
+        worker._presetNames = worker._catalog = undefined;
     } else if (msg.type === 'forget_controls') {
         if (typeof msg.target === 'string' && Number.isInteger(msg.channel)) worker._forgetDeviceControls(msg.target, msg.channel);
     } else if (msg.type === 'remember_nrpn_patch') {

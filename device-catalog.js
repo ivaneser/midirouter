@@ -1,6 +1,7 @@
-import { readFileSync, writeFileSync, renameSync, existsSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { classifySynthPortName, MAP_FILES, flattenControls, dropdownRaw, dropdownIndex } from './frontend/js/synth-catalog.js';
+import { classifySynthPortName, MAP_FILES, MULTITIMBRAL_PARTS, FIXED_PARTS, SAVED_SOUND_FILES, BUILT_IN_MATCH, registerDevices, importedDevices, flattenControls, dropdownRaw, dropdownIndex } from './frontend/js/synth-catalog.js';
+import { CONFIG_FORMAT, CONFIG_VERSION, DeviceConfigConflict, importConflicts, portBaseName, readDeviceConfig } from './device-config.js';
 
 const normalize = text => String(text ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
@@ -10,6 +11,85 @@ export class DeviceCatalog {
     constructor(directory) {
         this.directory = directory;
         this.cache = new Map();
+        this.reload();
+    }
+
+    // Imported devices are files of their own beside the shipped maps (git-ignored): user_<id>.json is the map with
+    // `importedDevice` (name, port names, parts), presets/user_<id>.json its presets. Reads them again.
+    reload() {
+        this.cache.clear();
+        const devices = [];
+        for (const name of existsSync(this.directory) ? readdirSync(this.directory) : []) {
+            const file = /^(user_[\w-]+)\.json$/.exec(name)?.[1];
+            if (!file) continue;
+            try {
+                const { importedDevice } = this._load(join(this.directory, name));
+                if (Array.isArray(importedDevice?.match)) devices.push({ ...importedDevice, model: file, file });
+            } catch (error) { console.error(`[DEVICES] ${name} cannot be read: ${error.message}`); }
+        }
+        registerDevices(devices.sort((a, b) => (b.importedAt ?? 0) - (a.importedAt ?? 0)));
+    }
+
+    imported() { return importedDevices(); }
+
+    _write(path, value) {
+        mkdirSync(join(path, '..'), { recursive: true });
+        writeFileSync(`${path}.tmp`, JSON.stringify(value));
+        renameSync(`${path}.tmp`, path);
+    }
+
+    // Take over a configuration file (object or text, see device-config.js). `port`: for this port, whatever names
+    // the file lists. Throws DeviceConfigError, or DeviceConfigConflict unless `replace` is set.
+    importDevice(input, { port, replace = false, ports = [] } = {}) {
+        const config = readDeviceConfig(input, { port });
+        const conflicts = importConflicts(config, { ports, imported: this.imported(), port });
+        if (conflicts.length && !replace) throw new DeviceConfigConflict(conflicts);
+        if (port && !config.match.some(m => port.toLowerCase().includes(m))) config.match.push(portBaseName(port));
+        const { id, name, match, parts, savedSounds, map, presets, warnings } = config;
+        const file = `user_${id}`, presetPath = join(this.directory, 'presets', `${file}.json`);
+        const newest = Math.max(0, ...this.imported().map(d => d.importedAt ?? 0));
+        // Presets first: the map is what makes the device known.
+        if (presets) this._write(presetPath, { model: map.model ?? name, presets }); else rmSync(presetPath, { force: true });
+        this._write(join(this.directory, `${file}.json`), { ...map, model: map.model ?? name, importedDevice: { id, name, match, parts, savedSounds, importedAt: Math.max(Date.now(), newest + 1) } });
+        this.reload();
+        return { id, name, match, file, parts: Array.isArray(parts) ? parts.map(p => p.name) : parts ?? null, controls: flattenControls(map).length, presets: Object.keys(presets ?? {}).length,
+            connected: ports.filter(p => classifySynthPortName(p).model === file), replaced: conflicts, warnings };
+    }
+
+    // Forget an imported device; a built-in configuration for its ports is used again. False when there is none.
+    removeDevice(id) {
+        const device = this.imported().find(d => d.id === id);
+        if (!device) return false;
+        rmSync(join(this.directory, `${device.file}.json`), { force: true });
+        rmSync(join(this.directory, 'presets', `${device.file}.json`), { force: true });
+        this.reload();
+        return true;
+    }
+
+    // The configuration file of a model (built in or imported) as an object, or null.
+    exportDevice(model, { presets = true } = {}) {
+        const file = MAP_FILES[model];
+        const path = file && join(this.directory, `${file}.json`);
+        if (!path || !existsSync(path)) return null;
+        const { importedDevice, ...map } = JSON.parse(readFileSync(path, 'utf8'));   // not the cached map: forPort adds to it
+        const parts = FIXED_PARTS[model] ?? MULTITIMBRAL_PARTS[model];
+        let names;
+        if (presets) {
+            const learned = this._learned(file);
+            names = { ...this._load(join(this.directory, 'presets', `${file}.json`))?.presets };
+            for (const number of Object.keys({ ...names, ...learned })) names[number] = this._withInfo(file, number, { ...names[number], ...learned[number] });
+            for (const number of Object.keys(names)) if (!names[number].name) delete names[number];
+        }
+        return {
+            format: CONFIG_FORMAT, version: CONFIG_VERSION, id: importedDevice?.id ?? model, name: importedDevice?.name ?? `${map.manufacturer} ${map.model}`,
+            match: importedDevice?.match ?? BUILT_IN_MATCH[model], ...(parts ? { parts } : {}), ...(SAVED_SOUND_FILES[model] ? { savedSounds: true } : {}),
+            map, ...(names && Object.keys(names).length ? { presets: names } : {}),
+        };
+    }
+
+    // Preset names this machine learned from the device itself.
+    _learned(file) {
+        try { return JSON.parse(readFileSync(join(this.directory, 'learned', `${file}.json`), 'utf8')).presets ?? {}; } catch { return {}; }
     }
 
     _load(path) {
