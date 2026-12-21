@@ -1,17 +1,20 @@
 # SETUP & DEPLOYMENT
 
-## 🟢 Plug & Play for Raspberry Pi (recommended)
-Flash Raspberry Pi OS with Imager → log in over SSH → once:
+## 🟢 A fresh Raspberry Pi (recommended)
+Flash Raspberry Pi OS Lite 64-bit with Imager (user `pi`, SSH on) → log in over SSH → once:
 ```bash
-sudo bash bootstrap.sh
+curl -fsSL https://raw.githubusercontent.com/ivaneser/midirouter/main/bootstrap.sh -o /tmp/bootstrap.sh
+sudo AP=1 MCPI=1 bash /tmp/bootstrap.sh
 ```
-Everything is done automatically: Wi-Fi `master`, Node.js, the `audio` group, the UMP fix, server autostart. Details — **`BOOT.md`**.
+It installs every package the router needs (Node.js, ALSA with the speex resampler, build tools, Python for
+the metronome), the ALSA settings, the repository, the service, and optionally the Wi-Fi hotspot and mcpi;
+then it reboots. Steps, settings and checks: **`BOOT.md`**. `install.sh` is the same script under its old name.
 
 Setup also installs `/etc/sudoers.d/midirouter-shutdown`, granting the server's
 service user password-free permission for exactly `/sbin/shutdown -h now`.
 The rule is checked with `visudo` and installed as root with mode `0440`.
-`bootstrap.sh` uses `MIDIR_USER` (default `pi`), `enable-autostart.sh` uses its
-configured service user, and the legacy `install.sh` uses `midi`.
+`bootstrap.sh` (and `install.sh`) uses `MIDIR_USER` (default `pi`), `enable-autostart.sh` uses its
+configured service user.
 
 For an existing installation, install just this permission without restarting
 the server or rebooting (replace `pi` if the service runs as another user):
@@ -29,7 +32,7 @@ sudo -n -l /sbin/shutdown -h now
 ## Installation on Ubuntu (Raspberry Pi)
 
 ### System requirements
-- Node.js v22+ 
+- Node.js 20 or newer
 - ALSA Sequencer (`/dev/snd/seq`) — the Linux kernel MIDI driver
 - Access rights to `/dev/snd/*` (group `audio` or `plugdev`)
 

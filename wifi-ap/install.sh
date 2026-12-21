@@ -7,6 +7,7 @@
 # starts automatically on boot (optional).
 #
 # Usage: sudo ./install.sh
+#        AP_AUTOSTART=1 sudo -E ./install.sh   (no question: start the AP at boot; AP_AUTOSTART=0: never)
 
 set -e
 
@@ -82,20 +83,24 @@ cp "${SCRIPT_DIR}/etc/dnsmasq.conf" /etc/dnsmasq.d/midirouter/dnsmasq.conf
 systemctl disable dnsmasq 2>/dev/null || true
 
 # ---- Optional: Set up systemd service for automatic AP startup ----
-read -p "  Start the AP automatically on boot? (y/N): " START_ON_BOOT
+if [ -n "${AP_AUTOSTART:-}" ]; then
+    START_ON_BOOT=$([ "${AP_AUTOSTART}" = "1" ] && echo y || echo n)
+else
+    read -p "  Start the AP automatically on boot? (y/N): " START_ON_BOOT
+fi
 if [[ "$START_ON_BOOT" =~ ^[Yy]$ ]]; then
     echo ""
     echo "  Setting up midirouter-ap.service..."
     
-    cat > /etc/systemd/system/midirouter-ap.service << 'EOF'
+    cat > /etc/systemd/system/midirouter-ap.service << EOF
 [Unit]
 Description=midirouter WiFi Access Point
 After=network.target
 
 [Service]
 Type=forking
-ExecStart=/home/pi/myprojects/midirouter/wifi-ap/start-ap.sh
-ExecStop=/home/pi/myprojects/midirouter/wifi-ap/stop-ap.sh
+ExecStart=${SCRIPT_DIR}/start-ap.sh
+ExecStop=${SCRIPT_DIR}/stop-ap.sh
 Restart=on-failure
 RestartSec=3s
 

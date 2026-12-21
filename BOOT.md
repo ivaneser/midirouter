@@ -1,56 +1,85 @@
-# BOOT — plug & play for Raspberry Pi
+# BOOT — a fresh Raspberry Pi in one command
 
-A ready-made workflow: "insert the card → it works". No commands are needed except **one** run of `bootstrap.sh` over SSH the first time.
+From an empty SD card to a running router: flash the card, log in over SSH, run `bootstrap.sh` once.
 
-## What you need at the start
-1. A **Raspberry Pi OS (64-bit, Bookworm)** image — flash it with *Raspberry Pi Imager*.
-2. In Imager (Advanced options / ⚙) enable:
-   - **SSH** — Remote SSH access enabled
-   - Wi-Fi — can be left empty; bootstrap itself configures the `master` network
-3. Insert the card into the Pi and power it on.
+## 1. The card
+1. Flash **Raspberry Pi OS Lite (64-bit)** (Debian 12 Bookworm or 13 Trixie) with *Raspberry Pi Imager*.
+2. In Imager's settings (⚙):
+   - user name **`pi`** and a password of your choice;
+   - **SSH** on;
+   - Wi-Fi: your network (or give it to `bootstrap.sh` later, see below);
+   - host name, for example `midirouter`.
+3. Insert the card into a **Raspberry Pi 4** and power it on.
 
-## First run (once)
-Log in over SSH (or via HDMI + keyboard):
+## 2. Setup (once)
 ```bash
-ssh pi@<ip>                 # default password: raspberry
-sudo bash ~/myprojects/midirouter/bootstrap.sh   # if you have copied the repository
-# or, if there is no repository yet:
-cd /tmp && curl -fsSL https://raw.githubusercontent.com/ivaneser/midirouter/main/bootstrap.sh -o bootstrap.sh && sudo bash bootstrap.sh
+ssh pi@<ip>          # or ssh pi@midirouter.local
+curl -fsSL https://raw.githubusercontent.com/ivaneser/midirouter/main/bootstrap.sh -o /tmp/bootstrap.sh
+sudo AP=1 MCPI=1 bash /tmp/bootstrap.sh
 ```
+With the repository already on the Pi: `sudo bash ~/myprojects/midirouter/bootstrap.sh`.
+`sudo bash install.sh` does the same (the old name).
 
-The script will:
-- find the `master` Wi-Fi network and connect to it;
-- install Node.js, ALSA, git;
-- add the user `pi` to the `audio` group;
-- apply the UMP fix for ALSA (`enable_ump=0`) — otherwise the ports are not visible;
-- clone/update the repository and run `npm install`;
-- enable autostart of `midirouter.service`;
-- disable the old standalone `metronome.service`; the worker controls the audio metronome;
-- **reboot the Pi** (so that the UMP fix takes effect).
+What it does (it can be re-run; nothing is done twice):
 
-After the reboot the server starts automatically. Open in a browser:
+| Step | What |
+|---|---|
+| Wi-Fi | only with `WIFI_SSID`/`WIFI_PASS`: saves the network in NetworkManager (or wpa_supplicant) |
+| Packages | `nodejs npm` (20 or newer), `build-essential libasound2-dev` (to build the MIDI module), `alsa-utils` (aconnect, arecord, aplay), `libasound2-plugins` (the speex resampler), `python3` (the audio metronome), `git curl ca-certificates libcap2-bin` |
+| Rights | the user joins the groups `audio` and `plugdev` |
+| ALSA | `/etc/modprobe.d/snd-seq-ump.conf`: UMP off, else `aconnect` does not see the MIDI ports; `~/.asoundrc`: `defaults.pcm.rate_converter "speexrate_medium"`, so a sound card at its own rate (the SEQTRAK at 44.1 kHz) is converted cleanly to the router's 48 kHz |
+| Router | clones `~/myprojects/midirouter`, `npm install --omit=dev` |
+| Service | `/etc/sudoers.d/midirouter-shutdown` (power off from the page), `midirouter.service` (starts at boot, may open port 80 for the listen page); removes the old `metronome.service` (the router runs the metronome itself) |
+| `AP=1` | the Wi-Fi hotspot **midirouter** / password **midirouter** (`hostapd`, `dnsmasq`, `iptables`; see [wifi-ap/README.md](wifi-ap/README.md)), started at boot as `midirouter-ap.service`: phones reach the page at `http://10.0.0.1:3000` without any network |
+| `MCPI=1` | the MCP server for LLM agents next to the router: `python3-venv ffmpeg`, clones `~/myprojects/mcpi`, its Python modules, `mcpi.service` on port 8000 (a private repository needs an SSH key or a token on the Pi, or `MCPI_REPO_URL`) |
+| End | shows the address, then **reboots** (the UMP setting takes effect) |
+
+Settings (environment variables before `bash`):
+
+| Variable | Default | |
+|---|---|---|
+| `MIDIR_USER` | `pi` | the user the router runs as |
+| `MIDIR_REPO` | `~/myprojects/midirouter` | where the repository goes |
+| `MIDIR_REPO_URL` | GitHub `ivaneser/midirouter` | the repository to clone |
+| `WIFI_SSID`, `WIFI_PASS`, `WIFI_COUNTRY` | none, none, `GB` | a Wi-Fi network to join |
+| `AP` | `0` | `1`: install the hotspot |
+| `MCPI`, `MCPI_REPO_URL` | `0`, GitHub `ivaneser/mcpi` | `1`: install mcpi |
+| `NO_REBOOT` | `0` | `1`: do not reboot at the end |
+
+Example: `sudo WIFI_SSID=home WIFI_PASS=secret AP=1 bash /tmp/bootstrap.sh`
+
+## 3. After the reboot
 ```
-http://<ip-pi>:3000
+http://<ip-pi>:3000     the router and the DAW
+http://<ip-pi>/         the listen page (live sound for many devices)
+http://10.0.0.1:3000    the same over the hotspot (AP=1)
 ```
-
-## Settings
-All parameters are changed with environment variables before launch:
+Check the whole installation:
 ```bash
-MIDIR_USER=pi MIDIR_REPO=/home/pi/myprojects/midirouter sudo bash bootstrap.sh
-```
-- `WIFI_SSID` / `WIFI_PASS` — Wi-Fi name and password (inside the script).
-
-## If something did not start
-```bash
-sudo journalctl -u midirouter.service -n 50     # server logs
-sudo journalctl -u midirouter.service -n 100    # server and audio-metronome logs
-aconnect -i                                      # are the MIDI ports visible?
-aplay -L | grep -i headphone                     # is the headphone output found?
-lsmod | grep snd                                 # snd_seq with enable_ump=0
-systemctl status midirouter.service              # service status
+bash ~/myprojects/midirouter/verify.sh
 ```
 
-## Rollback / removing autostart
+Then connect the instruments (USB MIDI). The sound input and output are chosen in the page's Audio panel
+(any sound card, the SEQTRAK included).
+
+## Updating
 ```bash
-sudo systemctl disable --now midirouter.service
+cd ~/myprojects/midirouter && git pull && npm install --omit=dev && sudo systemctl restart midirouter
+```
+Re-running `bootstrap.sh` also updates, and adds whatever a newer version installs.
+
+## If something does not start
+```bash
+sudo journalctl -u midirouter.service -n 100    # the router and its audio metronome
+systemctl status midirouter.service
+aconnect -l                                      # are the MIDI ports there?
+cat /sys/module/snd_seq/parameters/enable_ump    # 0, else reboot
+arecord -l; aplay -l                             # the sound cards
+bash ~/myprojects/midirouter/verify.sh
+```
+
+## Removing autostart
+```bash
+sudo systemctl disable --now midirouter.service midirouter-ap.service mcpi.service
 sudo rm /etc/systemd/system/midirouter.service
+```

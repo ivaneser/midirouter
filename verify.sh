@@ -36,17 +36,46 @@ else
 # ---- 2. systemd services ------------------------------------------
 echo ""
 echo "--- 2. Systemd Services ---"
-for svc in midirouter metronome; do
+# The router's worker runs the audio metronome itself; there is no metronome.service any more.
+if systemctl is-enabled midirouter.service &>/dev/null; then
+    pass "midirouter.service: enabled"
+else
+    fail "midirouter.service: NOT enabled (run: sudo bash bootstrap.sh)"; fi
+if systemctl is-active --quiet midirouter.service; then
+    pass "midirouter.service: running"
+else
+    fail "midirouter.service: NOT running"; fi
+if systemctl list-unit-files metronome.service &>/dev/null && systemctl is-enabled metronome.service &>/dev/null; then
+    warn "the old metronome.service is still enabled: it competes for the sound card (sudo systemctl disable --now metronome.service)"; fi
+for svc in midirouter-ap mcpi; do
     if systemctl is-enabled "${svc}.service" &>/dev/null; then
-        pass "${svc}.service: enabled"
+        if systemctl is-active --quiet "${svc}.service"; then pass "${svc}.service: running (optional)"
+        else warn "${svc}.service: enabled but NOT running"; fi
     else
-        fail "${svc}.service: NOT enabled (run enable-autostart.sh)"; fi
-
-    if systemctl is-active --quiet "${svc}.service"; then
-        pass "${svc}.service: running"
-    else
-        fail "${svc}.service: NOT running"; fi
+        info "${svc}.service: not installed (optional: AP=1 / MCPI=1 with bootstrap.sh)"; fi
 done
+
+# ---- 2b. Setup -------------------------------------------------------
+echo ""
+echo "--- 2b. Setup ---"
+NODE_MAJOR=$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)
+if [ "$NODE_MAJOR" -ge 20 ]; then pass "Node.js ${NODE_MAJOR} (20 or newer)"; else fail "Node.js 20 or newer needed"; fi
+if [ "$(cat /sys/module/snd_seq/parameters/enable_ump 2>/dev/null || echo 0)" = "0" ]; then
+    pass "ALSA UMP mode off (MIDI ports visible to aconnect)"
+else
+    fail "ALSA UMP mode on: /etc/modprobe.d/snd-seq-ump.conf, then reboot"; fi
+if ls /usr/lib/*/alsa-lib/libasound_module_rate_speexrate*.so &>/dev/null; then
+    pass "speex resampler installed (libasound2-plugins)"
+else
+    warn "speex resampler missing: sudo apt-get install libasound2-plugins"; fi
+SERVICE_USER=$(systemctl show -p User --value midirouter.service 2>/dev/null)
+SERVICE_HOME=$(getent passwd "${SERVICE_USER:-pi}" | cut -d: -f6)
+if grep -q 'speexrate' "${SERVICE_HOME}/.asoundrc" 2>/dev/null; then
+    pass "sample-rate conversion uses speex (${SERVICE_HOME}/.asoundrc)"
+else
+    warn "no speex rate_converter in ${SERVICE_HOME}/.asoundrc: sound cards at 44.1 kHz are resampled roughly"; fi
+if [ -f /etc/sudoers.d/midirouter-shutdown ]; then pass "power off from the page allowed"; else warn "power off from the page not allowed (setup-shutdown-permissions.sh)"; fi
+if command -v python3 &>/dev/null; then pass "python3 for the audio metronome"; else fail "python3 missing: the audio metronome cannot run"; fi
 
 # ---- 3. WebSocket server port --------------------------------------
 echo ""
@@ -134,7 +163,7 @@ else
 # ---- 8. Logs last lines --------------------------------------------
 echo ""
 echo "--- 8. Recent Logs ---"
-for svc in midirouter metronome; do
+for svc in midirouter mcpi; do
     if systemctl is-active --quiet "${svc}.service"; then
         LAST_LINE=$(journalctl -u "${svc}.service" --no-pager -n 1 --quiet 2>/dev/null || true)
         if [ -n "$LAST_LINE" ]; then
@@ -190,5 +219,5 @@ echo "Quick commands:"
 echo "  bash enable-autostart.sh    — enable services"
 echo "  bash disable-autostart.sh   — disable services"
 echo "  sudo systemctl restart midirouter.service"
-echo "  sudo systemctl restart metronome.service"
+echo "  sudo systemctl restart mcpi.service       (if installed)"
 echo ""

@@ -79,9 +79,11 @@ queued clips do not advance before playback begins, and stopped clips show no ba
 ### One-time setup (new Pi / new SD card)
 ```bash
 ssh pi@<ip>
-sudo bash ~/myprojects/midirouter/bootstrap.sh
-# The script installs Node.js and ALSA itself, adds the user to the audio group,
-# enables autostart, grants the service user web power-off permission, and reboots the Pi.
+curl -fsSL https://raw.githubusercontent.com/ivaneser/midirouter/main/bootstrap.sh -o /tmp/bootstrap.sh
+sudo AP=1 MCPI=1 bash /tmp/bootstrap.sh     # AP and MCPI are optional
+# Installs Node.js, ALSA with the speex resampler, build tools, Python, the repository and its
+# modules, the service with web power-off, optionally the Wi-Fi hotspot and mcpi; then reboots.
+# Details and settings: BOOT.md. Check afterwards: bash ~/myprojects/midirouter/verify.sh
 ```
 
 ### Daily start (if autostart is not needed)
@@ -157,7 +159,8 @@ midirouter/
 ├── metronome.service      # obsolete unit; bootstrap removes it
 ├── midirouter.service     # systemd unit for the server itself
 ├── setup-shutdown-permissions.sh # Validates and installs the web power-off rule
-├── bootstrap.sh           # One-time setup: Wi-Fi + Node.js + ALSA + autostart
+├── bootstrap.sh           # Full setup of a fresh Pi (see BOOT.md); install.sh runs it too
+├── verify.sh              # Checks the installation and the running router
 ├── frontend/
 │   ├── index.html         # Page with the router and DAW panels
 │   ├── css/style.css

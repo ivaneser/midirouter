@@ -17,11 +17,20 @@ test('bootstrap and enable-autostart install that unit and point to the listen p
     }
 });
 
-test('install.sh (supervisor) gives node the port 80 capability and installs setcap', () => {
-    const text = read('install.sh');
-    assert.match(text, /libcap2-bin/);
-    assert.match(text, /setcap 'cap_net_bind_service=\+ep' "\$NODE_BIN"/);
-    assert.match(text, /Listen page: .*<IP_RASPBERRY_PI>\//);
+test('install.sh is bootstrap.sh under its old name; bootstrap installs what the router needs', () => {
+    assert.match(read('install.sh'), /exec bash .*bootstrap\.sh/);
+    const text = read('bootstrap.sh');
+    for (const pkg of ['nodejs', 'build-essential', 'python3', 'alsa-utils', 'libasound2-dev', 'libasound2-plugins'])
+        assert.match(text, new RegExp(`\\b${pkg}\\b`), `bootstrap installs ${pkg}`);
+    assert.match(text, /rate_converter "speexrate_medium"/, 'speex resampling for plughw');
+    assert.match(text, /enable_ump=0/);
+    assert.doesNotMatch(text, /WIFI_PASS="[^$"]/, 'no Wi-Fi password in the repository');
+});
+
+test('the hotspot installer can run without a question and points its unit at its own folder', () => {
+    const text = read('wifi-ap/install.sh');
+    assert.match(text, /AP_AUTOSTART/);
+    assert.match(text, /ExecStart=\$\{SCRIPT_DIR\}\/start-ap\.sh/);
 });
 
 test('the hotspot leaves 10.0.0.1:80 to the listen page before it redirects everything else', () => {
