@@ -2,6 +2,9 @@ import { connectedDevices } from './connected-devices.js';
 import { deviceOfPort } from './synth-catalog.js?v=37';
 /* === DAW / Clip UI — Ableton Session View style === */
 
+// The name a device gives itself: its MIDI port without the port and address ("SEQTRAK", not "SEQTRAK:SEQTRAK MIDI 1 20:0").
+const portDeviceName = port => String(port).split(':')[0].replace(/\s+\d+:\d+$/, '').trim() || String(port);
+
 export class DAWUI {
     constructor(deviceManager) {
         this.deviceManager = deviceManager;
@@ -942,7 +945,7 @@ export class DAWUI {
     // What listens on a MIDI channel among the connected instruments: "SEQTRAK Synth 1", "Blofeld", ...
     _channelOwners(channel) {
         const manager = this.deviceManager;
-        const short = name => deviceOfPort(name)?.name?.split(' ').at(-1) ?? name.split(':')[0];
+        const short = portDeviceName;
         const owners = [];
         for (const name of this._sequencerDevices || []) {
             const part = deviceOfPort(name)?.parts?.[channel - 1];   // its track N listens on channel N
@@ -997,7 +1000,7 @@ export class DAWUI {
         for (const device of devices) {
             const part = deviceOfPort(device).parts[track.channel - 1];
             const partName = part.name ?? part;
-            const name = deviceOfPort(device).name.split(' ').at(-1);
+            const name = portDeviceName(device);
             // The instrument the track was exported to (a track from before names none: then the only one there is).
             const plays = !!track.onDevice && (track.onDeviceName ? device.split(':')[0] === track.onDeviceName : devices.length === 1);
             const exportClips = () => {
@@ -1013,10 +1016,11 @@ export class DAWUI {
             // Only the two icons. Exported clips that are unchanged: Play on the instrument leaves the track to it.
             if (clips) {
                 const current = plays && track.onDevice === 'current';
-                row.append(iconButton('export', `Export to ${name}`, current ? `Export to ${name} (up to date)` : plays ? `Export to ${name} (clips changed)` : `Export to ${name}`,
+                const ch = `channel ${track.channel}`;
+                row.append(iconButton('export', `Export to ${ch}`, current ? `Export to ${ch} (up to date)` : plays ? `Export to ${ch} (clips changed)` : `Export to ${ch}`,
                     `btn-on-device${current ? ' on' : plays ? ' changed' : ''}`, exportClips, caption));
             }
-            row.append(iconButton('import', `Import from ${name}`, `Import from ${name} ${partName}`, 'btn-on-device', importClips, caption));
+            row.append(iconButton('import', `Import from channel ${track.channel}`, `Import from channel ${track.channel}`, 'btn-on-device', importClips, caption));
         }
         return row;
     }
