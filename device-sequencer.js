@@ -356,6 +356,12 @@ export async function writePatterns(link, tracks, { tempo, keep }) {
                 const steps = Math.max(1, Math.round(clip.length * 4));
                 const { events, dropped, noChance } = eventsOf(clip.notes, steps, store.drum);
                 if (await link.byte(AT.project) !== backup.project) throw new SequencerError('Another project was chosen on the instrument during the writing');
+                // A pattern that already holds exactly this (an empty one staying empty) is left as it is.
+                const before = backup.tracks.find(t => t.track === track).patterns.find(p => p.pattern === clip.pattern);
+                if (before && before.steps === steps && same(before.events, events)) {
+                    written.push({ track: track + 1, pattern: clip.pattern + 1, steps, notes: events.length, unchanged: true });
+                    continue;
+                }
                 await putContent(link, track, store, { pattern: clip.pattern, steps, events });
                 written.push({ track: track + 1, pattern: clip.pattern + 1, steps, notes: events.length, ...(dropped ? { dropped } : {}), ...(noChance ? { chanceLeftOut: noChance } : {}) });
             }

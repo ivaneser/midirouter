@@ -44,7 +44,7 @@ export class DeviceSequencers {
             return driver[name];
         };
         const action = { status: () => driver.status(link), enable_replies: () => needs('enableReplies')(link), read: () => this._read(driver, link, args), write: () => this._write(target, driver, link, args),
-            send_tracks: () => this._sendTracks(target, driver, link, args), import_tracks: () => this._importTracks(target, driver, link, args), restore: () => this._restore(target, driver, link, args),
+            send_tracks: () => this._sendTracks(target, driver, link, args), replace_project: () => this._replaceProject(target, driver, link, args), import_tracks: () => this._importTracks(target, driver, link, args), restore: () => this._restore(target, driver, link, args),
             part_types: () => this._partTypes(needs('partType'), link, args), track_effects: () => this._trackEffects(needs('trackEffects'), link, args),
             set_part_type: () => this._setPartType(target, driver, link, args) }[op];
         if (!action) throw new SequencerError(`unknown action "${op}"`);
@@ -73,6 +73,33 @@ export class DeviceSequencers {
     // DAW tracks -> the instrument's tracks of the same channel: the clips with notes become patterns 1, 2, ...
     // From then on the instrument plays them and the router stays silent on these tracks.
     async _sendTracks(target, driver, link, { tracks, tempo }) {
+        const planned = this._plan(driver, tracks);
+        const result = await this._put(target, driver, link, planned, tempo ? this.daw.tempo : undefined);
+        this._markSent(target, planned);
+        return result;
+    }
+
+    // The whole project chosen on the instrument made anew from DAW tracks (a session just loaded): every pattern of
+    // every track of the instrument is written, the clips with notes of the DAW track with its channel as patterns
+    // 1, 2, ..., all other patterns empty (one bar), and the DAW tempo. What was there is kept as one copy (restore).
+    async _replaceProject(target, driver, link, { tracks, tempo = true }) {
+        const { tracks: TRACKS, patterns: PATTERNS } = driver.limits;
+        const planned = this._plan(driver, tracks);
+        const full = [...Array(TRACKS).keys()].map(track => {
+            const own = planned.find(p => p.track === track);
+            const clips = own ? [...own.clips] : [];
+            for (let pattern = clips.length; pattern < PATTERNS; pattern++) clips.push({ pattern, length: 4, notes: [] });
+            return { ...own, track, clips };
+        });
+        const result = await this._put(target, driver, link, full, tempo ? this.daw.tempo : undefined);
+        // The router's tracks on the other channels of the instrument play nothing there now.
+        this.daw.tracks.forEach((t, i) => { if (t.onDevice && t.channel <= TRACKS && !planned.some(p => p.source === t)) this.daw.setOnDevice(i, null); });
+        this._markSent(target, planned);
+        return result;
+    }
+
+    // DAW track numbers -> what to write: [{ source, signatures, track (from 0), clips }]; throws before anything is written.
+    _plan(driver, tracks) {
         const { tracks: TRACKS } = driver.limits;
         if (this.daw.recording) throw new SequencerError('a recording is running');
         const planned = [], used = new Map();
@@ -90,13 +117,15 @@ export class DeviceSequencers {
             if (problem) throw new SequencerError(`Track ${index + 1}: ${problem}`);
             planned.push({ source: track, signatures: own.map(clipSignature), track: track.channel - 1, clips });
         }
-        const result = await this._put(target, driver, link, planned, tempo ? this.daw.tempo : undefined);
-        // The grid may have been edited meanwhile: the tracks are found again as objects, not by number.
+        return planned;
+    }
+
+    // The grid may have been edited meanwhile: the tracks are found again as objects, not by number.
+    _markSent(target, planned) {
         for (const { source, track, signatures } of planned) {
             const index = this.daw.tracks.indexOf(source);
             if (index >= 0 && source.channel === track + 1) this.daw.setOnDevice(index, signatures, deviceName(target));
         }
-        return result;
     }
 
     // The instrument's patterns -> DAW clips, the way back of send_tracks: each DAW track gets the patterns 1-6 of the

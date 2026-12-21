@@ -111,7 +111,8 @@ class MIDIRouterWorker {
             const id = `${Date.now()}-${Math.random()}`;
             const done = msg => { clearTimeout(timer); this.events.off('device-sequencer', onResult); const { type, id: _, ...result } = msg; resolve(result); };
             const onResult = msg => { if (msg.id === id) done(msg); };
-            const timer = setTimeout(() => done({ ok: false, error: 'the instrument did not finish in time' }), 180000);
+            // A whole project is every pattern of every track: it takes much longer than a few patterns.
+            const timer = setTimeout(() => done({ ok: false, error: 'the instrument did not finish in time' }), op === 'replace_project' ? 600000 : 180000);
             this.events.on('device-sequencer', onResult);
             this.worker?.postMessage({ type: 'device_sequencer', id, target, op, args });
         });
@@ -971,7 +972,7 @@ function startServer() {
                     // ---- Clock master selection (MIDI Clock source) ----
                     case 'device-sequencer':
                         // From a button of the page: only the page that asked gets the answer.
-                        if (['send_tracks', 'import_tracks', 'restore', 'enable_replies'].includes(message.op)) {
+                        if (['send_tracks', 'replace_project', 'import_tracks', 'restore', 'enable_replies'].includes(message.op)) {
                             router.sequencer(message.target, message.op, message.args)
                                 .then(result => ws.send(JSON.stringify({ type: 'device-sequencer-result', op: message.op, target: message.target, args: message.args, ...result })))
                                 .catch(error => console.error('[SEQUENCER]', error.message));
@@ -1046,9 +1047,20 @@ function startServer() {
                         router.worker.postMessage({ type: 'daw_save_session', name: message.name });
                         break;
 
-                    case 'daw-load-session':
-                        router.worker.postMessage({ type: 'daw_load_session', name: message.name });
+                    case 'daw-load-session': {
+                        // The page that loaded it hears when it is in (it may then offer to write it to a sequencer).
+                        const id = `ws-load-${Date.now()}-${Math.random()}`;
+                        const onResult = msg => {
+                            if (msg.id !== id) return;
+                            router.events.off('session-result', onResult);
+                            const { type, id: _, ...result } = msg;
+                            if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'daw-session-loaded', ...result }));
+                        };
+                        router.events.on('session-result', onResult);
+                        setTimeout(() => router.events.off('session-result', onResult), 10000).unref?.();
+                        router.worker.postMessage({ type: 'daw_load_session', name: message.name, id });
                         break;
+                    }
 
                     case 'daw-delete-session':
                         router.worker.postMessage({ type: 'daw_delete_session', name: message.name });

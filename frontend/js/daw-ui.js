@@ -432,6 +432,8 @@ export class DAWUI {
             this._renderRecentSessions();
         } else if (msg.type === 'device-sequencer-result') {
             this._sequencerResult(msg);
+        } else if (msg.type === 'daw-session-loaded') {
+            if (msg.ok) this._offerSessionToSequencers(msg.name);
         } else if (msg.type === 'daw_session_error') {
             if (msg.name && msg.name === this._activeSession) {
                 this._activeSession = null;
@@ -993,8 +995,8 @@ export class DAWUI {
         };
         const row = document.createElement('div');
         row.className = 'track-device-row';
-        if (this._sequencerBusy === index) {
-            row.append(Object.assign(button(this._sequencerBusyText || 'Writing…', '', 'btn-on-device', () => {}), { disabled: true }));
+        if (this._sequencerBusy === index || this._projectWriting) {
+            row.append(Object.assign(button(this._projectWriting ? 'Writing…' : this._sequencerBusyText || 'Writing…', '', 'btn-on-device', () => {}), { disabled: true }));
             return row;
         }
         for (const device of devices) {
@@ -1025,11 +1027,44 @@ export class DAWUI {
         return row;
     }
 
+    // A session just loaded from memory with clips on the channels of a connected sequencer: offer to make the project
+    // chosen on it anew from them (every pattern of every track; a copy of the old one is kept on the router).
+    _offerSessionToSequencers(name) {
+        const tracks = this.dawState?.tracks || [];
+        for (const device of this._sequencerDevices || []) {
+            const parts = deviceOfPort(device)?.parts || [];
+            const mine = tracks.map((track, index) => ({ track, index }))
+                .filter(({ track }) => parts[track.channel - 1] && (track.clips || []).some(clip => clip?.notes > 0));
+            if (!mine.length) continue;
+            const deviceLabel = portDeviceName(device);
+            const channels = mine.map(({ track }) => track.channel).join(', ');
+            if (!confirm(`Session "${name}" has clips for the ${deviceLabel} (channel ${channels}). Write them to the ${deviceLabel}?
+
+The project chosen on the ${deviceLabel} is made anew: every pattern of its ${parts.length} tracks is deleted, the clips of each track become its patterns 1, 2, … and the tempo becomes ${Math.round(this.dawState.tempo)}. A copy of the old project is kept. Its sequencer must be stopped. This takes a minute or more.`)) continue;
+            this._projectWriting = (this._projectWriting || 0) + 1;
+            this._renderGrid();
+            this._flashSessionStatus(`Writing session "${name}" into the ${deviceLabel}…`);
+            this._send({ type: 'device-sequencer', target: device, op: 'replace_project', args: { tracks: mine.map(({ index }) => index) } });
+            clearTimeout(this._projectTimer);   // no answer can come when the connection broke meanwhile
+            this._projectTimer = setTimeout(() => { this._projectWriting = 0; if (this.dawState) this._renderGrid(); }, 610000);
+        }
+    }
+
     _sequencerResult(msg) {
-        clearTimeout(this._sequencerTimer);
-        this._sequencerBusy = null;
+        if (msg.op === 'replace_project') {
+            this._projectWriting = Math.max(0, (this._projectWriting || 0) - 1);
+            if (!this._projectWriting) clearTimeout(this._projectTimer);
+        } else {
+            clearTimeout(this._sequencerTimer);
+            this._sequencerBusy = null;
+        }
         if (this.dawState) this._renderGrid();
-        if (msg.ok && msg.op === 'send_tracks') {
+        if (msg.ok && msg.op === 'replace_project') {
+            const filled = msg.written.filter(w => w.notes > 0);
+            const tracks = [...new Set(filled.map(w => w.track))];
+            const dropped = msg.written.reduce((sum, w) => sum + (w.dropped || 0), 0);
+            this._flashSessionStatus(`Session written and checked: ${filled.length} pattern${filled.length === 1 ? "" : "s"} on track ${tracks.join(', ') || '–'}, everything else emptied${dropped ? `; ${dropped} notes left out (one note per step on drum tracks)` : ''}${msg.followsMidiClock ? '' : '. The instrument does not follow MIDI clock: set its MIDI Sync to Auto'}`);
+        } else if (msg.ok && msg.op === 'send_tracks') {
             const { track, pattern } = msg.written.at(-1);
             const dropped = msg.written.reduce((sum, w) => sum + (w.dropped || 0), 0);
             this._flashSessionStatus(`Written and checked: track ${track}, ${pattern === 1 ? 'pattern 1' : `patterns 1-${pattern}`}${dropped ? `; ${dropped} notes left out (one note per step on drum tracks)` : ''}${msg.followsMidiClock ? '' : '. The instrument does not follow MIDI clock: set its MIDI Sync to Auto'}`);
@@ -1039,7 +1074,7 @@ export class DAWUI {
             const text = clips.length ? clips.map(c => `pattern ${c.pattern} → clip ${c.clip}`).join(', ') : 'no pattern with notes';
             this._flashSessionStatus(`Imported into track ${done?.track ?? ''}: ${text}${done?.cleared?.length ? `; emptied clip ${done.cleared.join(', ')}` : ''}${done?.preset ? `; preset ${done.preset}` : ''}`);
         } else if (msg.ok && msg.op === 'enable_replies') this._flashSessionStatus('The instrument answers now: try again');
-        else if (!msg.ok && /does not answer/.test(msg.error) && (msg.op === 'send_tracks' || msg.op === 'import_tracks')) {
+        else if (!msg.ok && /does not answer/.test(msg.error) && ['send_tracks', 'replace_project', 'import_tracks'].includes(msg.op)) {
             if (confirm('The instrument does not answer, and nothing was written or read.\n\nMost likely its USB MIDI setting "Transmit System Exclusive" is off. Switch it on?')) this._send({ type: 'device-sequencer', target: msg.target, op: 'enable_replies' });
         } else if (!msg.ok) this._flashSessionStatus(msg.error, true);
     }

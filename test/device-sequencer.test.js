@@ -335,3 +335,27 @@ test('patterns are imported back into the clips they were exported from, further
     await assert.rejects(run('import_tracks', { tracks: [40] }), /there is no track 41/);
 });
 
+
+test('replace_project makes the whole project anew from a session: its clips as patterns, every other pattern emptied, one copy kept', async t => {
+    const { synth, daw, run, folder } = setup(t);
+    synth.patterns[2][4] = [[0, 60, 0, 40, 100, 0, 1, 0]];   // what an older project had: on a track the session does not use,
+    synth.patterns[7][5] = [[0, 30, 0, 50, 100, 0, 1, 0]];   // and behind the clips of one it does
+    const before = structuredClone(synth.patterns);
+    daw.setClipNotes(0, 0, [note(60, 0), note(60, 1)], 1);
+    daw.setClipNotes(1, 0, [note(48, 0, 1)], 8);
+    daw.setClipNotes(1, 1, [note(50, 4, 2)], 8, 2);
+    daw.setOnDevice(2, ['old'], 'SEQTRAK');   // a track that was on the instrument before
+    daw.tracks[2].channel = 3;
+    const result = await run('replace_project', { tracks: [0, 1] });
+    const filled = synth.patterns.map(track => track.map(p => p.length));
+    assert.deepEqual(filled[0], [2, 0, 0, 0, 0, 0]);
+    assert.deepEqual(filled[7], [1, 1, 0, 0, 0, 0]);
+    assert.ok(filled.every((track, i) => i === 0 || i === 7 || track.every(n => n === 0)), 'every other pattern is empty');
+    assert.equal(result.written.length, 11 * 6);
+    assert.ok(result.written.filter(w => w.unchanged).length > 50, 'empty patterns that stay empty are not written again');
+    assert.equal(result.tempo, Math.round(daw.tempo));
+    assert.deepEqual(daw.getState().tracks.slice(0, 3).map(x => x.onDevice), ['current', 'current', null]);
+    assert.equal(readdirSync(join(folder, 'SEQTRAK')).length, 1);
+    await run('restore');
+    assert.deepEqual(structuredClone(synth.patterns), before, 'the old project comes back');
+});
