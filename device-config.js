@@ -1,6 +1,6 @@
 import { flattenControls } from './frontend/js/synth-catalog.js';
 import { buildStages } from './frontend/js/synth-stages.js';
-import { SEQUENCERS } from './device-sequencer.js';
+import { SEQUENCERS } from './sequencer-drivers.js';
 
 // A device configuration file: everything the router needs to know about one instrument, in one JSON file that
 // can be exported, kept in a library and imported on another router. DEVICE-CONFIG.md describes the format.

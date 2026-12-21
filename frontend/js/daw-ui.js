@@ -632,9 +632,11 @@ export class DAWUI {
         let wanted = select.value;
         if (!wanted) { try { wanted = localStorage.getItem('calibrate-device') || ''; } catch { /* storage unavailable */ } }
         const synths = connectedDevices([], outputs).filter(d => d.output && deviceOfPort(d.name));
-        // The grid offers to write a track into an instrument with a sequencer: it has to know who is connected.
-        const sequencer = synths.map(d => d.name).find(name => deviceOfPort(name).sequencer) ?? null;
-        if (sequencer !== this._sequencerDevice) { this._sequencerDevice = sequencer; if (this.dawState) this._renderGrid(); }
+        // The grid offers to export a track to the instruments with a sequencer and to import it from them: it has to know who is connected.
+        const sequencers = synths.map(d => d.name).filter(name => deviceOfPort(name).sequencer);
+        // ...and which other instruments are connected: a track on one of their channels plays there, not on the sequencer.
+        this._otherSynths = synths.map(d => d.name).filter(name => !deviceOfPort(name).sequencer);
+        if (sequencers.join('\n') !== (this._sequencerDevices || []).join('\n')) { this._sequencerDevices = sequencers; if (this.dawState) this._renderGrid(); }
         // The device's own name ("Blofeld", not "Blofeld · MIDI 1" or its address); a second one of the same kind is numbered.
         const seen = new Map();
         const label = d => {
@@ -720,14 +722,29 @@ export class DAWUI {
             label.dataset.trackHeader = String(t);
             label.disabled = this._trackClipToShow(t) < 0;
             label.title = label.disabled ? 'No recorded clip on this track' : 'Show this track\'s clip in the piano roll';
-            if (ch.channelAssigned && Number.isInteger(ch.channel) && ch.channel >= 1 && ch.channel <= 16) {
-                const channel = document.createElement('span');
-                channel.className = 'session-track-channel';
-                channel.textContent = `Ch ${ch.channel}`;
-                channel.setAttribute('aria-label', `MIDI channel ${ch.channel}`);
-                label.appendChild(channel);
+            // The track's MIDI channel: Auto takes the channel of the notes the next recording gets (so does arming the
+            // track); a channel picked here also says which instrument Import reads from.
+            const head = document.createElement('div');
+            head.className = 'session-track-head';
+            const channelSelect = document.createElement('select');
+            channelSelect.className = 'session-track-channel';
+            channelSelect.setAttribute('aria-label', `MIDI channel of track ${t + 1}`);
+            const assigned = ch.channelAssigned && Number.isInteger(ch.channel) && ch.channel >= 1 && ch.channel <= 16;
+            channelSelect.append(new Option('Ch auto', ''));
+            for (let c = 1; c <= 16; c++) {
+                const owners = this._channelOwners(c);
+                const option = new Option(`Ch ${c}`, String(c));
+                option.title = owners.join(', ');
+                if (owners.length) option.textContent = `Ch ${c} · ${owners.join(', ')}`;
+                channelSelect.append(option);
             }
-            block.appendChild(label);
+            channelSelect.value = assigned ? String(ch.channel) : '';
+            channelSelect.title = assigned ? `MIDI channel ${ch.channel}${this._channelOwners(ch.channel).length ? `: ${this._channelOwners(ch.channel).join(', ')}` : ''}` : 'MIDI channel: taken from the notes of the next recording';
+            channelSelect.addEventListener('change', () => {
+                this._send({ type: 'daw-set-track-channel', trackIdx: t, channel: channelSelect.value ? Number(channelSelect.value) : null });
+            });
+            head.append(label, channelSelect);
+            block.appendChild(head);
 
             // Song order (shown under the + and Song buttons): 1 > 3x2 > 2, the playing step lit, and a long press on the Song button forgets it.
             let songStrip = null;
@@ -922,33 +939,84 @@ export class DAWUI {
 
     // For a track on an instrument with a sequencer of its own: write the clips there (it plays them itself then), or take
     // the track back. Null for the other tracks.
+    // Export to and import from the sequencer of every connected instrument that has one with a track on this track's channel,
+    // What listens on a MIDI channel among the connected instruments: "SEQTRAK Synth 1", "Blofeld", ...
+    _channelOwners(channel) {
+        const manager = this.deviceManager;
+        const short = name => deviceOfPort(name)?.name?.split(' ').at(-1) ?? name.split(':')[0];
+        const owners = [];
+        for (const name of this._sequencerDevices || []) {
+            const part = deviceOfPort(name)?.parts?.[channel - 1];   // its track N listens on channel N
+            if (part) owners.push(`${short(name)} ${part.name ?? part}`);
+        }
+        if (!manager?.channelForDevice) return owners;
+        for (const name of this._otherSynths || []) {
+            const parts = deviceOfPort(name)?.parts;
+            const device = { name };
+            const hit = Array.isArray(parts) && parts.length > 1
+                ? parts.some((_, i) => manager.channelForDevice(device, i + 1) === channel)
+                : manager.channelForDevice(device) === channel;
+            if (hit) owners.push(short(name));
+        }
+        return owners;
+    }
+
     _deviceSequencerRow(track, index) {
-        const device = this._sequencerDevice;
-        const part = deviceOfPort(device)?.parts?.[track.channel - 1];
-        if (!device || !part || !track.channelAssigned) return null;
+        const devices = (this._sequencerDevices || []).filter(device => deviceOfPort(device)?.parts?.[track.channel - 1]);
+        if (!devices.length) return null;
         const clips = (track.clips || []).filter(clip => clip?.notes > 0).length;
-        if (!clips && !track.onDevice) return null;
-        const name = deviceOfPort(device).name.split(' ').at(-1);
         const button = (text, title, className, onClick) => {
             const b = Object.assign(document.createElement('button'), { type: 'button', textContent: text, title, className });
             b.addEventListener('click', onClick);
             return b;
         };
-        const send = () => {
-            if (!confirm(`Write ${clips === 1 ? 'the clip' : `the ${clips} clips`} of track ${index + 1} into ${clips === 1 ? 'pattern 1' : `patterns 1-${clips}`} of ${part.name ?? part} on the ${name}?\n\nThey replace what is there in the project chosen on the ${name}. A copy is kept. The ${name} plays this track from then on.`)) return;
+        // An arrow out of a tray (export) or into it (import); the words are its tooltip and its accessible name.
+        const ARROWS = { export: 'M12 15V4M7 9l5-5 5 5', import: 'M12 4v11M7 10l5 5 5-5' };
+        const iconButton = (kind, label, title, className, onClick, caption) => {
+            const b = button('', title, `${className} btn-icon`, onClick);
+            b.setAttribute('aria-label', label);
+            b.innerHTML = `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${ARROWS[kind]}"/><path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>`;
+            if (caption) b.append(Object.assign(document.createElement('span'), { textContent: caption }));
+            return b;
+        };
+        const start = (device, op, text) => {
             this._sequencerBusy = index;
+            this._sequencerBusyText = text;
             this._renderGrid();
-            this._send({ type: 'device-sequencer', target: device, op: 'send_tracks', args: { tracks: [index] } });
+            this._send({ type: 'device-sequencer', target: device, op, args: { tracks: [index] } });
             clearTimeout(this._sequencerTimer);   // no answer can come when the connection broke meanwhile
             this._sequencerTimer = setTimeout(() => { this._sequencerBusy = null; if (this.dawState) this._renderGrid(); }, 190000);
         };
         const row = document.createElement('div');
         row.className = 'track-device-row';
-        const busy = this._sequencerBusy === index;
-        if (busy) row.append(Object.assign(button('Writing…', '', 'btn-on-device', () => {}), { disabled: true }));
-        else if (track.onDevice === 'current') row.append(Object.assign(document.createElement('span'), { className: 'on-device', textContent: name, title: `The ${name} plays this track itself; the router is silent here` }));
-        else if (clips) row.append(button(track.onDevice ? 'Send again' : `To ${name}`, track.onDevice ? `The clips were changed since they were written into the ${name}` : `Write this track's clips into the sequencer of the ${name}`, `btn-on-device${track.onDevice ? ' changed' : ''}`, send));
-        if (track.onDevice && !busy) row.append(button('Take back', 'The router plays this track again', 'btn-on-device', () => this._send({ type: 'daw-track-from-device', trackIdx: index })));
+        if (this._sequencerBusy === index) {
+            row.append(Object.assign(button(this._sequencerBusyText || 'Writing…', '', 'btn-on-device', () => {}), { disabled: true }));
+            return row;
+        }
+        for (const device of devices) {
+            const part = deviceOfPort(device).parts[track.channel - 1];
+            const partName = part.name ?? part;
+            const name = deviceOfPort(device).name.split(' ').at(-1);
+            // The instrument the track was exported to (a track from before names none: then the only one there is).
+            const plays = !!track.onDevice && (track.onDeviceName ? device.split(':')[0] === track.onDeviceName : devices.length === 1);
+            const exportClips = () => {
+                if (!confirm(`Write ${clips === 1 ? 'the clip' : `the ${clips} clips`} of track ${index + 1} into ${clips === 1 ? 'pattern 1' : `patterns 1-${clips}`} of ${partName} on the ${name}?\n\nThey replace what is there in the project chosen on the ${name}. A copy is kept. A session started with Play on the ${name} leaves this track to it; one started with the DAW's Play plays it from the DAW.`)) return;
+                start(device, 'send_tracks', 'Writing…');
+            };
+            const importClips = () => {
+                if (!confirm(`Read the patterns of ${partName} on the ${name} into the clips of track ${index + 1}?\n\nPattern 1 goes into the first clip with notes, pattern 2 into the second, and so on (the way Export writes them); further patterns go into empty clips. What is in those clips now is replaced. Nothing changes on the ${name}.`)) return;
+                start(device, 'import_tracks', 'Reading…');
+            };
+            // With several such instruments the icons carry their names.
+            const caption = devices.length > 1 ? name : '';
+            // Only the two icons. Exported clips that are unchanged: Play on the instrument leaves the track to it.
+            if (clips) {
+                const current = plays && track.onDevice === 'current';
+                row.append(iconButton('export', `Export to ${name}`, current ? `Export to ${name}: the clips are in its patterns; started with Play on the ${name}, it plays this track` : plays ? `Export to ${name}: the clips were changed since they were written there; write them again` : `Export to ${name}: write this track's clips into its sequencer; a session started with Play on the ${name} leaves this track to it`,
+                    `btn-on-device${current ? ' on' : plays ? ' changed' : ''}`, exportClips, caption));
+            }
+            row.append(iconButton('import', `Import from ${name}`, `Import from ${name}: read the patterns of ${partName} there into this track's clips`, 'btn-on-device', importClips, caption));
+        }
         return row;
     }
 
@@ -960,9 +1028,14 @@ export class DAWUI {
             const { track, pattern } = msg.written.at(-1);
             const dropped = msg.written.reduce((sum, w) => sum + (w.dropped || 0), 0);
             this._flashSessionStatus(`Written and checked: track ${track}, ${pattern === 1 ? 'pattern 1' : `patterns 1-${pattern}`}${dropped ? `; ${dropped} notes left out (one note per step on drum tracks)` : ''}${msg.followsMidiClock ? '' : '. The instrument does not follow MIDI clock: set its MIDI Sync to Auto'}`);
-        } else if (msg.ok && msg.op === 'enable_replies') this._flashSessionStatus('The instrument answers now: send the track again');
-        else if (!msg.ok && /does not answer/.test(msg.error) && msg.op === 'send_tracks') {
-            if (confirm('The instrument does not answer, and nothing was written.\n\nMost likely its USB MIDI setting "Transmit System Exclusive" is off. Switch it on?')) this._send({ type: 'device-sequencer', target: msg.target, op: 'enable_replies' });
+        } else if (msg.ok && msg.op === 'import_tracks') {
+            const done = msg.imported?.[0];
+            const clips = done?.clips || [];
+            const text = clips.length ? clips.map(c => `pattern ${c.pattern} → clip ${c.clip}`).join(', ') : 'no pattern with notes';
+            this._flashSessionStatus(`Imported into track ${done?.track ?? ''}: ${text}${done?.cleared?.length ? `; emptied clip ${done.cleared.join(', ')}` : ''}${done?.preset ? `; preset ${done.preset}` : ''}`);
+        } else if (msg.ok && msg.op === 'enable_replies') this._flashSessionStatus('The instrument answers now: try again');
+        else if (!msg.ok && /does not answer/.test(msg.error) && (msg.op === 'send_tracks' || msg.op === 'import_tracks')) {
+            if (confirm('The instrument does not answer, and nothing was written or read.\n\nMost likely its USB MIDI setting "Transmit System Exclusive" is off. Switch it on?')) this._send({ type: 'device-sequencer', target: msg.target, op: 'enable_replies' });
         } else if (!msg.ok) this._flashSessionStatus(msg.error, true);
     }
 

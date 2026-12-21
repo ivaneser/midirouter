@@ -107,7 +107,7 @@ DEVICE-MAPPING.md. The files in `library/` are complete examples (`export_device
 | `controls_nrpn.algorithms`, `guide`, `init` | FM algorithms for the picker, a sound-design text and an init patch for MCP clients. |
 | `patterns` (on `Arp Pattern`) | Rhythms as 16-step bit masks, bit 0 = first step; further values are patterns stored on the device. |
 | `sketches` (on `Filter Type`) | The curve drawn for each option: `lp`, `hp`, `bp`, `band`, `notch`, `peak`, `low`, `high`, `tilt`, `allpass`, `sat`, `fold`, `wrap`, `crush`, `reso`, `flat`, `off`, `other`. |
-| `sequencer` | The protocol of the instrument's own sequencer, when the router can write patterns into it: `"patterns-7f1c0c"`, the SEQTRAK's (device-sequencer.js). |
+| `sequencer` | The protocol of the instrument's own sequencer, when the router can export DAW clips into its patterns and import them back: `"patterns-7f1c0c"`, the SEQTRAK's (device-sequencer.js). Each protocol has a driver in sequencer-drivers.js; see *Sequencer drivers* below. |
 | `ccFunctions` | The CCs of `volume`, `pan`, `cutoff`, `resonance`, for controllers whose profile names such functions (`ccFunctions` in `controller_profiles/`). |
 
 ## Preset selection (`map.presetName`)
@@ -120,3 +120,32 @@ controller that carries the bank number (0 or 32) and `bankSelectPrefix` control
 
 The file may have 4 MB. Every problem is reported in one answer with the control it belongs to, and nothing is stored
 until the file is right. Importing sends nothing to the instrument.
+
+## Sequencer drivers
+
+A track's **Export to …** and **Import from …** buttons, pattern switching from DAW clips and songs, and the MCP tool `device_sequencer` work with every instrument whose `sequencer` protocol has a driver in `sequencer-drivers.js`. The router decides:
+- which clip becomes which pattern (the clips with notes, in order: patterns 1, 2, …);
+- which instrument track belongs to a DAW track (the one on its MIDI channel);
+- the copies kept before a write;
+- when a pattern is switched.
+
+A driver only speaks the instrument's protocol:
+
+| Part | What it does |
+|------|--------------|
+| `limits` | `{ patterns, tracks, maxBeats }`: patterns per track, tracks (one per MIDI channel, from 1), the longest pattern in beats. `list_devices` shows them as `sequencer`. |
+| `link(send, options)` | The request and reply channel; its `receive(bytes)` returns true for an answer it was waiting for. |
+| `status(link)` | `{ playing, … }` of the instrument. |
+| `readPatterns(link, track, patterns)` | `{ selected, patterns: [{ pattern, steps, notes }] }`. Track and patterns count from 0; notes are `{ note, start, dur, velocity, chance? }` in beats. |
+| `writePatterns(link, tracks, { tempo, keep })` | Writes `[{ track, clips: [{ pattern, length, notes }] }]`, after giving `keep()` a copy of what was there. |
+| `restorePatterns(link, copy)` | Puts that copy back. |
+| `problem(clips)` | Why these clips cannot go into one track, or null. |
+| `selectNow(link, track, pattern)` | Switches the playing pattern at once; the DAW times it. |
+
+Optional: `enableReplies`, `partType` / `setPartType` / `snapshot` (tracks that change their type), `trackEffects`, and `unasked(bytes)` (what the instrument reports on its own).
+
+To add a sequencer:
+1. Write its driver.
+2. Add it to `DRIVERS` under a protocol name.
+3. Put that name in the device file's `sequencer`.
+

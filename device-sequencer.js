@@ -134,6 +134,28 @@ export async function setPartType(link, track, value) {
     throw new SequencerError(`Track ${track + 1} did not change its type`);
 }
 
+// The sound a track plays: its number in the instrument's sound catalog (from 1), or null when the track does not tell
+// (the sampler track gives no answer). CurrentSound (01 1t 33) is that number - 1.
+export async function trackSound(link, track) {
+    try { return (await link.byte([1, 0x10 | track, 0x33])) + 1; }
+    catch (error) { if (error instanceof SequencerError) return null; throw error; }
+}
+
+// Everything of a track before a change that deletes its patterns (a new type), to be kept as a copy restorePatterns puts back.
+export async function snapshot(link, track) {
+    return { project: (await status(link)).project - 1, allPatterns: await link.byte(AT.allPatterns), tempo: null, tracks: [{ track, ...(await readPatterns(link, track, [...Array(PATTERNS).keys()])) }] };
+}
+
+// What the instrument tells unasked: a track type changed on its own panel (01 1t 3C) or a track's new sound (01 1t 33).
+// { partType: { part (from 1), value } }, { sound: { part } } or null.
+export function unasked(bytes) {
+    if (bytes.length < 11 || bytes[2] !== 0x10 || bytes[6] !== 1 || (bytes[7] & 0xf0) !== 0x10) return null;
+    const part = (bytes[7] & 15) + 1;
+    if (bytes.length === 11 && bytes[8] === 0x3c) return { partType: { part, value: bytes[9] } };
+    if (bytes[8] === 0x33) return { sound: { part } };
+    return null;
+}
+
 // The settings of the instrument that matter here.
 export async function status(link) {
     const out = {};
@@ -202,7 +224,11 @@ const same = (a, b) => {
 const storeOf = async (link, track) => (await link.byte(AT.type(track)) === DRUM_TYPE ? { drum: true, ...stepGrid(track) } : eventList(track));
 
 // Pattern Select without waiting for an answer: while the instrument plays, the router times it to a pattern's end.
-export const selectNow = (link, track, pattern) => link.write(AT.selected(track), [pattern]);
+// Patterns 4-6 answer only in the project's advanced mode (see openPatterns): it is switched on first, as a write of them does.
+export async function selectNow(link, track, pattern) {
+    if (pattern >= 3) await link.write(AT.allPatterns, [1]);
+    await link.write(AT.selected(track), [pattern]);
+}
 
 async function select(link, track, pattern) {
     await link.write(AT.selected(track), [pattern]);

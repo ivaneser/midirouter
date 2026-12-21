@@ -1,68 +1,79 @@
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { clipSignature, filledClips } from './daw.js';
-import { SequencerError, SequencerLink, SEQUENCERS, PATTERNS, clipProblem, enableReplies, notesOf, partType, readPatterns, trackEffects, restorePatterns, selectNow, setPartType, status, writePatterns, TRACKS } from './device-sequencer.js';
+import { SequencerError, driverFor } from './sequencer-drivers.js';
 
 const KEEP_COPIES = 30;
-const folderName = target => target.split(':')[0].replace(/[^\w-]+/g, '_') || 'device';
+// The instrument's name without its port address ("SEQTRAK", not "SEQTRAK:SEQTRAK MIDI 1 20:0"): the address changes when it is plugged in again.
+export const deviceName = target => String(target).split(':')[0];
+const folderName = target => deviceName(target).replace(/[^\w-]+/g, '_') || 'device';
 
-// The sequencers of the connected instruments, one request at a time for each. Before anything is written, what was
-// there goes to `folder`/<instrument>/<time>.json.
+// The sequencers of the connected instruments, one request at a time for each, whatever their protocol: each speaks
+// through its driver (sequencer-drivers.js). Before anything is written, what was there goes to `folder`/<instrument>/<time>.json.
 export class DeviceSequencers {
-    constructor({ daw, folder, protocolOf, send, link, onPartType = () => {}, onSound = () => {} }) {
-        Object.assign(this, { daw, folder, protocolOf, send, linkOptions: link, onPartType, onSound });
+    constructor({ daw, folder, protocolOf, send, link, onPartType = () => {}, onSound = () => {}, onPreset = () => {} }) {
+        Object.assign(this, { daw, folder, protocolOf, send, linkOptions: link, onPartType, onSound, onPreset });
         this.links = new Map();
         this.busy = new Set();
     }
 
-    // Ports have the same name for input and output. True when the message was an answer. The instrument also tells, unasked,
-    // of a track type changed on its own panel (01 1t 3C) and of a track's new sound (01 1t 33): reported, and left to the
-    // other listeners.
+    driver(target) { return driverFor(this.protocolOf(target)); }
+
+    _link(target, driver) {
+        let link = this.links.get(target);
+        if (!link) this.links.set(target, link = driver.link(bytes => this.send(target, bytes), this.linkOptions));
+        return link;
+    }
+
+    // Ports have the same name for input and output. True when the message was an answer. What an instrument tells
+    // unasked (a track type changed on its own panel, a track's new sound) is reported, and left to the other listeners.
     receive(port, bytes) {
         if (this.links.get(port)?.receive(bytes)) return true;
-        if (bytes.length === 11 && bytes[2] === 0x10 && bytes[6] === 1 && (bytes[7] & 0xf0) === 0x10 && bytes[8] === 0x3c && SEQUENCERS.includes(this.protocolOf(port))) {
-            this.onPartType(port, (bytes[7] & 15) + 1, bytes[9]);
-        }
-        // A track got another sound (01 1t 33, CurrentSound): its effects may have changed with it.
-        if (bytes.length >= 11 && bytes[2] === 0x10 && bytes[6] === 1 && (bytes[7] & 0xf0) === 0x10 && bytes[8] === 0x33 && SEQUENCERS.includes(this.protocolOf(port))) {
-            this.onSound(port, (bytes[7] & 15) + 1);
-        }
+        const told = this.driver(port)?.unasked?.(bytes);
+        if (told?.partType) this.onPartType(port, told.partType.part, told.partType.value);
+        if (told?.sound) this.onSound(port, told.sound.part);   // its effects may have changed with it
         return false;
     }
 
     async run(target, op, args) {
-        if (!SEQUENCERS.includes(this.protocolOf(target))) throw new SequencerError(`"${target}" has no sequencer the router can write to`);
+        const driver = this.driver(target);
+        if (!driver) throw new SequencerError(`"${target}" has no sequencer the router can write to`);
         if (op === 'play' || op === 'stop') { this.send(target, [op === 'play' ? 0xfa : 0xfc]); return {}; }
-        const action = { status: () => status(link), enable_replies: () => enableReplies(link), read: () => this._read(link, args), write: () => this._write(target, link, args),
-            send_tracks: () => this._sendTracks(target, link, args), restore: () => this._restore(target, link, args),
-            part_types: () => this._partTypes(link, args), track_effects: () => this._trackEffects(link, args), set_part_type: () => this._setPartType(target, link, args) }[op];
+        const needs = name => {
+            if (!driver[name]) throw new SequencerError(`this instrument's sequencer cannot do "${op}"`);
+            return driver[name];
+        };
+        const action = { status: () => driver.status(link), enable_replies: () => needs('enableReplies')(link), read: () => this._read(driver, link, args), write: () => this._write(target, driver, link, args),
+            send_tracks: () => this._sendTracks(target, driver, link, args), import_tracks: () => this._importTracks(target, driver, link, args), restore: () => this._restore(target, driver, link, args),
+            part_types: () => this._partTypes(needs('partType'), link, args), track_effects: () => this._trackEffects(needs('trackEffects'), link, args),
+            set_part_type: () => this._setPartType(target, driver, link, args) }[op];
         if (!action) throw new SequencerError(`unknown action "${op}"`);
         if (this.busy.has(target)) throw new SequencerError('the instrument is still busy with the previous request');
-        let link = this.links.get(target);
-        if (!link) this.links.set(target, link = new SequencerLink(bytes => this.send(target, bytes), this.linkOptions));
+        const link = this._link(target, driver);
         this.busy.add(target);
         try { return await action(); } finally { this.busy.delete(target); }
     }
 
-    async _read(link, { track, patterns }) {
-        const { selected, patterns: read } = await readPatterns(link, track - 1, patterns?.map(p => p - 1));
-        return { track, selected: selected + 1, patterns: read.map(p => ({ pattern: p.pattern + 1, beats: p.steps / 4, notes: notesOf(p.events) })) };
+    async _read(driver, link, { track, patterns }) {
+        const { selected, patterns: read } = await driver.readPatterns(link, track - 1, patterns?.map(p => p - 1));
+        return { track, selected: selected + 1, patterns: read.map(p => ({ pattern: p.pattern + 1, beats: p.steps / 4, notes: p.notes })) };
     }
 
-    async _put(target, link, tracks, tempo) {
+    async _put(target, driver, link, tracks, tempo) {
         let backup;
-        const result = await writePatterns(link, tracks, { tempo, keep: content => { backup = this._keep(target, content); } });
-        return { ...result, backup, ...(await status(link)) };
+        const result = await driver.writePatterns(link, tracks, { tempo, keep: content => { backup = this._keep(target, content); } });
+        return { ...result, backup, ...(await driver.status(link)) };
     }
 
-    _write(target, link, { track, pattern, beats, notes }) {
+    _write(target, driver, link, { track, pattern, beats, notes }) {
         const clips = [{ pattern: pattern - 1, length: beats, notes: notes.map(n => ({ ...n, dur: n.dur ?? n.duration })) }];
-        return this._put(target, link, [{ track: track - 1, clips }]);
+        return this._put(target, driver, link, [{ track: track - 1, clips }]);
     }
 
     // DAW tracks -> the instrument's tracks of the same channel: the clips with notes become patterns 1, 2, ...
     // From then on the instrument plays them and the router stays silent on these tracks.
-    async _sendTracks(target, link, { tracks, tempo }) {
+    async _sendTracks(target, driver, link, { tracks, tempo }) {
+        const { tracks: TRACKS } = driver.limits;
         if (this.daw.recording) throw new SequencerError('a recording is running');
         const planned = [], used = new Map();
         for (const index of tracks) {
@@ -75,63 +86,120 @@ export class DeviceSequencers {
             used.set(track.channel, index);
             if (own.some(clip => clip.notes.some(n => n.channel !== track.channel))) throw new SequencerError(`track ${index + 1} has notes for other channels than its own`);
             const clips = own.map((clip, pattern) => ({ pattern, length: clip.length, notes: clip.notes.map(n => ({ ...n })) }));
-            const problem = clipProblem(clips);
+            const problem = driver.problem(clips);
             if (problem) throw new SequencerError(`Track ${index + 1}: ${problem}`);
             planned.push({ source: track, signatures: own.map(clipSignature), track: track.channel - 1, clips });
         }
-        const result = await this._put(target, link, planned, tempo ? this.daw.tempo : undefined);
+        const result = await this._put(target, driver, link, planned, tempo ? this.daw.tempo : undefined);
         // The grid may have been edited meanwhile: the tracks are found again as objects, not by number.
         for (const { source, track, signatures } of planned) {
             const index = this.daw.tracks.indexOf(source);
-            if (index >= 0 && source.channel === track + 1) this.daw.setOnDevice(index, signatures);
+            if (index >= 0 && source.channel === track + 1) this.daw.setOnDevice(index, signatures, deviceName(target));
         }
         return result;
     }
 
-    async _restore(target, link, { backup }) {
+    // The instrument's patterns -> DAW clips, the way back of send_tracks: each DAW track gets the patterns 1-6 of the
+    // instrument track with its channel. Pattern k goes into the clip that was sent as pattern k (the k-th clip with
+    // notes), a pattern beyond them into the next clip without notes (a clip is added when there is none); a sent
+    // pattern that is empty now empties its clip. The sound the track plays there becomes its preset. Nothing is written
+    // to the instrument. When pattern k lands in the k-th clip with notes, the clips are what the instrument holds: the
+    // track stays on it (a session the instrument starts leaves it to the instrument); else the router plays it again.
+    async _importTracks(target, driver, link, { tracks }) {
+        const { tracks: TRACKS, patterns: PATTERNS } = driver.limits;
+        if (this.daw.recording) throw new SequencerError('a recording is running');
+        const read = [];
+        for (const index of new Set(tracks)) {
+            const track = this.daw.tracks[index];
+            if (!track) throw new SequencerError(`there is no track ${index + 1}`);
+            if (track.channel > TRACKS) throw new SequencerError(`track ${index + 1} plays on channel ${track.channel}; the instrument has tracks 1-${TRACKS}`);
+            const { patterns } = await driver.readPatterns(link, track.channel - 1, [...Array(PATTERNS).keys()]);
+            const preset = driver.trackSound ? await driver.trackSound(link, track.channel - 1) : null;
+            read.push({ source: track, channel: track.channel, patterns, preset });
+        }
+        // The grid may have been edited meanwhile: the tracks are found again as objects, not by number.
+        const imported = [];
+        for (const { source, channel, patterns, preset } of read) {
+            const index = this.daw.tracks.indexOf(source);
+            if (index < 0 || source.channel !== channel) continue;
+            const sent = source.clips.map((clip, slot) => (clip.notes.length ? slot : -1)).filter(slot => slot >= 0);
+            const used = new Set(sent);
+            const freeSlot = () => {
+                let slot = source.clips.findIndex((clip, i) => !used.has(i) && !clip.notes.length);
+                if (slot < 0) slot = this.daw.addClip(index);
+                if (slot >= 0) used.add(slot);
+                return slot;
+            };
+            const clips = [], cleared = [];
+            const bar = 4 * Math.max(1, this.daw._metronomeBeatsPerMeasure || 4);   // 16th steps in a bar
+            patterns.forEach((pattern, k) => {
+                const notes = pattern.notes;
+                if (!notes.length) {
+                    if (k < sent.length) { this.daw.clearClip(index, sent[k]); cleared.push(sent[k] + 1); }
+                    return;
+                }
+                const slot = k < sent.length ? sent[k] : freeSlot();
+                if (slot < 0) return;   // no room for another clip
+                const steps = Math.max(1, pattern.steps);
+                if (steps % bar === 0) this.daw.setClipNotes(index, slot, notes, channel, steps / bar);
+                else this.daw.setClipNotes(index, slot, notes, channel, undefined, 0, steps);
+                clips.push({ pattern: k + 1, clip: slot + 1, notes: notes.length, beats: steps / 4 });
+            });
+            const inOrder = clips.map(c => c.clip - 1).every((slot, i, all) => i === 0 || slot > all[i - 1]) && !cleared.length;
+            this.daw.setOnDevice(index, inOrder && clips.length ? filledClips(source).map(clipSignature) : null, deviceName(target));
+            // The sound the instrument plays on this track becomes the track's preset (kept in the session).
+            if (preset != null) this.onPreset(target, channel, preset);
+            imported.push({ track: index + 1, clips, cleared, ...(preset != null ? { preset } : {}) });
+        }
+        return { imported };
+    }
+
+    async _restore(target, driver, link, { backup }) {
         const name = backup ?? this._copies(target).at(-1);
         if (!name || !this._copies(target).includes(name)) throw new SequencerError(name ? `there is no copy "${name}"` : 'there is no copy to put back');
         const content = JSON.parse(readFileSync(join(this.folder, folderName(target), `${name}.json`), 'utf8'));
-        await restorePatterns(link, content);
+        await driver.restorePatterns(link, content);
         // What the instrument plays now is not the router's clips any more.
         for (const { track } of content.tracks) this.daw.tracks.forEach((t, i) => { if (t.onDevice && t.channel === track + 1) this.daw.setOnDevice(i, null); });
         return { restored: name, tracks: content.tracks.map(t => ({ track: t.track + 1, patterns: t.patterns.map(p => p.pattern + 1) })) };
     }
 
-    // The instrument (connected now) whose sequencer the router writes to, or undefined.
-    instrument(ports) { return ports.find(port => SEQUENCERS.includes(this.protocolOf(port))); }
+    // The instrument (connected now) with a sequencer: the one named `device` when it is there, else the first. Or undefined.
+    instrument(ports, device) {
+        const all = ports.filter(port => this.driver(port));
+        return all.find(port => deviceName(port) === device) ?? all[0];
+    }
 
     // Selects a pattern (track from 1, pattern from 0) at once, outside the queue of run(): it is timed
     // by the DAW and must not wait for a read or write in progress.
     selectPattern(target, track, pattern) {
-        if (!SEQUENCERS.includes(this.protocolOf(target))) return false;
-        let link = this.links.get(target);
-        if (!link) this.links.set(target, link = new SequencerLink(bytes => this.send(target, bytes), this.linkOptions));
-        selectNow(link, track - 1, pattern);
+        const driver = this.driver(target);
+        if (!driver) return false;
+        driver.selectNow(this._link(target, driver), track - 1, pattern);
         return true;
     }
 
     // { part: { sndp: effect type } } for the tracks (from 1) asked.
-    async _trackEffects(link, { parts }) {
+    async _trackEffects(trackEffects, link, { parts }) {
         const values = {};
         for (const part of parts) values[part] = await trackEffects(link, part - 1);
         return { values };
     }
 
-    async _partTypes(link, { parts }) {
+    async _partTypes(partType, link, { parts }) {
         const types = {};
         for (const part of parts) types[part] = await partType(link, part - 1);
         return { types };
     }
 
     // Changes the type of a track (1-based). Its patterns are lost on the instrument: a copy of all six is kept first.
-    async _setPartType(target, link, { part, value }) {
-        if (!Number.isInteger(part) || part < 1 || part > TRACKS) throw new SequencerError(`there is no track ${part}`);
-        const before = await partType(link, part - 1);
+    async _setPartType(target, driver, link, { part, value }) {
+        if (!driver.setPartType || !driver.snapshot) throw new SequencerError("this instrument's tracks have no types to change");
+        if (!Number.isInteger(part) || part < 1 || part > driver.limits.tracks) throw new SequencerError(`there is no track ${part}`);
+        const before = await driver.partType(link, part - 1);
         if (before === value) return { part, value, backup: null };   // not `type`: that names the worker's message
-        const content = { project: (await status(link)).project - 1, allPatterns: await link.byte([0x30, 0x40, 0x79]), tempo: null, tracks: [{ track: part - 1, ...(await readPatterns(link, part - 1, [...Array(PATTERNS).keys()])) }] };
-        const backup = this._keep(target, content);
-        await setPartType(link, part - 1, value);
+        const backup = this._keep(target, await driver.snapshot(link, part - 1));
+        await driver.setPartType(link, part - 1, value);
         // The patterns the router wrote there are gone.
         this.daw.tracks.forEach((t, i) => { if (t.onDevice && t.channel === part) this.daw.setOnDevice(i, null); });
         this.onPartType(target, part, value);

@@ -51,3 +51,58 @@ test('with Play every such track starts on the pattern of its clip', () => {
     w._selectDevicePatternsForStart();
     assert.deepEqual(w.selects.map(s => s.slice(0, 3)), [['SEQTRAK', 1, 1], ['SEQTRAK', 8, 0]]);
 });
+
+test('a song switches the instrument to the pattern of its next step at the end of the clip', async () => {
+    const w = worker();
+    w.audioOffsetMs = 0;
+    w.daw.setClipNotes(0, 0, [note(36, 0)], 1);
+    w.daw.setClipNotes(0, 1, [note(38, 0)], 1);
+    w.daw.setClipNotes(0, 2, [note(40, 0)], 1);
+    w.daw.setOnDevice(0, [1, 2, 3]);
+    const song = w.daw.tracks[0].song;
+    Object.assign(song, { steps: [2, 0, 1], mode: 'play', pos: 0 });
+    w._trackPlayTimers = new Map();
+    w._finishClipStop = () => {};
+    w._prepareNext = () => {};
+    w._broadcastStateLater = () => {};
+    const playback = { slot: 2, originMs: performance.now(), audioOffsetMs: 0, loopBeats: 4, msPerBeat: 25 };   // a 100 ms clip
+    w._trackPlayTimers.set(0, playback);
+    w._queueSongStep(0, playback);
+    assert.deepEqual(playback.nextClip, { slot: 0, song: true, songPos: 1 }, 'step 2 of the song is clip 1');
+    await new Promise(resolve => setTimeout(resolve, 130));
+    assert.deepEqual(w.selects.map(s => s.slice(0, 3)), [['SEQTRAK', 1, 0]], 'pattern 1 just before the clip ends');
+    clearTimeout(playback.stopTimer); clearTimeout(playback.prepareTimer);
+});
+
+test('who starts the session decides: Play on the instrument leaves it the tracks written there, the Play of the DAW plays them all', () => {
+    const w = worker();
+    w._clockMaster = { source: { kind: 'internal' } };
+    const controls = [], sent = [];
+    w.handleDawControl = msg => {
+        controls.push(msg.type);
+        w._transportPlaying = msg.type === 'daw_start_transport';
+        if (msg.type === 'daw_start_transport') { w._ledBy = w._startedByInstrument ?? null; w._sendMidiClockOutputs([0xfa]); }
+    };
+    w._broadcastState = () => {};
+    w._sequencers.driver = port => (port === 'SEQTRAK' ? {} : null);
+    w.controllerEngine = { isAllowedClockDestination: () => true };
+    const port = name => ({ name, send: bytes => sent.push([name, ...bytes]) });
+    w._clockMaster.candidateOutputs = [port('SEQTRAK'), port('Other')];
+    w.daw.setClipNotes(0, 0, [note(48, 0)], 8);
+    w.daw.setOnDevice(0, [1], 'SEQTRAK');
+
+    w.handleDawControl({ type: 'daw_start_transport' });   // the DAW's Play
+    assert.equal(w._instrumentPlays(0), false, 'the DAW plays the exported track itself');
+    assert.deepEqual(sent, [['Other', 0xfa]], 'the instrument gets no Start: its sequencer stays still, it only sounds the notes');
+    w.handleDawControl({ type: 'daw_stop_transport' });
+
+    w._handleExternalTransport(0xfa, performance.now(), 'Other');
+    assert.deepEqual(controls, ['daw_start_transport', 'daw_stop_transport'], 'an instrument without a sequencer does not start the DAW');
+    w._handleExternalTransport(0xfa, performance.now(), 'SEQTRAK');   // Play on the instrument
+    assert.equal(controls.at(-1), 'daw_start_transport', 'the DAW starts with it');
+    assert.equal(w._instrumentPlays(0), true, 'the instrument plays the exported track, the DAW is silent there');
+    assert.equal(w._instrumentPlays(1), false);
+    w._handleExternalTransport(0xfc, performance.now(), 'SEQTRAK');
+    assert.equal(controls.at(-1), 'daw_stop_transport');
+    assert.equal(w._instrumentPlays(0), false);
+});

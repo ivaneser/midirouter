@@ -1,0 +1,47 @@
+// The sequencers inside instruments that the router can export DAW clips to and import them from. A device file names its
+// sequencer's protocol in `sequencer`; each protocol has a driver here. The router's own logic (which clip is which pattern,
+// export and import, copies, pattern switches from the DAW and its songs) lives in device-sequencers.js and works with any of them.
+//
+// A driver:
+//   limits: { patterns, tracks, maxBeats }   patterns per track, tracks (one per MIDI channel, from 1), longest pattern
+//   link(send, options)            the request/reply channel; link.receive(bytes) is true for an answer it was waiting for
+//   status(link)                   { playing, ... } of the instrument
+//   readPatterns(link, track, patterns)   track and patterns from 0 (patterns omitted: the selected one) ->
+//                                  { selected, patterns: [{ pattern, steps (16ths), notes: [{ note, start, dur, velocity, chance? }] }] }
+//   writePatterns(link, tracks, { tempo, keep })   tracks: [{ track, clips: [{ pattern, length (beats), notes }] }]; keep(copy) first
+//   restorePatterns(link, copy)    puts back what keep() was given
+//   problem(clips)                 why clips cannot go into one track, or null
+//   selectNow(link, track, pattern)   switches the pattern that plays (timed by the DAW)
+// Who plays is the instrument's transport: running, it plays its own patterns; stopped (the router sends it no Start),
+// it sounds the notes it is sent. No driver function is needed for it.
+// Optional: trackSound(link, track) -> the preset the track plays (from 1) or null, enableReplies(link), partType(link, track), setPartType(link, track, value), snapshot(link, track),
+//   trackEffects(link, track), unasked(bytes) -> { partType: { part, value } } | { sound: { part } } | null.
+import * as p7f1c0c from './device-sequencer.js';
+
+export { SequencerError } from './device-sequencer.js';
+
+// The protocol named by the model bytes 7F 1C 0C of its System Exclusive messages (device-sequencer.js).
+const patterns7f1c0c = {
+    limits: { patterns: p7f1c0c.PATTERNS, tracks: p7f1c0c.TRACKS, maxBeats: p7f1c0c.MAX_STEPS / 4 },
+    link: (send, options) => new p7f1c0c.SequencerLink(send, options),
+    status: p7f1c0c.status,
+    enableReplies: p7f1c0c.enableReplies,
+    async readPatterns(link, track, patterns) {
+        const read = await p7f1c0c.readPatterns(link, track, patterns);
+        return { ...read, patterns: read.patterns.map(p => ({ ...p, notes: p7f1c0c.notesOf(p.events) })) };
+    },
+    writePatterns: p7f1c0c.writePatterns,
+    restorePatterns: p7f1c0c.restorePatterns,
+    problem: p7f1c0c.clipProblem,
+    selectNow: p7f1c0c.selectNow,
+    partType: p7f1c0c.partType,
+    setPartType: p7f1c0c.setPartType,
+    snapshot: p7f1c0c.snapshot,
+    trackEffects: p7f1c0c.trackEffects,
+    trackSound: p7f1c0c.trackSound,
+    unasked: p7f1c0c.unasked,
+};
+
+export const DRIVERS = { 'patterns-7f1c0c': patterns7f1c0c };
+export const SEQUENCERS = Object.keys(DRIVERS);
+export const driverFor = protocol => (Object.hasOwn(DRIVERS, protocol ?? '') ? DRIVERS[protocol] : null);

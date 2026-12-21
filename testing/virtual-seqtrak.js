@@ -10,6 +10,7 @@ export class VirtualSeqtrak {
             for (let p = 0; p < 6; p++) this.mem.set(`48 ${0x50 | t} ${0x16 + 2 * p}`, [0, 16]);
             this.mem.set(`49 ${0x20 | t} 0`, [1, 2]);     // insertion A: SPX HALL (130)
             this.mem.set(`49 ${0x30 | t} 0`, [13, 47]);   // insertion B: LP-HP FILTER (1711)
+            if (t !== 9) this.mem.set(`1 ${0x10 | t} 51`, [(761 + t) >> 7, (761 + t) & 127]);   // CurrentSound: sound 762 + t (the sampler, track 10, does not tell)
         }
         this.patterns = Array.from({ length: 11 }, () => Array.from({ length: 6 }, () => []));   // raw events of 8 bytes
         this.retrigger = new Map();

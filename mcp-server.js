@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { measureLag } from './latency-calibration.js';
 import { DeviceConfigConflict, DeviceConfigError } from './device-config.js';
+import { driverFor } from './sequencer-drivers.js';
 import { resolveOutput, findControl, encodeControlValue, decodeControlValue, nrpnControls, encodeNrpnValue, decodeNrpnValue } from './device-catalog.js';
 
 // Minimal MCP server (Streamable HTTP, JSON responses, stateless). It exposes the "MIDI devices"
@@ -56,14 +57,14 @@ export const TOOLS = [
     }, ['track', 'slot', 'notes']) },
     { name: 'daw_clear_clip', description: 'Erase one clip (stops it first).', inputSchema: obj({ track: { type: 'integer', minimum: 0, maximum: 15 }, slot: { type: 'integer', minimum: 0, maximum: 15 } }, ['track', 'slot']) },
     { name: 'daw_set_song', description: 'Song of a track: the order in which it plays its clips, round and round. steps: 0-based clip numbers of the track (the same slot as daw_set_clip and daw_trigger_pad; the page shows them from 01), e.g. [0, 1, 1, 2] plays clip 0, clip 1 twice, clip 2, then starts over; [] forgets the song. Only clips with notes. Each step plays its clip once through. play (default true) starts it at once, or queues it when the transport is stopped, so daw_transport play starts it with the other queued clips; pressing a clip by hand leaves the song. It is saved with the session and shown in daw_get_state as tracks[].song.', inputSchema: obj({ track: { type: 'integer', minimum: 0, maximum: 15 }, steps: { type: 'array', maxItems: 64, items: { type: 'integer', minimum: 0, maximum: 15 } }, play: { type: 'boolean' } }, ['track', 'steps']) },
-    { name: 'device_sequencer', description: 'The sequencer inside an instrument (list_devices shows sequencer: true where there is one): it keeps patterns and plays them itself. action: "status" (project, tempo, playing, followsMidiClock); "read" the patterns of a track; "write" notes into one pattern; "send_tracks" writes DAW tracks (their clips with notes become patterns 1, 2, ... of the instrument track with the same channel; from then on the instrument plays them and the router is silent there until "take_back"); "restore" puts back what was there before the last write (or the copy named in backup); "play" / "stop" only this instrument; "enable_replies" switches on its USB setting Transmit System Exclusive, without which nothing can be read or written (ask the user first). Writing replaces the pattern in the project that is chosen on the instrument, after keeping a copy, and needs its sequencer stopped. 6 patterns of at most 32 beats per track; drum tracks (1-7) keep one note per 16th step and a note probability as the nearest of 100, 88, 75, 63, 50, 38, 25, 13 %; other tracks of the instrument have no probability (chanceLeftOut counts such notes). daw_transport play starts the instrument together with the router by MIDI clock. "set_track_type" makes a track that can change its type (list_devices gives its trackTypes, for example Drum and Synth) the type in track_type: the instrument deletes all patterns of that track (a copy is kept, see restore) and loads the first preset of the new type; its presets (presetRange) follow the type. Ask the user first.', inputSchema: obj({
-        device: DEVICE, action: { enum: ['status', 'read', 'write', 'send_tracks', 'take_back', 'restore', 'play', 'stop', 'enable_replies', 'set_track_type'] },
+    { name: 'device_sequencer', description: 'The sequencer inside an instrument (list_devices shows sequencer: { patterns, tracks, maxBeats } where there is one, with its limits): it keeps patterns and plays them itself; the same actions work for every instrument whose sequencer the router knows. action: "status" (project, tempo, playing, followsMidiClock); "read" the patterns of a track; "write" notes into one pattern; "send_tracks" writes DAW tracks (their clips with notes become patterns 1, 2, ... of the instrument track with the same channel; a session started with Play on the instrument then lets it play them, the router following and silent there; a session started with daw_transport play plays every track from the router, the instrument only sounding the notes and not starting its sequencer); "take_back" forgets that the tracks are on the instrument (the router plays them always); "import_tracks" reads all patterns of the instrument track with the channel of each DAW track back into its clips (pattern k into the clip sent as pattern k, further patterns into empty clips; a sent pattern that is empty now empties its clip; overwrites those clips, writes nothing to the instrument, needs its sequencer stopped) (the track stays on the instrument when pattern k lands in the k-th clip with notes); "restore" puts back what was there before the last write (or the copy named in backup); "play" / "stop" only this instrument; "enable_replies" switches on its USB setting Transmit System Exclusive, without which nothing can be read or written (ask the user first). Writing replaces the pattern in the project that is chosen on the instrument, after keeping a copy, and needs its sequencer stopped. With sequencer protocol patterns-7f1c0c: 6 patterns of at most 32 beats per track; drum tracks (1-7) keep one note per 16th step and a note probability as the nearest of 100, 88, 75, 63, 50, 38, 25, 13 %; other tracks of the instrument have no probability (chanceLeftOut counts such notes). The instrument follows the MIDI clock of the router; its own Play and Stop start and stop the router. "set_track_type" makes a track that can change its type (list_devices gives its trackTypes, for example Drum and Synth) the type in track_type: the instrument deletes all patterns of that track (a copy is kept, see restore) and loads the first preset of the new type; its presets (presetRange) follow the type. Ask the user first.', inputSchema: obj({
+        device: DEVICE, action: { enum: ['status', 'read', 'write', 'send_tracks', 'import_tracks', 'take_back', 'restore', 'play', 'stop', 'enable_replies', 'set_track_type'] },
         track_type: { type: 'string', description: 'set_track_type: one of the trackTypes list_devices gives for the track' },
         track: { type: 'integer', minimum: 1, maximum: 16, description: 'read, write: track of the instrument, from 1; may be left out when device names a part' },
         patterns: { type: 'array', minItems: 1, maxItems: 6, items: { type: 'integer', minimum: 1, maximum: 6 }, description: 'read: pattern numbers; default the selected one' },
         pattern: { type: 'integer', minimum: 1, maximum: 6, description: 'write: pattern number' }, beats: { type: 'number', minimum: 0.25, maximum: 32, description: 'write: length; default whole bars of 4' },
         notes: { type: 'array', maxItems: 1024, items: obj({ note: { type: 'integer', minimum: 0, maximum: 127 }, start: { type: 'number', minimum: 0 }, duration: { type: 'number', exclusiveMinimum: 0 }, velocity: { type: 'integer', minimum: 1, maximum: 127 }, probability: { type: 'integer', minimum: 1, maximum: 100, description: 'Percent chance the note plays on each pass (default 100)' } }, ['note', 'start', 'duration']), description: 'write: as in daw_set_clip' },
-        daw_tracks: { type: 'array', minItems: 1, maxItems: 16, items: { type: 'integer', minimum: 0, maximum: 15 }, description: 'send_tracks, take_back: 0-based DAW tracks' }, set_tempo: { type: 'boolean', description: 'send_tracks: also give the instrument the DAW tempo' },
+        daw_tracks: { type: 'array', minItems: 1, maxItems: 16, items: { type: 'integer', minimum: 0, maximum: 15 }, description: 'send_tracks, import_tracks, take_back: 0-based DAW tracks' }, set_tempo: { type: 'boolean', description: 'send_tracks: also give the instrument the DAW tempo' },
         backup: { type: 'string', description: 'restore: name returned by a write' },
     }, ['device', 'action']) },
     { name: 'daw_stop_clip', description: 'Stop the clip playing on a track.', inputSchema: obj({ track: { type: 'integer', minimum: 0, maximum: 15 } }, ['track']) },
@@ -295,7 +296,7 @@ export function createMcpServer(ctx) {
                     const channel = ctx.getChannel(o.name, part);
                     const nrpn = nrpnControls(entry?.map).length;
                     const typed = part ? fixedPart(o.name, part) : null;
-                    return { id: o.id, name: o.name, ...(part ? { part, device: `${o.name} part ${part}` } : {}), ...(typed?.types ? { trackType: typed.type ?? null, trackTypes: typed.types.map(t => t.name) } : {}), model: entry?.map.model ?? null, channel, preset: currentPreset(unit, channel)?.preset ?? null, presetName: currentPreset(unit, channel)?.name ?? null, controls: entry?.map.controls.length ?? 0, ...(nrpn ? { nrpnControls: nrpn } : {}), ...(entry?.map.sequencer ? { sequencer: true } : {}), presetCatalog: Boolean(entry?.presets), presetRange: presetRange(entry, o.name, part) };
+                    return { id: o.id, name: o.name, ...(part ? { part, device: `${o.name} part ${part}` } : {}), ...(typed?.types ? { trackType: typed.type ?? null, trackTypes: typed.types.map(t => t.name) } : {}), model: entry?.map.model ?? null, channel, preset: currentPreset(unit, channel)?.preset ?? null, presetName: currentPreset(unit, channel)?.name ?? null, controls: entry?.map.controls.length ?? 0, ...(nrpn ? { nrpnControls: nrpn } : {}), ...(driverFor(entry?.map.sequencer) ? { sequencer: { ...driverFor(entry.map.sequencer).limits } } : {}), presetCatalog: Boolean(entry?.presets), presetRange: presetRange(entry, o.name, part) };
                 };
                 if (partCount(entry?.model)) return ctx.getParts(o.name).map(({ part, track }) => ({ ...info({ ...o, part }, part), ...(track ? { track, controls: controlsForPart(entry.map.controls, part).length } : {}) }));
                 return [info(o)];
@@ -635,7 +636,9 @@ export function createMcpServer(ctx) {
         },
         async device_sequencer({ device, action, track, patterns, pattern, beats, notes, daw_tracks, set_tempo, backup, track_type }) {
             const output = resolve(device);
-            if (!catalogFor(output).map.sequencer) throw new ToolError(`"${output.name}" has no sequencer the router can write to`);
+            const driver = driverFor(catalogFor(output).map.sequencer);
+            if (!driver) throw new ToolError(`"${output.name}" has no sequencer the router can write to`);
+            const { patterns: PATTERNS, tracks: TRACKS, maxBeats } = driver.limits;
             const part = track ?? output.part;
             const fixed = fixedTracks(catalogFor(output).model);
             if (action === 'set_track_type') {
@@ -650,30 +653,31 @@ export function createMcpServer(ctx) {
             }
             let args = {};
             if (action === 'read' || action === 'write') {
-                if (!Number.isInteger(part) || part < 1 || part > (fixed?.length ?? 16)) throw new ToolError(`track must be 1-${fixed?.length ?? 16}`);
+                const last = Math.min(fixed?.length ?? 16, TRACKS);
+                if (!Number.isInteger(part) || part < 1 || part > last) throw new ToolError(`track must be 1-${last}`);
                 args = { track: part };
             }
             if (action === 'read' && patterns !== undefined) {
-                if (!Array.isArray(patterns) || !patterns.length || !patterns.every(p => Number.isInteger(p) && p >= 1 && p <= 6)) throw new ToolError('patterns must be numbers 1-6');
+                if (!Array.isArray(patterns) || !patterns.length || !patterns.every(p => Number.isInteger(p) && p >= 1 && p <= PATTERNS)) throw new ToolError(`patterns must be numbers 1-${PATTERNS}`);
                 args.patterns = [...new Set(patterns)];
             }
             if (action === 'write') {
-                if (!Number.isInteger(pattern) || pattern < 1 || pattern > 6) throw new ToolError('pattern must be 1-6');
+                if (!Number.isInteger(pattern) || pattern < 1 || pattern > PATTERNS) throw new ToolError(`pattern must be 1-${PATTERNS}`);
                 if (!Array.isArray(notes) || notes.length > 1024) throw new ToolError('notes must hold 0-1024 entries');
                 const clean = cleanNotes(notes);
                 const end = clean.reduce((max, n) => Math.max(max, n.start + (n.dur ?? n.duration)), 0);
                 const length = beats ?? Math.max(4, Math.ceil((end - 0.001) / 4) * 4);
-                if (!(length >= 0.25 && length <= 32) || !Number.isInteger(length * 4)) throw new ToolError('a pattern is 0.25-32 beats long, in steps of 0.25');
+                if (!(length >= 0.25 && length <= maxBeats) || !Number.isInteger(length * 4)) throw new ToolError(`a pattern is 0.25-${maxBeats} beats long, in steps of 0.25`);
                 if (clean.some(n => n.start >= length)) throw new ToolError('a note starts after the end of the pattern');
                 args = { ...args, pattern, beats: length, notes: clean };
             }
-            if (action === 'send_tracks' || action === 'take_back') {
+            if (action === 'send_tracks' || action === 'import_tracks' || action === 'take_back') {
                 if (!Array.isArray(daw_tracks) || !daw_tracks.length || !daw_tracks.every(t => ctx.getDawState()?.tracks?.[t])) throw new ToolError('daw_tracks must list existing DAW tracks, from 0');
                 if (action === 'take_back') {
                     for (const trackIdx of daw_tracks) ctx.daw({ type: 'daw_track_from_device', trackIdx });
                     return { ok: true, daw_tracks };
                 }
-                args = { tracks: [...new Set(daw_tracks)], tempo: set_tempo === true };
+                args = action === 'import_tracks' ? { tracks: [...new Set(daw_tracks)] } : { tracks: [...new Set(daw_tracks)], tempo: set_tempo === true };
             }
             if (action === 'restore' && backup !== undefined) args = { backup };
             const { ok, error, ...result } = await ctx.sequencer(output.id, action, args);

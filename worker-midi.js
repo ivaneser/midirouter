@@ -23,7 +23,7 @@ import * as path from 'path';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'url';
 import { DeviceSequencers } from './device-sequencers.js';
-import { SequencerError } from './device-sequencer.js';
+import { SequencerError } from './sequencer-drivers.js';
 
 // A note with a chance below 100 % plays on each pass only that often.
 const skipByChance = note => note.chance > 0 && note.chance < 100 && Math.random() * 100 >= note.chance;
@@ -887,7 +887,7 @@ class MIDIRouterWorker {
                 if (playback.stopAtMs != null && nextAt >= playback.stopAtMs) return;
                 // This pass leaves the note out, or the instrument plays the track itself (no note-on and no note-off from here:
                 // an off could end the instrument's own note of the same pitch). The clip runs on for its progress.
-                if (this.daw?.tracks[trackIdx]?.onDevice || (!bridged.has(note) && skipByChance(note))) {
+                if (this._instrumentPlays(trackIdx) || (!bridged.has(note) && skipByChance(note))) {
                     nextAt += loopMs;
                     schedule(fire, nextAt - performance.now(), true);
                     return;
@@ -1156,8 +1156,8 @@ class MIDIRouterWorker {
     }
 
     _selectDevicePattern(trackIdx, pattern) {
-        const target = this._sequencerHub().instrument([...this.outputs.keys()]);
         const track = this.daw.tracks[trackIdx];
+        const target = this._sequencerHub().instrument([...this.outputs.keys()], track?.onDeviceName);
         if (!target || pattern == null || !track) return;
         try {
             this._sequencerHub().selectPattern(target, track.channel, pattern);
@@ -1183,6 +1183,7 @@ class MIDIRouterWorker {
             if (track.onDevice && slot >= 0) this._selectDevicePattern(trackIdx, this._devicePattern(trackIdx, slot));
         });
     }
+
 
     _stopTrackPlayback(trackIdx) {
         this._cancelPendingStart(trackIdx);
@@ -1254,7 +1255,7 @@ class MIDIRouterWorker {
                 if (tick < event.nextOnTick) continue;
                 const first = playback.startTick + event.startTick + offsetTicks;
                 event.nextOnTick = first + (Math.floor((tick - first) / playback.loopTicks) + 1) * playback.loopTicks;
-                if (this.daw?.tracks[trackIdx]?.onDevice) continue;   // the instrument plays it: neither on nor off from here
+                if (this._instrumentPlays(trackIdx)) continue;   // the instrument plays it: neither on nor off from here
                 if (!event.bridged && skipByChance(event)) continue;   // this pass leaves the note out
                 const channel = Math.max(1, event.channel || 1);
                 const key = `${channel}:${event.note}`;
@@ -1303,8 +1304,10 @@ class MIDIRouterWorker {
     }
 
     _handleExternalTransport(statusByte, now, sourcePortName = null) {
-        // Internal master — external transport events must be ignored entirely.
+        // Internal master: only Start / Stop pressed on an instrument with its own sequencer count. The DAW starts and stops
+        // with it (and shows its progress), keeping its own clock, which the instrument follows.
         if (this._clockMaster.source.kind === 'internal') {
+            this._followInstrumentTransport(statusByte, sourcePortName);
             return;
         }
 
@@ -1378,9 +1381,39 @@ class MIDIRouterWorker {
         for (const port of dests) {
             // Safety: never send back to the physical master input.
             if (excludePortName && port.name === excludePortName) continue;
+            // The DAW's Play does not start an instrument's own sequencer: it keeps the clock and sounds the DAW's notes.
+            // Only its own Play starts it (the DAW then follows, _followInstrumentTransport). A Stop goes to it.
+            if ((bytes[0] === 0xfa || bytes[0] === 0xfb) && this._sequencerHub().driver(port.name)) continue;
             try { port.send(bytes); }
             catch (error) { console.warn(`[WORKER] Failed to send MIDI clock to ${port.name}: ${error.message}`); }
         }
+    }
+
+    // Start / Continue / Stop from the input of an instrument with a sequencer: the DAW does the same, and while that
+    // session runs the instrument plays the DAW tracks written into it (the DAW is silent on them). Pressed while the DAW
+    // already plays, the instrument takes those tracks over from then on.
+    _followInstrumentTransport(statusByte, sourcePortName) {
+        if (!sourcePortName || !this.outputs) return;
+        const hub = this._sequencerHub();
+        const target = hub.instrument([...this.outputs.keys()], sourcePortName.split(':')[0]);
+        if (!target || !hub.driver(target) || target.split(':')[0] !== sourcePortName.split(':')[0]) return;
+        if (statusByte === 0xfa || statusByte === 0xfb) {
+            if (this._transportPlaying) { this._ledBy = target; this._broadcastState(); return; }
+            this._startedByInstrument = target;
+            try { this.handleDawControl({ type: 'daw_start_transport' }); }
+            finally { this._startedByInstrument = null; }
+        } else if (statusByte === 0xfc) {
+            if (this._transportPlaying) this.handleDawControl({ type: 'daw_stop_transport' });
+            this._ledBy = null;
+        }
+    }
+
+    // Whether an instrument plays the DAW track itself: it was written there and its clips are unchanged, and the
+    // instrument started the session (its Play). A session the DAW's Play started plays every track from the DAW.
+    _instrumentPlays(trackIdx) {
+        const track = this.daw?.tracks[trackIdx];
+        if (!track?.onDevice || !this._ledBy) return false;
+        return !track.onDeviceName || track.onDeviceName === this._ledBy.split(':')[0];
     }
 
     // --- Pad clock: MTC strictly on the controller's DAW port (clock-synced LED) ---
@@ -2674,6 +2707,8 @@ class MIDIRouterWorker {
             case 'daw_start_transport': {
                 const starting = !this._transportPlaying;
                 const resuming = starting && daw.paused;
+                // Who started the session: an instrument's own Play (it then plays the tracks written into it), or the DAW.
+                if (starting && !resuming) this._ledBy = this._startedByInstrument ?? null;
                 if (starting && !resuming) this._selectDevicePatternsForStart();
                 if (starting) {
                     daw.startTransport();
@@ -2843,6 +2878,8 @@ class MIDIRouterWorker {
                 break;
             case 'daw_set_track_channel': {
                 const { trackIdx } = msg;
+                // Auto: the next recording takes the channel of its notes.
+                if (msg.channel === null) { if (daw.tracks[trackIdx]) daw.tracks[trackIdx].channelAssigned = false; this._broadcastState(); break; }
                 if (!daw.setTrackChannel(trackIdx, msg.channel)) break;
                 // A playing clip carries on from its beat position on the new channel; sounding notes end on the old one.
                 const slot = daw.clipState[trackIdx];
@@ -3302,6 +3339,11 @@ class MIDIRouterWorker {
             },
             onPartType: (target, part, value) => parentPort?.postMessage({ type: 'device_part_type', target, part, value }),
             onSound: (target, part) => parentPort?.postMessage({ type: 'device_part_sound', target, part }),
+            // An imported track's sound: remembered as the preset of its channel, with its name, as a choice in the list is.
+            onPreset: (target, channel, preset) => {
+                const name = this._deviceCatalog().forPort(target)?.presets?.presets?.[String(preset)]?.name;
+                this._rememberDeviceProgram(target, channel, preset - 1, name);
+            },
         });
     }
 

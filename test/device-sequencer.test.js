@@ -310,3 +310,28 @@ test('a track the instrument plays starts with the transport, its first clip wit
     daw.setOnDevice(0, null);
     assert.deepEqual(daw.followDeviceTracks(), []);
 });
+
+test('patterns are imported back into the clips they were exported from, further ones into empty clips', async t => {
+    const { daw, sequencers, run } = setup(t);
+    const presets = [];
+    sequencers.onPreset = (target, channel, preset) => presets.push([channel, preset]);
+    while (daw.tracks[0].clips.length < 3) daw.addClip(0);
+    daw.setClipNotes(0, 0, [note(48, 0)], 8);
+    daw.setClipNotes(0, 2, [note(50, 0)], 8);
+    await run('send_tracks', { tracks: [0] });
+    // Changed on the instrument: pattern 2 has other notes and is half a bar long, pattern 3 is new.
+    await run('write', { track: 8, pattern: 2, beats: 2, notes: [note(52, 0, 1), note(55, 1, 0.5)] });
+    await run('write', { track: 8, pattern: 3, beats: 8, notes: [note(60, 5)] });
+    const { imported } = await run('import_tracks', { tracks: [0] });
+    assert.deepEqual(imported, [{ track: 1, clips: [
+        { pattern: 1, clip: 1, notes: 1, beats: 4 }, { pattern: 2, clip: 3, notes: 2, beats: 2 }, { pattern: 3, clip: 2, notes: 1, beats: 8 },
+    ], cleared: [], preset: 769 }]);
+    assert.deepEqual(presets, [[8, 769]], 'the sound track 8 plays (CurrentSound 768) becomes the preset of channel 8');
+    const clips = daw.tracks[0].clips;
+    assert.deepEqual(clips[2].notes.map(n => [n.note, n.start, n.dur, n.channel]), [[52, 0, 1, 8], [55, 1, 0.5, 8]]);
+    assert.equal(clips[2].length, 2, 'half a bar: its own length in steps');
+    assert.equal(clips[1].length, 8, 'two bars');
+    assert.equal(daw.getState().tracks[0].onDevice, null, 'the router plays the track again');
+    await assert.rejects(run('import_tracks', { tracks: [40] }), /there is no track 41/);
+});
+

@@ -578,10 +578,10 @@ class DAWEngine {
     }
 
     // 'current' or 'changed' (edited since it was sent) when the instrument plays the track itself, else null.
-    deviceState(track) {
-        if (!track?.onDevice) return null;
+    deviceState(track, written = track?.onDevice) {
+        if (!written) return null;
         const now = filledClips(track).map(clipSignature);
-        return now.length === track.onDevice.length && now.every((sig, i) => sig === track.onDevice[i]) ? 'current' : 'changed';
+        return now.length === written.length && now.every((sig, i) => sig === written[i]) ? 'current' : 'changed';
     }
 
     // `signatures`: the clips that were sent; null: the router plays the track again.
@@ -600,9 +600,12 @@ class DAWEngine {
         return started;
     }
 
-    setOnDevice(trackIdx, signatures) {
+    // `device`: the instrument's name (without its port address) whose sequencer plays the track.
+    setOnDevice(trackIdx, signatures, device = null) {
         const track = this.tracks[trackIdx];
-        if (track) track.onDevice = signatures?.length ? signatures : null;
+        if (!track) return;
+        track.onDevice = signatures?.length ? signatures : null;
+        track.onDeviceName = track.onDevice ? (device ?? track.onDeviceName ?? null) : null;
     }
 
     // Clear a single clip (long-press on a pad): drop its notes and reset its
@@ -1460,6 +1463,7 @@ class DAWEngine {
             muted: t.muted,
             soloed: t.soloed,
             onDevice: this.deviceState(t),
+            onDeviceName: t.onDevice ? t.onDeviceName ?? null : null,
             song: { steps: [...t.song.steps], mode: t.song.mode, pos: t.song.pos },
         }));
         return {
@@ -1516,7 +1520,7 @@ class DAWEngine {
                 armed: t.armed,
                 muted: t.muted,
                 soloed: t.soloed,
-                ...(t.onDevice ? { onDevice: [...t.onDevice] } : {}),
+                ...(t.onDevice ? { onDevice: [...t.onDevice], ...(t.onDeviceName ? { onDeviceName: t.onDeviceName } : {}) } : {}),
                 ...(t.song.steps.length ? { song: [...t.song.steps] } : {}),
                 clips: t.clips.map((c) => ({
                     length: c.length,
@@ -1580,6 +1584,7 @@ class DAWEngine {
             track.muted = !!td.muted;
             track.soloed = !!td.soloed;
             track.onDevice = Array.isArray(td.onDevice) && td.onDevice.length ? td.onDevice.filter(Number.isInteger) : null;
+            track.onDeviceName = track.onDevice && typeof td.onDeviceName === 'string' ? td.onDeviceName : null;
             track.song = { steps: [], mode: 'off', pos: 0 };
             // The saved track defines its own clip count.
             track.clips = this._makeClips(Math.max(1, Math.min(MAX_SLOTS_PER_TRACK, td.clips.length)));

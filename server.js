@@ -960,7 +960,7 @@ function startServer() {
                     // ---- Clock master selection (MIDI Clock source) ----
                     case 'device-sequencer':
                         // From a button of the page: only the page that asked gets the answer.
-                        if (['send_tracks', 'restore', 'enable_replies'].includes(message.op)) {
+                        if (['send_tracks', 'import_tracks', 'restore', 'enable_replies'].includes(message.op)) {
                             router.sequencer(message.target, message.op, message.args)
                                 .then(result => ws.send(JSON.stringify({ type: 'device-sequencer-result', op: message.op, target: message.target, args: message.args, ...result })))
                                 .catch(error => console.error('[SEQUENCER]', error.message));
@@ -977,6 +977,11 @@ function startServer() {
                     case 'daw-set-clip-steps':
                         if (Number.isInteger(message.trackIdx) && Number.isInteger(message.slot) && (message.steps === null || Number.isInteger(message.steps))) {
                             router.worker.postMessage({ type: 'daw_set_clip_steps', trackIdx: message.trackIdx, slot: message.slot, steps: message.steps });
+                        }
+                        break;
+                    case 'daw-set-track-channel':
+                        if (Number.isInteger(message.trackIdx) && (message.channel === null || (Number.isInteger(message.channel) && message.channel >= 1 && message.channel <= 16))) {
+                            router.worker.postMessage({ type: 'daw_set_track_channel', trackIdx: message.trackIdx, channel: message.channel });
                         }
                         break;
                     case 'daw-track-from-device':
