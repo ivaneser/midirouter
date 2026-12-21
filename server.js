@@ -594,6 +594,17 @@ const mcp = createMcpServer({
     },
     getDawState: () => router.dawState,
     audio: { status: () => audioCapture.status(), snapshot: seconds => audioCapture.snapshot(seconds) },
+    // The sound card the router records from (the page's Audio panel Input): what every recording tool hears.
+    audioInput: {
+        get: () => ({ ...audioDevicesMessage(), cards: describeCards(listAudioCards()) }),
+        set: choice => {
+            const input = audioSettings.setInput(choice);
+            if (!input) return null;
+            audioCapture.setInput(input);
+            pollAudioDevices();   // every page shows the new choice
+            return input;
+        },
+    },
     setPart: (name, part, channel, remove) => {
         if (!(remove ? deviceChannels.removePart(name, part) : deviceChannels.setPart(name, part, channel))) return false;
         router.publishChannels(deviceChannels.channels);

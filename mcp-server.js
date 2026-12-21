@@ -70,6 +70,7 @@ export const TOOLS = [
     { name: 'daw_stop_clip', description: 'Stop the clip playing on a track.', inputSchema: obj({ track: { type: 'integer', minimum: 0, maximum: 15 } }, ['track']) },
     { name: 'daw_track', description: 'Track controls: add_track, remove_track, add_clip (append a clip to the track), arm, mute or solo (arm/mute/solo toggle).', inputSchema: obj({ action: { enum: ['add_track', 'remove_track', 'add_clip', 'arm', 'mute', 'solo'] }, track: { type: 'integer', minimum: 0, maximum: 15 } }, ['action']) },
     { name: 'daw_set_loop_bars', description: 'Master loop length in bars (1-64); every clip then repeats for exactly this long.', inputSchema: obj({ bars: { type: 'integer', minimum: 1, maximum: 64 } }, ['bars']) },
+    { name: 'audio_input', description: 'The sound card the router records from: the source of record_audio, record_song, analyze_audio, render_patch_sample and calibrate_latency (all of them hear this input), and of the listen page. Without input: the current choice, its state and the sound cards that can record. input: "auto" (the router picks a USB interface) or a card from that list by id or name (as the list gives them); the same as the Input list of the Audio panel, for every page.', inputSchema: obj({ input: { type: 'string', maxLength: 60, description: 'auto, or a sound card id or name' } }) },
     { name: 'daw_set_clock', description: 'Master clock. source: internal (the router is clock master) or external (follow the MIDI input named port). output: send MIDI clock to devices on or off.', inputSchema: obj({ source: { enum: ['internal', 'external'] }, port: { type: 'string', description: 'Input port name for external source' }, output: { type: 'boolean' } }) },
     { name: 'daw_set_metronome', description: 'Metronome on/off and beats per measure (1-16), which sets the bar length.', inputSchema: obj({ enabled: { type: 'boolean' }, beats_per_measure: { type: 'integer', minimum: 1, maximum: 16 } }) },
     { name: 'calibrate_latency', description: 'Measure how far a melody played through the DAW lags the metronome click and set the Audio offset so they sound together. Needs the audio input to hear both the click and the synth (mixed into the interface input). It plays a test note on every beat in a temporary clip (the device gets a plain sine sound for the test and its preset is selected again afterwards), records the input, finds the click and note onsets, applies the correction and measures again. Takes about 15 s per round. Set apply:false to only measure.', inputSchema: obj({ device: DEVICE, channel: CHANNEL, note: { type: 'integer', minimum: 36, maximum: 84, description: 'Test note, default 57 (A3, 220 Hz)' }, bpm: { type: 'number', minimum: 60, maximum: 180, description: 'Default 120' }, rounds: { type: 'integer', minimum: 1, maximum: 5, description: 'Measure-correct rounds, default 3' }, apply: { type: 'boolean', description: 'Default true: change the Audio offset' }, from_offset: { type: 'integer', minimum: -200, maximum: 200, description: 'Start the first round at this Audio offset (ms) instead of the current one, to check that the measurement follows it' } }, ['device']) },
@@ -721,6 +722,30 @@ export function createMcpServer(ctx) {
             }
             return { ok: true, enabled, beats_per_measure: beats };
         },
+        audio_input({ input } = {}) {
+            const audio = ctx.audioInput;
+            if (!audio) throw new ToolError('the router has no audio capture here');
+            const view = () => {
+                const { input: chosen, inputState, cards } = audio.get();
+                return { input: chosen, state: inputState?.state, device: inputState?.device, ...(inputState?.error ? { error: inputState.error } : {}),
+                    cards: cards.filter(card => card.capture).map(({ id, name, instrument }) => ({ id, name, ...(instrument ? { instrument } : {}) })) };
+            };
+            if (input === undefined) return view();
+            const wanted = String(input).trim();
+            let choice = 'auto';
+            if (wanted.toLowerCase() !== 'auto') {
+                const cards = audio.get().cards.filter(card => card.capture);
+                const id = wanted.replace(/^card:/i, '');
+                const exact = cards.find(card => card.id.toLowerCase() === id.toLowerCase() || String(card.name).toLowerCase() === id.toLowerCase());
+                const partial = cards.filter(card => `${card.id} ${card.name}`.toLowerCase().includes(id.toLowerCase()));
+                const card = exact ?? (partial.length === 1 ? partial[0] : null);
+                if (!card) throw new ToolError(partial.length > 1 ? `"${wanted}" matches several cards: ${partial.map(c => c.id).join(', ')}` : `no sound card that can record is called "${wanted}"; there are: ${cards.map(c => c.id).join(', ') || 'none'}`);
+                choice = `card:${card.id}`;
+            }
+            if (!audio.set(choice)) throw new ToolError(`cannot record from ${choice}`);
+            return view();
+        },
+
         async calibrate_latency({ device, channel, note = 57, bpm = 120, rounds = 3, apply = true, from_offset }) {
             const output = resolve(device);
             const ch = channelFor(output, channel);
