@@ -2932,9 +2932,7 @@ class MIDIRouterWorker {
             }
             case 'daw_remove_track':
                 if (daw.tracks.length > 1 && daw.tracks[msg.trackIdx]) {
-                    this._stopAllClipPlayback();
-                    daw.removeTrack(msg.trackIdx);
-                    this._refreshPadLeds();
+                    this._removeTrack(msg.trackIdx);
                     this._broadcastState();
                 }
                 break;
@@ -2983,6 +2981,13 @@ class MIDIRouterWorker {
             this._refreshPadLeds();
             return;
         }
+        this._removeTrack(trackIdx);
+    }
+
+    // Removes a whole track with its clips; the other tracks play on (those after it under their new numbers).
+    _removeTrack(trackIdx) {
+        const daw = this.daw;
+        if (!daw.tracks[trackIdx]) return;
         if (daw.tracks.length <= 1) return;   // keep at least one track
         // Stop playback of this track and every later one (their indexes shift).
         // Tracks that were playing after the removed one are restarted at their new index.

@@ -1215,6 +1215,10 @@ function startServer() {
                         router.worker.postMessage({ type: 'daw_song', trackIdx: message.trackIdx, action: message.action === 'clear' ? 'clear' : 'toggle' });
                         break;
 
+                    case 'daw-remove-track':
+                        if (Number.isInteger(message.trackIdx)) router.worker.postMessage({ type: 'daw_remove_track', trackIdx: message.trackIdx });
+                        break;
+
                     case 'daw-remove-clip':
                         router.worker.postMessage({ type: 'daw_remove_clip', trackIdx: message.trackIdx, slot: Number.isInteger(message.slot) ? message.slot : undefined });
                         break;

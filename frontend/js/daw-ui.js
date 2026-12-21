@@ -747,10 +747,27 @@ export class DAWUI {
             channelSelect.addEventListener('change', () => {
                 this._send({ type: 'daw-set-track-channel', trackIdx: t, channel: channelSelect.value ? Number(channelSelect.value) : null });
             });
-            head.append(label, channelSelect);
-            // Export to the sequencer on this channel and import from it: on the same line, right of the channel.
+            // "Track N" and its channel stay on one line; the buttons right of them (export to the sequencer on this
+            // channel, import from it, remove the track) go to the next line when the track is too narrow.
+            const title = document.createElement('div');
+            title.className = 'session-track-title';
+            title.append(label, channelSelect);
+            const tools = document.createElement('div');
+            tools.className = 'track-device-row';
             const deviceRow = this._deviceSequencerRow(ch, t);
-            if (deviceRow) head.append(deviceRow);
+            if (deviceRow) tools.append(...deviceRow.children);
+            const onlyTrack = this.dawState.tracks.length <= 1;
+            const removeTrack = Object.assign(document.createElement('button'), { type: 'button', className: 'track-remove', textContent: '\u00d7' });
+            removeTrack.title = onlyTrack ? 'Keep at least one track' : `Remove track ${t + 1} with its clips`;
+            removeTrack.setAttribute('aria-label', removeTrack.title);
+            removeTrack.disabled = onlyTrack;
+            removeTrack.addEventListener('click', () => {
+                const clips = (ch.clips || []).filter(clip => clip?.notes > 0).length;
+                if (clips && !confirm(`Remove track ${t + 1} with its ${clips === 1 ? 'clip' : `${clips} clips`}?`)) return;
+                this._send({ type: 'daw-remove-track', trackIdx: t });
+            });
+            tools.append(removeTrack);
+            head.append(title, tools);
             block.appendChild(head);
 
             // Song order (shown under the + and Song buttons): 1 > 3x2 > 2, the playing step lit, and a long press on the Song button forgets it.
