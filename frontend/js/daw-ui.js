@@ -1011,10 +1011,10 @@ export class DAWUI {
             // Only the two icons. Exported clips that are unchanged: Play on the instrument leaves the track to it.
             if (clips) {
                 const current = plays && track.onDevice === 'current';
-                row.append(iconButton('export', `Export to ${name}`, current ? `Export to ${name}: the clips are in its patterns; started with Play on the ${name}, it plays this track` : plays ? `Export to ${name}: the clips were changed since they were written there; write them again` : `Export to ${name}: write this track's clips into its sequencer; a session started with Play on the ${name} leaves this track to it`,
+                row.append(iconButton('export', `Export to ${name}`, current ? `Export to ${name} (up to date)` : plays ? `Export to ${name} (clips changed)` : `Export to ${name}`,
                     `btn-on-device${current ? ' on' : plays ? ' changed' : ''}`, exportClips, caption));
             }
-            row.append(iconButton('import', `Import from ${name}`, `Import from ${name}: read the patterns of ${partName} there into this track's clips`, 'btn-on-device', importClips, caption));
+            row.append(iconButton('import', `Import from ${name}`, `Import from ${name} ${partName}`, 'btn-on-device', importClips, caption));
         }
         return row;
     }
