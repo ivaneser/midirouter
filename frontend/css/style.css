@@ -103,7 +103,7 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
    between them, or on a narrow track on a full-width line of its own. The widths: "Track 10" 50 px, channel 50, cross 24, gaps 4. */
 .track-block { container-type: inline-size; }
 .session-track-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "label remove" "channel channel"; align-items: center; gap: 4px; margin-bottom: 6px; }
-.session-track-head .session-track-label { grid-area: label; width: auto; min-width: 0; min-height: 32px; padding: 3px 0 0; white-space: nowrap; overflow: hidden; flex-wrap: nowrap; }
+.session-track-head .session-track-label { grid-area: label; display: block; width: auto; min-width: 0; min-height: 32px; padding: 3px 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .session-track-head .session-track-channel { grid-area: channel; }
 .session-track-head .track-remove { grid-area: remove; }
 .track-remove { width: 24px; min-height: 28px; display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: #9fb2c1; font-size: 1.25rem; line-height: 1; cursor: pointer; }

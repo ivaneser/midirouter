@@ -723,10 +723,13 @@ export class DAWUI {
             const label = document.createElement('button');
             label.type = 'button';
             label.className = 'session-track-label';
-            label.textContent = `Track ${t + 1}`;
+            // Named after what plays its channel: the track of the instrument there ("Kick" on a groovebox), or the
+            // instrument itself; "Track N" while nothing connected answers on it or its channel is still Auto.
+            const trackName = ch.channelAssigned ? this._channelTrackName(ch.channel) : null;
+            label.textContent = trackName ?? `Track ${t + 1}`;
             label.dataset.trackHeader = String(t);
             label.disabled = this._trackClipToShow(t) < 0;
-            label.title = label.disabled ? 'No recorded clip on this track' : 'Show this track\'s clip in the piano roll';
+            label.title = `${trackName ? `Track ${t + 1}: ${trackName}. ` : ''}${label.disabled ? 'No recorded clip on this track' : 'Show this track\'s clip in the piano roll'}`;
             // The track's MIDI channel (what plays on it only in the tooltip): Auto takes the channel of the notes the next recording gets (so does arming the
             // track); a channel picked here also says which instrument Import reads from.
             const head = document.createElement('div');
@@ -977,6 +980,26 @@ export class DAWUI {
     // the track back. Null for the other tracks.
     // Export to and import from the sequencer of every connected instrument that has one with a track on this track's channel,
     // What listens on a MIDI channel among the connected instruments: "SEQTRAK Synth 1", "Blofeld", ...
+    // The name of the track on the instrument that plays MIDI channel `channel`: a part of an instrument with parts on
+    // fixed channels (its track N on channel N), a named part of a multitimbral synth, or the synth; null if none answers there.
+    _channelTrackName(channel) {
+        for (const name of this._sequencerDevices || []) {
+            const part = deviceOfPort(name)?.parts?.[channel - 1];
+            if (part) return String(part.name ?? part);
+        }
+        const manager = this.deviceManager;
+        if (!manager?.channelForDevice) return null;
+        for (const name of this._otherSynths || []) {
+            const parts = deviceOfPort(name)?.parts;
+            const device = { name };
+            if (Array.isArray(parts) && parts.length > 1) {
+                const i = parts.findIndex((_, i) => manager.channelForDevice(device, i + 1) === channel);
+                if (i >= 0) return parts[i]?.name ? String(parts[i].name) : `${portDeviceName(name)} ${i + 1}`;
+            } else if (manager.channelForDevice(device) === channel) return portDeviceName(name);
+        }
+        return null;
+    }
+
     _channelOwners(channel) {
         const manager = this.deviceManager;
         const short = portDeviceName;
