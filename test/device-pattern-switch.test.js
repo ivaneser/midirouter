@@ -74,7 +74,7 @@ test('a song switches the instrument to the pattern of its next step at the end 
     clearTimeout(playback.stopTimer); clearTimeout(playback.prepareTimer);
 });
 
-test('who starts the session decides: Play on the instrument leaves it the tracks written there, the Play of the DAW plays them all', () => {
+test('a session started on any device starts the DAW and the other devices, which play their own tracks; the Play of the DAW starts no device', () => {
     const w = worker();
     w._clockMaster = { source: { kind: 'internal' } };
     const controls = [], sent = [];
@@ -82,27 +82,31 @@ test('who starts the session decides: Play on the instrument leaves it the track
         controls.push(msg.type);
         w._transportPlaying = msg.type === 'daw_start_transport';
         if (msg.type === 'daw_start_transport') { w._ledBy = w._startedByInstrument ?? null; w._sendMidiClockOutputs([0xfa]); }
+        else w._sendMidiClockOutputs([0xfc]);
     };
     w._broadcastState = () => {};
-    w._sequencers.driver = port => (port === 'SEQTRAK' ? {} : null);
+    w.outputs = new Map([['SEQTRAK:SEQTRAK MIDI 1 20:0', {}], ['Drumbox:Drumbox MIDI 1 24:0', {}], ['Synth:Synth MIDI 1 28:0', {}]]);
+    const maps = { SEQTRAK: { sequencer: 'patterns-7f1c0c', device: { parts: Array(11).fill({}) } }, Drumbox: {}, Synth: {} };
+    w._deviceCatalog = () => ({ mapFor: port => maps[port.split(':')[0]] });
+    w._deviceChannels = { 'drumbox:drumbox midi 1 port:0': 10, 'synth:synth midi 1 port:0': 12 };
     w.controllerEngine = { isAllowedClockDestination: () => true };
-    const port = name => ({ name, send: bytes => sent.push([name, ...bytes]) });
-    w._clockMaster.candidateOutputs = [port('SEQTRAK'), port('Other')];
-    w.daw.setClipNotes(0, 0, [note(48, 0)], 8);
-    w.daw.setOnDevice(0, [1], 'SEQTRAK');
+    const port = name => ({ name, send: bytes => sent.push([name.split(':')[0], ...bytes]) });
+    w._clockMaster.candidateOutputs = [...w.outputs.keys()].map(port);
+    w.daw.tracks[0].channel = 8;    // SEQTRAK Synth 1, never exported
+    w.daw.tracks[1].channel = 10;   // the drum machine
+    w.daw.tracks[2].channel = 12;   // a synth without patterns of its own
 
-    w.handleDawControl({ type: 'daw_start_transport' });   // the DAW's Play
-    assert.equal(w._instrumentPlays(0), false, 'the DAW plays the exported track itself');
-    assert.deepEqual(sent, [['Other', 0xfa]], 'the instrument gets no Start: its sequencer stays still, it only sounds the notes');
+    w.handleDawControl({ type: 'daw_start_transport' });   // the Play of the DAW
+    assert.deepEqual(sent.filter(([, b]) => b === 0xfa), [], 'no device is started: all sound what the DAW sends');
+    assert.deepEqual([0, 1, 2].map(i => w._instrumentPlays(i)), [false, false, false], 'the DAW plays every track');
     w.handleDawControl({ type: 'daw_stop_transport' });
+    sent.length = 0;
 
-    w._handleExternalTransport(0xfa, performance.now(), 'Other');
-    assert.deepEqual(controls, ['daw_start_transport', 'daw_stop_transport'], 'an instrument without a sequencer does not start the DAW');
-    w._handleExternalTransport(0xfa, performance.now(), 'SEQTRAK');   // Play on the instrument
+    w._handleExternalTransport(0xfa, performance.now(), 'Drumbox:Drumbox MIDI 1 24:0');   // Play on the drum machine
     assert.equal(controls.at(-1), 'daw_start_transport', 'the DAW starts with it');
-    assert.equal(w._instrumentPlays(0), true, 'the instrument plays the exported track, the DAW is silent there');
-    assert.equal(w._instrumentPlays(1), false);
-    w._handleExternalTransport(0xfc, performance.now(), 'SEQTRAK');
-    assert.equal(controls.at(-1), 'daw_stop_transport');
+    assert.deepEqual(sent.filter(([, b]) => b === 0xfa).map(([name]) => name), ['SEQTRAK', 'Synth'], 'Start to the others, not back to it');
+    assert.deepEqual([0, 1, 2].map(i => w._instrumentPlays(i)), [true, true, false], 'the devices with patterns of their own play their tracks, exported or not; the DAW plays the synth');
+    w._handleExternalTransport(0xfc, performance.now(), 'SEQTRAK:SEQTRAK MIDI 1 20:0');
+    assert.equal(controls.at(-1), 'daw_stop_transport', 'Stop on any device stops the session');
     assert.equal(w._instrumentPlays(0), false);
 });

@@ -1381,25 +1381,25 @@ class MIDIRouterWorker {
         for (const port of dests) {
             // Safety: never send back to the physical master input.
             if (excludePortName && port.name === excludePortName) continue;
-            // The DAW's Play does not start an instrument's own sequencer: it keeps the clock and sounds the DAW's notes.
-            // Only its own Play starts it (the DAW then follows, _followInstrumentTransport). A Stop goes to it.
-            if ((bytes[0] === 0xfa || bytes[0] === 0xfb) && this._sequencerHub().driver(port.name)) continue;
+            // The DAW's Play starts no device: they keep the clock and sound what the DAW sends. A session started on a
+            // device (_followInstrumentTransport) sends Start to all the others, so they play their own patterns. Stop goes to all.
+            if ((bytes[0] === 0xfa || bytes[0] === 0xfb) && (!this._ledBy || port.name.split(':')[0] === this._ledBy)) continue;
             try { port.send(bytes); }
             catch (error) { console.warn(`[WORKER] Failed to send MIDI clock to ${port.name}: ${error.message}`); }
         }
     }
 
-    // Start / Continue / Stop from the input of an instrument with a sequencer: the DAW does the same, and while that
-    // session runs the instrument plays the DAW tracks written into it (the DAW is silent on them). Pressed while the DAW
-    // already plays, the instrument takes those tracks over from then on.
+    // Start / Continue / Stop from any connected device starts / stops the whole session: the DAW starts with it, gives
+    // the clock to all, sends Start to the other devices (they play their own patterns too) and switches clips; it stays
+    // silent on the tracks of the devices that play their own patterns (_instrumentPlays). Pressed while the DAW already
+    // plays, that device takes its tracks over from then on.
     _followInstrumentTransport(statusByte, sourcePortName) {
         if (!sourcePortName || !this.outputs) return;
-        const hub = this._sequencerHub();
-        const target = hub.instrument([...this.outputs.keys()], sourcePortName.split(':')[0]);
-        if (!target || !hub.driver(target) || target.split(':')[0] !== sourcePortName.split(':')[0]) return;
+        const device = sourcePortName.split(':')[0];
         if (statusByte === 0xfa || statusByte === 0xfb) {
-            if (this._transportPlaying) { this._ledBy = target; this._broadcastState(); return; }
-            this._startedByInstrument = target;
+            (this._transportSenders ??= new Set()).add(device);   // it has a sequencer of its own
+            if (this._transportPlaying) { if (!this._ledBy) { this._ledBy = device; this._broadcastState(); } return; }
+            this._startedByInstrument = device;
             try { this.handleDawControl({ type: 'daw_start_transport' }); }
             finally { this._startedByInstrument = null; }
         } else if (statusByte === 0xfc) {
@@ -1408,12 +1408,34 @@ class MIDIRouterWorker {
         }
     }
 
-    // Whether an instrument plays the DAW track itself: it was written there and its clips are unchanged, and the
-    // instrument started the session (its Play). A session the DAW's Play started plays every track from the DAW.
+    // Whether a connected device plays the DAW track from its own patterns: the session was started on a device, and a
+    // device with a sequencer of its own (a known one, or one that sent Start) listens on the track's channel. Exported
+    // or not: the DAW leaves the track to it. A session started with the DAW's Play plays every track from the DAW.
     _instrumentPlays(trackIdx) {
         const track = this.daw?.tracks[trackIdx];
-        if (!track?.onDevice || !this._ledBy) return false;
-        return !track.onDeviceName || track.onDeviceName === this._ledBy.split(':')[0];
+        if (!track || !this._ledBy || !this.outputs) return false;
+        return this._ownPatternChannels().has(track.channel);
+    }
+
+    // The MIDI channels of the connected devices that play patterns of their own.
+    _ownPatternChannels() {
+        const channels = new Set();
+        for (const port of this.outputs.keys()) {
+            const map = this._deviceCatalog?.()?.mapFor(port);
+            if (!map?.sequencer && !this._transportSenders?.has(port.split(':')[0])) continue;
+            for (const channel of this._channelsOf(port, map)) channels.add(channel);
+        }
+        return channels;
+    }
+
+    // The channels a device listens on: track N on channel N for an instrument with fixed tracks, else the channels set
+    // for it and its parts (channel 1 when none is set).
+    _channelsOf(port, map) {
+        const parts = map?.device?.parts;
+        if (Array.isArray(parts)) return parts.map((_, i) => i + 1);
+        const key = deviceChannelKey(port), all = this._deviceChannels || {};
+        const own = Object.entries(all).filter(([k]) => k.startsWith(`${key}#`)).map(([, channel]) => channel);
+        return own.length ? own : [all[key] || 1];
     }
 
     // --- Pad clock: MTC strictly on the controller's DAW port (clock-synced LED) ---
