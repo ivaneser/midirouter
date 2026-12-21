@@ -747,12 +747,8 @@ export class DAWUI {
             channelSelect.addEventListener('change', () => {
                 this._send({ type: 'daw-set-track-channel', trackIdx: t, channel: channelSelect.value ? Number(channelSelect.value) : null });
             });
-            // "Track N" with the cross that removes the track at the right; the channel and the buttons (export to the
-            // sequencer on this channel, import from it) beside them or on lines of their own, as the width allows (style.css).
-            const tools = document.createElement('div');
-            tools.className = 'track-device-row';
-            const deviceRow = this._deviceSequencerRow(ch, t);
-            if (deviceRow) tools.append(...deviceRow.children);
+            // "Track N" with the cross that removes the track at the right; the channel beside them or, on a narrow track,
+            // on a line of its own (style.css).
             const onlyTrack = this.dawState.tracks.length <= 1;
             const removeTrack = Object.assign(document.createElement('button'), { type: 'button', className: 'track-remove', textContent: '\u00d7' });
             removeTrack.title = onlyTrack ? 'Keep at least one track' : `Remove track ${t + 1} with its clips`;
@@ -763,7 +759,7 @@ export class DAWUI {
                 if (clips && !confirm(`Remove track ${t + 1} with its ${clips === 1 ? 'clip' : `${clips} clips`}?`)) return;
                 this._send({ type: 'daw-remove-track', trackIdx: t });
             });
-            head.append(label, channelSelect, tools, removeTrack);
+            head.append(label, channelSelect, removeTrack);
             block.appendChild(head);
 
             // Song order (shown under the + and Song buttons): 1 > 3x2 > 2, the playing step lit, and a long press on the Song button forgets it.
@@ -934,6 +930,12 @@ export class DAWUI {
 
             block.appendChild(addRow);
             if (songStrip) block.appendChild(songStrip);
+            // Export to the sequencer on this channel and import from it: buttons like + and Song, under the song's steps.
+            const deviceRow = this._deviceSequencerRow(ch, t);
+            if (deviceRow) {
+                deviceRow.className = 'track-controls-row track-device-row';
+                block.appendChild(deviceRow);
+            }
 
             grid.appendChild(block);
         }

@@ -99,27 +99,18 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .track-block { min-width: 0; width: 100%; display: flex; flex-direction: column; gap: 8px; padding: 10px; background: #141b21; border: 1px solid #29333c; border-radius: 11px; }
 .session-track-label { color: #aab9c7; font-size: .6875rem; font-weight: 650; letter-spacing: .04em; padding: 3px 0 7px; }
 .session-track-label { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-/* The track header: "Track N" with the cross that removes the track always on the first line, at its right end. As the track
-   gets narrower: everything on one line; the buttons (export, import) on a line below; then the channel too, on a full-width
-   line of its own. The widths: "Track 10" 50 px, channel 50, a button 24, the cross 24, gaps 4. */
+/* The track header: "Track N" with the cross that removes the track always on the first line, at its right end; the channel
+   between them, or on a narrow track on a full-width line of its own. The widths: "Track 10" 50 px, channel 50, cross 24, gaps 4. */
 .track-block { container-type: inline-size; }
-.session-track-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "label remove" "channel channel" "tools tools"; align-items: center; gap: 4px; margin-bottom: 6px; }
+.session-track-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "label remove" "channel channel"; align-items: center; gap: 4px; margin-bottom: 6px; }
 .session-track-head .session-track-label { grid-area: label; width: auto; min-width: 0; min-height: 32px; padding: 3px 0 0; white-space: nowrap; overflow: hidden; flex-wrap: nowrap; }
 .session-track-head .session-track-channel { grid-area: channel; }
-.session-track-head .track-device-row { grid-area: tools; justify-self: end; }
-.session-track-head .track-device-row:empty { display: none; }
 .session-track-head .track-remove { grid-area: remove; }
 .track-remove { width: 24px; min-height: 28px; display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: #9fb2c1; font-size: 1.25rem; line-height: 1; cursor: pointer; }
 .track-remove:hover { background: #ffffff1f; color: #ffb3b9; }
 .track-remove:disabled { opacity: .3; cursor: not-allowed; background: none; color: #9fb2c1; }
 @container (min-width: 132px) {
-    .session-track-head { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "label channel remove" "tools tools tools"; }
-}
-@container (min-width: 160px) {
-    .session-track-head:not(:has(.btn-icon + .btn-icon)) { grid-template-columns: minmax(0, 1fr) auto auto auto; grid-template-areas: "label channel tools remove"; }
-}
-@container (min-width: 188px) {
-    .session-track-head { grid-template-columns: minmax(0, 1fr) auto auto auto; grid-template-areas: "label channel tools remove"; }
+    .session-track-head { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "label channel remove"; }
 }
 .session-track-channel { color: var(--accent); background: transparent; border: 1px solid #2c3a46; border-radius: 4px; font-size: .625rem; letter-spacing: 0; min-width: 0; min-height: 28px; padding: 0 2px; text-overflow: ellipsis; }
 .session-track-channel option { color: #dfe7ee; background: #141b22; }
@@ -628,10 +619,11 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .btn-on-device.btn-icon { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 32px; padding: 4px 6px; }
 .btn-on-device.btn-icon svg { flex: none; }
 /* In the track header, right of the channel: small, and their tooltips open towards the inside of the track. */
-.session-track-head .track-device-row { flex: none; flex-wrap: nowrap; gap: 3px; padding: 0; }
-.session-track-head .btn-on-device { min-height: 28px; padding: 2px 6px; font-size: .625rem; }
-.session-track-head .btn-on-device.btn-icon { min-width: 24px; padding: 2px 3px; }
-.session-track-head .btn-icon[data-tip]::after { left: auto; right: 0; }
+/* Under the song's steps, the size of + and Song; the second one's tooltip opens towards the inside of the track. */
+.track-controls-row.track-device-row { flex-wrap: nowrap; padding: 6px 0 0; }
+.track-controls-row .btn-on-device { border-style: solid; font-size: .75rem; }
+.track-controls-row .btn-on-device.btn-icon { min-width: 0; padding: 6px; }
+.track-controls-row .btn-icon[data-tip]:last-child:not(:first-child)::after { left: auto; right: 0; }
 
 /* A clip chosen while the transport is stopped waits for Play */
 .session-slot.queued { background: #493d27; border-color: #c5a56b; color: #fae4ba; border-style: dashed; }
