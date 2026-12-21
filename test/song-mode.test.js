@@ -309,3 +309,64 @@ test('pauses are kept by the MCP song, saved with the session, and a song of pau
     other.loadData(JSON.parse(JSON.stringify(daw.toData())));
     assert.deepEqual(other.tracks[0].song.steps, [0, -1, 3]);
 });
+
+// A song recorded live: the transport plays while the track's song is filled.
+function live(t, playing = 0) {
+    const s = setup({ mode: 'fill' }, playing);
+    s.daw.playing = true;
+    const scheduled = [];
+    s.playback.schedule = (fn, delay) => scheduled.push({ fn, delay });
+    s.playback.originMs = performance.now() + 100;   // its first pass is still to come
+    Object.assign(s.worker, { _ledGlow: new Map(), _refreshPadLeds() {}, _broadcastStateLater() {}, _queueDevicePattern() {} });
+    s.worker._stopTrackPlayback = trackIdx => { const p = s.worker._trackPlayTimers.get(trackIdx); if (p) stopTimers(p); s.worker._trackPlayTimers.delete(trackIdx); };
+    t.after(() => { for (const timer of s.worker._liveRestTimers?.values() ?? []) clearTimeout(timer); stopTimers(s.playback); });
+    return { ...s, scheduled };
+}
+
+test('live song: a clip pressed while the transport plays is switched to, not added; each pass of the clip that plays adds it', t => {
+    const { worker, song, playback, scheduled } = live(t);
+    assert.notEqual(worker._triggerPad(0, 2, performance.now()).action, 'song-step');
+    assert.equal(playback.nextClip.slot, 2, 'the pressed clip is queued as usual');
+    assert.deepEqual(song.steps, [], 'nothing is added by the press itself');
+    worker._armLivePasses(0, playback);
+    assert.ok(Math.abs(scheduled[0].delay - 100) < 20, 'the first pass is counted as it begins');
+    scheduled[0].fn();
+    assert.deepEqual(song.steps, [0]);
+    assert.ok(Math.abs(scheduled[1].delay - 2100) < 30, 'and the next one a clip length later');
+    playback.stopAtMs = playback.originMs + 2000;   // the clip ends there: that boundary is no new pass
+    scheduled[1].fn();
+    assert.deepEqual(song.steps, [0]);
+    worker._armLivePasses(0, playback);
+    assert.equal(scheduled.length, 2, 'armed once per playback');
+});
+
+test('live song: after Pause or a stopped clip every bar of silence is a pause, until a clip plays again', t => {
+    // The worker times by performance.now(): it moves with the mocked clock here.
+    const base = performance.now();
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
+    t.mock.method(performance, 'now', () => base + Date.now());
+    const { worker, song, playback } = live(t);
+    worker._songAction(0, 'pause');
+    assert.ok(playback.stopAtMs > performance.now(), 'Pause stops the clip at its end');
+    assert.equal(playback.nextClip, undefined);
+    worker._finishClipStop(0, playback);
+    assert.equal(worker._trackPlayTimers.has(0), false);
+    t.mock.timers.tick(Math.max(0, playback.stopAtMs - performance.now()) + 20);
+    assert.deepEqual(song.steps, [-1], 'the bar the clip stopped at is silent');
+    t.mock.timers.tick(2000);
+    t.mock.timers.tick(2000);
+    assert.deepEqual(song.steps, [-1, -1, -1]);
+    worker._triggerPad = MIDIRouterWorker.prototype._triggerPad;
+    worker._pendingClipStarts = new Map([[0, 1]]);   // a clip pressed: it waits for the next bar
+    t.mock.timers.tick(2000);
+    assert.deepEqual(song.steps, [-1, -1, -1], 'no pause once a clip is about to play');
+    assert.equal(worker._liveRestTimers.has(0), false);
+});
+
+test('a stopped transport keeps the hand-filled song: taps add steps, Pause adds one bar', () => {
+    const { worker, song } = setup({ mode: 'fill' });
+    worker._triggerPad(0, 1, performance.now());
+    worker._songAction(0, 'pause');
+    assert.deepEqual(song.steps, [1, -1]);
+    assert.equal(worker._liveSong(0), null);
+});

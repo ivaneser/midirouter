@@ -53,7 +53,7 @@ function loopBridgedNotes(notes, loopBeats, tolerance = 0.06) {
     }));
 }
 
-export const MAX_SONG_STEPS = 64;
+export const MAX_SONG_STEPS = 256;   // a song recorded live adds a step for every pass and bar
 // A step of a song that plays nothing for one bar (shown as 00); several in a row make a longer pause.
 export const SONG_REST = -1;
 // The steps of a song that can stay: clips with notes and pauses; pauses alone are no song.

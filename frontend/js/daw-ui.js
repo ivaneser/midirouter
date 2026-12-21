@@ -771,7 +771,8 @@ export class DAWUI {
                 if (!song.steps.length) {
                     const hint = document.createElement('span');
                     hint.className = 'song-hint';
-                    hint.textContent = 'Tap clips to add; Pause adds a bar of silence';
+                    // While the transport plays the song is recorded live: what the track plays is added, pass by pass.
+                    hint.textContent = this.dawState.playing ? 'Live: play clips, each pass is added; Pause adds bars of silence' : 'Tap clips to add; Pause adds a bar of silence';
                     strip.appendChild(hint);
                 }
                 // Neighbouring repeats of one clip are shown once with a count.
@@ -895,7 +896,7 @@ export class DAWUI {
             if (song.mode === 'fill') {
                 addClipBtn.className = 'btn-song-pause';
                 addClipBtn.textContent = 'Pause';
-                addClipBtn.title = `Track ${t + 1} - Add a pause of one bar to the song`;
+                addClipBtn.title = this.dawState.playing ? `Track ${t + 1} - Stop the clip: each bar of silence becomes a pause of the song` : `Track ${t + 1} - Add a pause of one bar to the song`;
                 addClipBtn.addEventListener('click', () => this._send({ type: 'daw-song', trackIdx: t, action: 'pause' }));
             } else {
                 addClipBtn.className = 'btn-add-clip';

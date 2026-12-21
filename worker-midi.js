@@ -751,6 +751,7 @@ class MIDIRouterWorker {
             this._refreshPadLeds(trackIdx, slot);
             this._trackPlayTimers.set(trackIdx, ready);
             this._queueSongStep(trackIdx, ready);
+            this._armLivePasses(trackIdx, ready);
             return;
         }
         if (ready) this._dropPrepared(ready);
@@ -821,6 +822,7 @@ class MIDIRouterWorker {
 
         this._trackPlayTimers.set(trackIdx, playback);
         this._queueSongStep(trackIdx, playback);
+        this._armLivePasses(trackIdx, playback);
     }
 
     // ---- Seamless clip switches: the next clip of a song is scheduled shortly BEFORE the boundary ----
@@ -1022,6 +1024,8 @@ class MIDIRouterWorker {
 
     // Stops every clip that is playing or waiting to start.
     _stopAllClipPlayback() {
+        for (const timer of this._liveRestTimers?.values() ?? []) clearTimeout(timer);
+        this._liveRestTimers?.clear();
         const tracks = new Set([...this._trackPlayTimers.keys(), ...(this._pendingClipStarts?.keys() ?? [])]);
         for (const trackIdx of tracks) this._stopTrackPlayback(trackIdx);
     }
@@ -1046,6 +1050,8 @@ class MIDIRouterWorker {
             this._triggerPad(trackIdx, next.slot, playback.stopAtMs ?? performance.now(), { boundarySwitch: true });
             return;
         }
+        // A clip stopped while its track's song is recorded live: from here on each bar of silence is a pause in it.
+        if (this._liveSong(trackIdx)) this._startLiveRests(trackIdx, playback.stopAtMs ?? performance.now());
         this._refreshPadLeds();
         this._broadcastStateLater();
     }
@@ -1090,6 +1096,58 @@ class MIDIRouterWorker {
         }
         this._trackPlayTimers.set(trackIdx, playback);
         this._queueSongStep(trackIdx, playback);
+    }
+
+    // ---- Live song: a track's song is filled while the transport plays, so what the track plays is written into it ----
+
+    // The song of the track when it is recorded live, else null. (Not with an external clock: its passes are counted in ticks.)
+    _liveSong(trackIdx) {
+        const song = this.daw.tracks?.[trackIdx]?.song;
+        return song?.mode === 'fill' && this.daw.playing && !this.daw.paused && !this._externalClockActive ? song : null;
+    }
+
+    _barMs() { return Math.max(1, this.daw._metronomeBeatsPerMeasure || 4) * this.daw._secondsPerBeat() * 1000; }
+
+    // Every pass of the clip that plays adds it to the live song once, as it begins (the first pass too when it is still to come).
+    _armLivePasses(trackIdx, playback) {
+        if (!this._liveSong(trackIdx) || playback.rest || playback.externalClock || !playback.schedule || playback.originMs == null || playback.livePasses) return;
+        playback.livePasses = true;
+        const nextPass = after => {
+            const loopMs = playback.loopBeats * playback.msPerBeat;
+            const first = playback.originMs + (playback.audioOffsetMs || 0);
+            return first + Math.max(0, Math.ceil((after - first) / loopMs)) * loopMs;
+        };
+        const pass = at => () => {
+            if (this._trackPlayTimers.get(trackIdx) !== playback) return;
+            if (playback.stopAtMs != null && at >= playback.stopAtMs - 1) return;   // the clip ends here: no new pass
+            const song = this._liveSong(trackIdx);
+            if (!song) { playback.livePasses = false; return; }
+            if (song.steps.length < MAX_SONG_STEPS) { song.steps.push(playback.slot); this._broadcastStateLater(); }
+            const next = nextPass(at + 1);
+            playback.schedule(pass(next), next - performance.now());
+        };
+        const at = nextPass(performance.now() - 5);   // a pass that began this instant still counts
+        playback.schedule(pass(at), at - performance.now());
+    }
+
+    // Silence while the song is recorded live: a pause (00) for each bar that begins with nothing playing on the track,
+    // from the bar line `fromMs` (wall time) on, until a clip plays again or the recording ends.
+    _startLiveRests(trackIdx, fromMs) {
+        const timers = this._liveRestTimers ??= new Map();
+        clearTimeout(timers.get(trackIdx));
+        const tick = at => {
+            // Just after the bar line: a clip that starts on it has begun by then, and that bar is no pause.
+            timers.set(trackIdx, setTimeout(() => {
+                const song = this._liveSong(trackIdx);
+                if (!song || this._trackPlayTimers.has(trackIdx) || this._pendingClipStarts?.has(trackIdx) || this.daw.clipState[trackIdx] >= 0) {
+                    timers.delete(trackIdx);
+                    return;
+                }
+                if (song.steps.length < MAX_SONG_STEPS) { song.steps.push(SONG_REST); this._broadcastState(); }
+                tick(at + this._barMs());
+            }, Math.max(0, at - performance.now() + 15)));
+        };
+        tick(fromMs);
     }
 
     // The song stops following its order; the clip that plays now keeps looping.
@@ -1157,8 +1215,25 @@ class MIDIRouterWorker {
         const song = this.daw.tracks[trackIdx]?.song;
         if (!song) return;
         if (action === 'pause') {
-            // The Pause button while the order is filled: one more bar of silence (pressed again, one more bar).
-            if (song.mode === 'fill' && song.steps.length < MAX_SONG_STEPS) song.steps.push(SONG_REST);
+            if (this._liveSong(trackIdx)) {
+                // Recorded live: the clip that plays stops at its end, then every bar of silence is a pause.
+                this._cancelPendingStart(trackIdx);
+                const playback = this._trackPlayTimers.get(trackIdx);
+                if (playback && !playback.rest) {
+                    delete playback.nextClip;
+                    clearTimeout(playback.prepareTimer);
+                    this._dropPrepared(playback.prepared);
+                    playback.prepared = null;
+                    this._queueClipStop(trackIdx, performance.now());
+                } else if (!this._liveRestTimers?.has(trackIdx)) {
+                    const now = performance.now();
+                    this.daw.clipState[trackIdx] = -1;
+                    this._startLiveRests(trackIdx, now + this.daw.msUntilNextBar(this.daw._pressTime(now)));
+                }
+            } else if (song.mode === 'fill' && song.steps.length < MAX_SONG_STEPS) {
+                // The Pause button while the order is filled by hand: one more bar of silence (pressed again, one more bar).
+                song.steps.push(SONG_REST);
+            }
         } else if (action === 'clear') {
             this._leaveSong(trackIdx);
             song.steps = [];
@@ -1172,6 +1247,9 @@ class MIDIRouterWorker {
             this._startSong(trackIdx);
         } else {
             song.mode = song.mode === 'fill' ? 'off' : 'fill';
+            // Filled while the transport plays: the clip that plays now counts from its next pass.
+            const playback = this._trackPlayTimers.get(trackIdx);
+            if (song.mode === 'fill' && playback) this._armLivePasses(trackIdx, playback);
         }
         this._broadcastState();
     }
@@ -1738,7 +1816,13 @@ class MIDIRouterWorker {
         // plays leaves the song (the order is kept).
         const song = this.daw.tracks?.[trackIdx]?.song;
         if (song && !boundarySwitch && !fromSong) {
-            if (song.mode === 'fill') {
+            if (song.mode === 'fill' && this._liveSong(trackIdx)) {
+                // Recorded live: the clip is launched, switched or stopped as usual; its passes write the song.
+                // An empty clip does nothing here (no take is recorded into the song).
+                if (!(this.daw.tracks[trackIdx].clips[slot]?.notes.length > 0)) return { action: 'song-step', track: trackIdx, slot };
+                clearTimeout(this._liveRestTimers?.get(trackIdx));
+                this._liveRestTimers?.delete(trackIdx);
+            } else if (song.mode === 'fill') {
                 if (this.daw.tracks[trackIdx].clips[slot]?.notes.length > 0 && song.steps.length < MAX_SONG_STEPS) song.steps.push(slot);
                 this._broadcastState();
                 return { action: 'song-step', track: trackIdx, slot };
