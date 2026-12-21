@@ -722,7 +722,7 @@ export class DAWUI {
             label.dataset.trackHeader = String(t);
             label.disabled = this._trackClipToShow(t) < 0;
             label.title = label.disabled ? 'No recorded clip on this track' : 'Show this track\'s clip in the piano roll';
-            // The track's MIDI channel: Auto takes the channel of the notes the next recording gets (so does arming the
+            // The track's MIDI channel (what plays on it only in the tooltip): Auto takes the channel of the notes the next recording gets (so does arming the
             // track); a channel picked here also says which instrument Import reads from.
             const head = document.createElement('div');
             head.className = 'session-track-head';
@@ -735,7 +735,6 @@ export class DAWUI {
                 const owners = this._channelOwners(c);
                 const option = new Option(`Ch ${c}`, String(c));
                 option.title = owners.join(', ');
-                if (owners.length) option.textContent = `Ch ${c} · ${owners.join(', ')}`;
                 channelSelect.append(option);
             }
             channelSelect.value = assigned ? String(ch.channel) : '';
