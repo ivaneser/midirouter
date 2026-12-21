@@ -604,6 +604,9 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .track-controls-row .btn-song { font-size: .75rem; letter-spacing: .02em; border-style: solid; }
 .track-controls-row .btn-song.song-fill { background: #542d35; border-color: #de8189; color: #ffe0e3; }
 .track-controls-row .btn-song.song-play { background: #314b29; border-color: #8dbd6b; color: #d8f4be; }
+/* While a song is filled, + is Pause: in the song's colour. A pause step (00) is drawn dashed. */
+.track-controls-row .btn-song-pause { font-size: .75rem; letter-spacing: .02em; border-style: solid; border-color: #de8189; color: #ffe0e3; }
+.song-step.rest { border-style: dashed; color: #9fb2c1; }
 
 /* A track the instrument's own sequencer plays */
 .track-device-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; padding: 0 0 4px; }

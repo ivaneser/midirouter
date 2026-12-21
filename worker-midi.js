@@ -2,7 +2,7 @@
 import midi from '@julusian/midi';
 import { DeviceCatalog } from './device-catalog.js';
 import { parentPort } from 'worker_threads';
-import { DAWEngine, MAX_SONG_STEPS, clipSignature, loopBridgedNotes, noteOn, noteOff } from './daw.js';
+import { DAWEngine, MAX_SONG_STEPS, SONG_REST, songSteps, clipSignature, loopBridgedNotes, noteOn, noteOff } from './daw.js';
 import { portIndex, PortRecord } from './port-index.js';
 import { ChannelFilter, VelocityFilter, MessageTypeFilter } from './filters.js';
 import { CCMapper } from './cc-mapper.js';
@@ -947,7 +947,7 @@ class MIDIRouterWorker {
         for (const [trackIdx, playback] of this._trackPlayTimers || []) {
             if (playback.externalClock || playback.originMs == null || !(playback.msPerBeat > 0)) continue;
             if (Math.abs(playback.msPerBeat - msPerBeat) < 1e-6) continue;
-            const clip = this.daw.tracks[trackIdx]?.clips[playback.slot];
+            const clip = playback.rest ? { notes: [] } : this.daw.tracks[trackIdx]?.clips[playback.slot];
             if (!clip) continue;
             // Beat position of the clip right now (negative while a queued launch has not started).
             const beat = (now - playback.originMs) / playback.msPerBeat;
@@ -1036,6 +1036,12 @@ class MIDIRouterWorker {
         else this._dropPrepared(playback.prepared);
         playback.prepared = null;
         this._stopTrackPlayback(trackIdx);
+        if (next?.slot === SONG_REST) {
+            this._startRest(trackIdx, playback.stopAtMs != null ? this.daw._pressTime(playback.stopAtMs) : null, next.songPos);
+            this._refreshPadLeds();
+            this._broadcastStateLater();
+            return;
+        }
         if (next) {
             this._triggerPad(trackIdx, next.slot, playback.stopAtMs ?? performance.now(), { boundarySwitch: true });
             return;
@@ -1052,14 +1058,38 @@ class MIDIRouterWorker {
         const song = this.daw.tracks?.[trackIdx]?.song;
         if (!song || song.mode !== 'play' || song.steps.length < 2 || song.steps[song.pos] !== playback.slot) return;
         const clips = this.daw.tracks[trackIdx].clips;
+        if (!song.steps.some(step => clips[step]?.notes.length > 0)) return;   // pauses alone: nothing to go on to
         for (let offset = 1; offset <= song.steps.length; offset++) {
             const pos = (song.pos + offset) % song.steps.length;
-            if (clips[song.steps[pos]]?.notes.length > 0) {
+            if (song.steps[pos] === SONG_REST || clips[song.steps[pos]]?.notes.length > 0) {
                 playback.nextClip = { slot: song.steps[pos], song: true, songPos: pos };
                 this._queueClipStop(trackIdx, performance.now());
                 return;
             }
         }
+    }
+
+    // A pause of a song (step SONG_REST): the track plays nothing for one bar from `originMs` (on the beat grid; null: now),
+    // then the song goes on (_queueSongStep, as after a clip). The playback has no notes; clipState shows no clip.
+    _startRest(trackIdx, originMs, songPos, { resumeBeat = null } = {}) {
+        const song = this.daw.tracks[trackIdx]?.song;
+        if (!song) return;
+        this._stopTrackPlayback(trackIdx);
+        this._ledGlow.delete(trackIdx);
+        song.pos = songPos;
+        this.daw.clipState[trackIdx] = SONG_REST;
+        const beats = Math.max(1, this.daw._metronomeBeatsPerMeasure || 4);
+        const playback = { slot: SONG_REST, rest: true, interval: null, timeouts: new Set(), active: new Map(), noteOnTimers: new Set() };
+        if (this._externalClockActive) {
+            Object.assign(playback, { externalClock: true, loopTicks: beats * 24, startTick: this._externalMidiClock.tickCount, noteEvents: [], pendingNoteOffs: new Map() });
+        } else {
+            const msPerBeat = this.daw._secondsPerBeat() * 1000;
+            const now = this.daw._pressTime(performance.now());
+            playback.originMs = resumeBeat != null ? now - resumeBeat * msPerBeat : (originMs ?? now);
+            Object.assign(playback, { audioOffsetMs: this.audioOffsetMs || 0, loopBeats: beats, msPerBeat, schedule: () => {} });
+        }
+        this._trackPlayTimers.set(trackIdx, playback);
+        this._queueSongStep(trackIdx, playback);
     }
 
     // The song stops following its order; the clip that plays now keeps looping.
@@ -1068,6 +1098,7 @@ class MIDIRouterWorker {
         if (!song) return;
         song.mode = 'off';
         const playback = this._trackPlayTimers.get(trackIdx);
+        if (playback?.rest) { this._stopTrackPlayback(trackIdx); return; }   // a pause has nothing to go on with
         if (playback?.nextClip?.song) {
             delete playback.nextClip;
             clearTimeout(playback.prepareTimer);
@@ -1086,6 +1117,20 @@ class MIDIRouterWorker {
         song.pos = 0;
         const first = song.steps[0];
         const playback = this._trackPlayTimers.get(trackIdx);
+        if (first === SONG_REST) {
+            // A song that begins with a pause: after the clip that plays now, at the next bar, or with Play.
+            if (playback && !playback.rest) {
+                playback.nextClip = { slot: SONG_REST, song: true, songPos: 0 };
+                this._queueClipStop(trackIdx, performance.now());
+            } else if (this.daw.playing) {
+                const gridNow = this.daw._pressTime(performance.now());
+                this._startRest(trackIdx, gridNow + this.daw.msUntilNextBar(gridNow), 0);
+            } else {
+                this._stopTrackPlayback(trackIdx);
+                this.daw.clipState[trackIdx] = SONG_REST;
+            }
+            return;
+        }
         if (playback && this.daw.clipState[trackIdx] === first) {
             this._queueSongStep(trackIdx, playback);
         } else {
@@ -1100,7 +1145,7 @@ class MIDIRouterWorker {
         const track = this.daw.tracks[trackIdx];
         if (!track) return;
         this._leaveSong(trackIdx);
-        track.song.steps = steps.filter(step => Number.isInteger(step) && track.clips[step]?.notes.length > 0).slice(0, MAX_SONG_STEPS);
+        track.song.steps = songSteps(steps, track.clips);
         track.song.pos = 0;
         if (play && track.song.steps.length) this._startSong(trackIdx);
         this._broadcastState();
@@ -1111,12 +1156,18 @@ class MIDIRouterWorker {
     _songAction(trackIdx, action) {
         const song = this.daw.tracks[trackIdx]?.song;
         if (!song) return;
-        if (action === 'clear') {
+        if (action === 'pause') {
+            // The Pause button while the order is filled: one more bar of silence (pressed again, one more bar).
+            if (song.mode === 'fill' && song.steps.length < MAX_SONG_STEPS) song.steps.push(SONG_REST);
+        } else if (action === 'clear') {
             this._leaveSong(trackIdx);
             song.steps = [];
             song.pos = 0;
         } else if (song.mode === 'play') {
             this._leaveSong(trackIdx);
+        } else if (song.steps.length && !song.steps.some(step => step !== SONG_REST)) {
+            song.steps = [];   // only pauses: no song
+            song.mode = 'off';
         } else if (song.steps.length) {
             this._startSong(trackIdx);
         } else {
@@ -1822,6 +1873,7 @@ class MIDIRouterWorker {
             if (playback.externalClock || playback.originMs == null || !(playback.msPerBeat > 0)) continue;
             const beat = (now - playback.originMs - (playback.audioOffsetMs || 0)) / playback.msPerBeat;
             const at = ((beat % playback.loopBeats) + playback.loopBeats) % playback.loopBeats;
+            if (playback.rest) { saved.push({ trackIdx, slot: SONG_REST, rest: true, beat: at, songPos: this.daw.tracks[trackIdx]?.song?.pos ?? 0 }); continue; }
             saved.push({ trackIdx, slot: playback.slot, beat: at, progress: at / playback.loopBeats, nextClip: playback.nextClip && !playback.nextClip.song ? playback.nextClip : null });
         }
         this._pausedClips = saved;
@@ -1841,8 +1893,12 @@ class MIDIRouterWorker {
         const now = performance.now();
         this._broadcastHeld = true;
         try {
-            for (const { trackIdx, slot, beat, nextClip } of saved) {
+            for (const { trackIdx, slot, beat, nextClip, rest, songPos } of saved) {
                 if (this.daw.clipState[trackIdx] !== slot || this._trackPlayTimers.has(trackIdx)) continue;
+                if (rest) {
+                    if (this.daw.tracks[trackIdx]?.song?.mode === 'play') this._startRest(trackIdx, null, songPos, { resumeBeat: beat });
+                    continue;
+                }
                 this._startTrackPlayback(trackIdx, slot, now, { immediate: true, resumeBeat: beat });
                 const playback = this._trackPlayTimers.get(trackIdx);
                 if (playback && nextClip) { playback.nextClip = nextClip; this._queueClipStop(trackIdx, now); }
@@ -1861,6 +1917,10 @@ class MIDIRouterWorker {
         try {
             this.daw.tracks.forEach((track, trackIdx) => {
                 const slot = this.daw.clipState[trackIdx];
+                if (slot === SONG_REST && track.song.mode === 'play' && track.song.steps[track.song.pos] === SONG_REST && !this._trackPlayTimers.has(trackIdx)) {
+                    this._startRest(trackIdx, gridNow, track.song.pos);   // the song begins with a pause
+                    return;
+                }
                 if (slot < 0 || this._trackPlayTimers.has(trackIdx) || this._pendingClipStarts?.has(trackIdx)) return;
                 if (this.daw.recording?.track === trackIdx) return;
                 this._startTrackPlayback(trackIdx, slot, gridNow, { immediate: true });
@@ -2949,7 +3009,7 @@ class MIDIRouterWorker {
         if (track.clips.length > 1) {
             const removed = Number.isInteger(slot) ? slot : track.clips.length - 1;
             const playback = this._trackPlayTimers.get(trackIdx);
-            const keepsPlaying = !!playback && daw.clipState[trackIdx] >= 0 && daw.clipState[trackIdx] !== removed;
+            const keepsPlaying = !!playback && (playback.rest || (daw.clipState[trackIdx] >= 0 && daw.clipState[trackIdx] !== removed));
             if (daw.removeClip(trackIdx, removed) < 0) return;
             if (keepsPlaying) {
                 // Another clip was removed: the one that plays goes on without a break under its new number.
@@ -3014,10 +3074,10 @@ class MIDIRouterWorker {
 
     _clipPlaybackProgress(now = performance.now()) {
         // Paused: every clip shows the beat it stopped at (periodMs 0: the page does not move it on).
-        if (!this.daw.playing) return (this._pausedClips || []).map(c => ({ trackIdx: c.trackIdx, slot: c.slot, progress: c.progress, periodMs: 0 }));
+        if (!this.daw.playing) return (this._pausedClips || []).filter(c => !c.rest).map(c => ({ trackIdx: c.trackIdx, slot: c.slot, progress: c.progress, periodMs: 0 }));
         const result = [];
         for (const [trackIdx, playback] of this._trackPlayTimers || []) {
-            if (this.daw.clipState[trackIdx] !== playback.slot) continue;
+            if (this.daw.clipState[trackIdx] !== playback.slot || playback.rest) continue;
             let elapsed, length, periodMs;
             if (playback.externalClock) {
                 const offsetTicks = Math.round((this.audioOffsetMs || 0) / this.daw._secondsPerBeatMs() * 24);

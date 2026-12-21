@@ -250,3 +250,62 @@ test('a note that ends where the same note starts again does not silence the nex
     off1.fn();                 // ... and only then the first note's off arrives late
     assert.deepEqual(sent, [], 'the late off of the first note is not sent: it would end the second');
 });
+
+test('Pause while a song is filled adds a bar of silence (-1, shown 00); only pauses are no song', () => {
+    const { worker, song } = setup({ mode: 'fill' });
+    worker._songAction(0, 'pause');
+    assert.deepEqual(song.steps, [-1]);
+    worker._songAction(0, 'toggle');
+    assert.deepEqual([song.steps, song.mode], [[], 'off'], 'only a pause: no song');
+    worker._songAction(0, 'toggle');   // fill again
+    worker._triggerPad(0, 1, performance.now());
+    worker._songAction(0, 'pause');
+    worker._songAction(0, 'pause');
+    worker._triggerPad(0, 2, performance.now());
+    assert.deepEqual(song.steps, [1, -1, -1, 2]);
+    const off = setup({ mode: 'off' });
+    off.worker._songAction(0, 'pause');
+    assert.deepEqual(off.song.steps, [], 'Pause does nothing outside filling');
+});
+
+test('a pause of a song plays nothing for one bar, then the song goes on with the next step', () => {
+    const { worker, playback, song, daw } = setup({ mode: 'play', steps: [0, -1, -1, 2], pos: 0 });
+    worker._ledGlow = new Map();
+    worker._queueSongStep(0, playback);
+    assert.deepEqual(playback.nextClip, { slot: -1, song: true, songPos: 1 });
+    stopTimers(playback);
+    worker._stopTrackPlayback = trackIdx => { const p = worker._trackPlayTimers.get(trackIdx); if (p) stopTimers(p); worker._trackPlayTimers.delete(trackIdx); };
+    worker._refreshPadLeds = () => {};
+    worker._broadcastStateLater = () => {};
+    worker._finishClipStop(0, playback);
+    const rest = worker._trackPlayTimers.get(0);
+    try {
+        assert.equal(rest.rest, true);
+        assert.equal(daw.clipState[0], -1, 'no clip is lit during the pause');
+        assert.equal(song.pos, 1);
+        assert.equal(rest.loopBeats, 4, 'one bar');
+        assert.equal(Math.round(rest.originMs), Math.round(daw._pressTime(playback.stopAtMs)), 'the pause begins where the clip ended');
+        assert.deepEqual(rest.nextClip, { slot: -1, song: true, songPos: 2 }, 'a second bar of pause follows');
+        assert.equal(Math.round(rest.stopAtMs - rest.originMs), 2000);
+        let launched;
+        worker._triggerPad = (...args) => { launched = args; };
+        const second = (worker._finishClipStop(0, rest), worker._trackPlayTimers.get(0));
+        assert.deepEqual(second.nextClip, { slot: 2, song: true, songPos: 3 });
+        worker._finishClipStop(0, second);
+        assert.deepEqual(launched.slice(0, 2), [0, 2], 'after the pause the next clip starts');
+        assert.equal(song.pos, 3);
+    } finally { for (const p of worker._trackPlayTimers.values()) stopTimers(p); }
+});
+
+test('pauses are kept by the MCP song, saved with the session, and a song of pauses alone is refused', () => {
+    const { worker, song, daw } = setup({});
+    worker._leaveSong = () => {};
+    worker._setSong(0, [0, -1, 3], false);
+    assert.deepEqual(song.steps, [0, -1, 3]);
+    worker._setSong(0, [-1, -1], false);
+    assert.deepEqual(song.steps, []);
+    worker._setSong(0, [0, -1, 3], false);
+    const other = new DAWEngine({ trackCount: 1 });
+    other.loadData(JSON.parse(JSON.stringify(daw.toData())));
+    assert.deepEqual(other.tracks[0].song.steps, [0, -1, 3]);
+});

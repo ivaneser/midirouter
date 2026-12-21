@@ -1212,7 +1212,7 @@ function startServer() {
                         break;
 
                     case 'daw-song':
-                        router.worker.postMessage({ type: 'daw_song', trackIdx: message.trackIdx, action: message.action === 'clear' ? 'clear' : 'toggle' });
+                        router.worker.postMessage({ type: 'daw_song', trackIdx: message.trackIdx, action: ['clear', 'pause'].includes(message.action) ? message.action : 'toggle' });
                         break;
 
                     case 'daw-remove-track':

@@ -771,7 +771,7 @@ export class DAWUI {
                 if (!song.steps.length) {
                     const hint = document.createElement('span');
                     hint.className = 'song-hint';
-                    hint.textContent = 'Tap clips to add';
+                    hint.textContent = 'Tap clips to add; Pause adds a bar of silence';
                     strip.appendChild(hint);
                 }
                 // Neighbouring repeats of one clip are shown once with a count.
@@ -785,7 +785,11 @@ export class DAWUI {
                     const chip = document.createElement('span');
                     chip.className = 'song-step';
                     if (song.mode === 'play' && song.pos >= group.first && song.pos <= group.last) chip.classList.add('current');
-                    const number = String(group.slot + 1).padStart(2, '0');   // numbered like the clips: 01, 02
+                    const number = String(group.slot + 1).padStart(2, '0');   // numbered like the clips: 01, 02; a pause (-1) is 00
+                    if (group.slot < 0) {
+                        chip.classList.add('rest');
+                        chip.title = `Pause: ${group.count} ${group.count === 1 ? 'bar' : 'bars'}`;
+                    }
                     chip.textContent = group.count > 1 ? `${number}\u00d7${group.count}` : number;
                     strip.appendChild(chip);
                 }
@@ -882,18 +886,27 @@ export class DAWUI {
                 block.appendChild(slot);
             }
 
-            // "+" below the clip column: append one more empty clip to this track
+            // "+" below the clip column: append one more empty clip to this track. While the song's order is filled it is
+            // "Pause": each press adds a bar of silence to the song (00).
             const addRow = document.createElement('div');
             addRow.className = 'track-controls-row';
             const addClipBtn = document.createElement('button');
-            addClipBtn.className = 'btn-add-clip';
-            addClipBtn.textContent = '+';
-            const maxSlots = this.dawState.maxSlotsPerTrack;
-            addClipBtn.disabled = maxSlots != null && clipCount >= maxSlots;
-            addClipBtn.title = `Track ${t + 1} - Add empty clip`;
-            addClipBtn.addEventListener('click', () => {
-                this._send({ type: 'daw-add-clip', trackIdx: t });
-            });
+            addClipBtn.type = 'button';
+            if (song.mode === 'fill') {
+                addClipBtn.className = 'btn-song-pause';
+                addClipBtn.textContent = 'Pause';
+                addClipBtn.title = `Track ${t + 1} - Add a pause of one bar to the song`;
+                addClipBtn.addEventListener('click', () => this._send({ type: 'daw-song', trackIdx: t, action: 'pause' }));
+            } else {
+                addClipBtn.className = 'btn-add-clip';
+                addClipBtn.textContent = '+';
+                const maxSlots = this.dawState.maxSlotsPerTrack;
+                addClipBtn.disabled = maxSlots != null && clipCount >= maxSlots;
+                addClipBtn.title = `Track ${t + 1} - Add empty clip`;
+                addClipBtn.addEventListener('click', () => {
+                    this._send({ type: 'daw-add-clip', trackIdx: t });
+                });
+            }
             addRow.appendChild(addClipBtn);
 
             // "Song": off -> fill the order by tapping clips -> play it round and round -> off

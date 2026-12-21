@@ -54,6 +54,13 @@ function loopBridgedNotes(notes, loopBeats, tolerance = 0.06) {
 }
 
 export const MAX_SONG_STEPS = 64;
+// A step of a song that plays nothing for one bar (shown as 00); several in a row make a longer pause.
+export const SONG_REST = -1;
+// The steps of a song that can stay: clips with notes and pauses; pauses alone are no song.
+export function songSteps(steps, clips) {
+    const kept = steps.filter(step => step === SONG_REST || (Number.isInteger(step) && clips[step]?.notes.length > 0)).slice(0, MAX_SONG_STEPS);
+    return kept.some(step => step !== SONG_REST) ? kept : [];
+}
 // A clip may have its own length in 16th steps instead of whole bars (an instrument's pattern holds 1-128).
 export const MAX_CLIP_STEPS = 128;
 const hasSteps = clip => Number.isInteger(clip.steps);
@@ -689,6 +696,7 @@ class DAWEngine {
         const song = track?.song;
         if (!song) return;
         song.steps = song.steps.filter(slot => slot < track.clips.length);
+        if (!song.steps.some(step => step !== SONG_REST)) song.steps = [];
         if (!song.steps.length) { song.mode = 'off'; song.pos = 0; }
         else if (song.pos >= song.steps.length) song.pos = 0;
     }
@@ -737,6 +745,7 @@ class DAWEngine {
         if (!song) return;
         const before = song.steps.slice(0, song.pos).filter(step => step !== slot).length;
         song.steps = song.steps.filter(step => step !== slot).map(step => (step > slot ? step - 1 : step));
+        if (!song.steps.some(step => step !== SONG_REST)) song.steps = [];
         if (!song.steps.length) { song.mode = 'off'; song.pos = 0; }
         else song.pos = Math.min(before, song.steps.length - 1);
     }
@@ -1608,7 +1617,7 @@ class DAWEngine {
                 clip.phase = Number.isFinite(cd.phase) ? ((cd.phase % Math.max(1, this.loopLenBeats)) + Math.max(1, this.loopLenBeats)) % Math.max(1, this.loopLenBeats) : 0;
             });
             if (Array.isArray(td.song)) {
-                track.song.steps = td.song.filter(step => Number.isInteger(step) && track.clips[step]?.notes.length > 0).slice(0, MAX_SONG_STEPS);
+                track.song.steps = songSteps(td.song, track.clips);
             }
             const firstNote = track.clips.flatMap((clip) => clip.notes)[0];
             track.channel = savedChannel;
