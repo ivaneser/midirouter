@@ -735,7 +735,7 @@ export class DAWUI {
             channelSelect.className = 'session-track-channel';
             channelSelect.setAttribute('aria-label', `MIDI channel of track ${t + 1}`);
             const assigned = ch.channelAssigned && Number.isInteger(ch.channel) && ch.channel >= 1 && ch.channel <= 16;
-            channelSelect.append(new Option('Ch auto', ''));
+            channelSelect.append(new Option('Auto', ''));   // short: it shares the line with "Track N"
             for (let c = 1; c <= 16; c++) {
                 const owners = this._channelOwners(c);
                 const option = new Option(`Ch ${c}`, String(c));
