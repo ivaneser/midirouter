@@ -748,6 +748,9 @@ export class DAWUI {
                 this._send({ type: 'daw-set-track-channel', trackIdx: t, channel: channelSelect.value ? Number(channelSelect.value) : null });
             });
             head.append(label, channelSelect);
+            // Export to the sequencer on this channel and import from it: on the same line, right of the channel.
+            const deviceRow = this._deviceSequencerRow(ch, t);
+            if (deviceRow) head.append(deviceRow);
             block.appendChild(head);
 
             // Song order (shown under the + and Song buttons): 1 > 3x2 > 2, the playing step lit, and a long press on the Song button forgets it.
@@ -917,8 +920,6 @@ export class DAWUI {
             addRow.appendChild(songBtn);
 
             block.appendChild(addRow);
-            const deviceRow = this._deviceSequencerRow(ch, t);
-            if (deviceRow) block.appendChild(deviceRow);
             if (songStrip) block.appendChild(songStrip);
 
             grid.appendChild(block);

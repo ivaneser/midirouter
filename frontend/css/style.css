@@ -95,7 +95,7 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .clip-legend .legend-record::before { background: var(--red); }
 .clip-legend .legend-queued::before { background: #c5a56b; }
 .session-container { min-width: 0; }
-.session-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: 10px; align-items: start; }
+.session-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; align-items: start; }
 .track-block { min-width: 0; width: 100%; display: flex; flex-direction: column; gap: 8px; padding: 10px; background: #141b21; border: 1px solid #29333c; border-radius: 11px; }
 .session-track-label { color: #aab9c7; font-size: .6875rem; font-weight: 650; letter-spacing: .04em; padding: 3px 0 7px; }
 .session-track-label { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
@@ -277,7 +277,7 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 @keyframes pulse-record { 0%, 100% { opacity: 1; } 50% { opacity: .65; } }
 @keyframes slideIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes slideOut { from { opacity: 1; } to { opacity: 0; } }
-@media (min-width: 1100px) { .session-grid { grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); } }
+@media (min-width: 1100px) { .session-grid { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); } }
 @media (max-width: 1024px) {
     #app { padding-left: max(20px, env(safe-area-inset-left)); padding-right: max(20px, env(safe-area-inset-right)); }
     .header { align-items: flex-start; }
@@ -608,6 +608,11 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .btn-on-device:disabled { opacity: .6; cursor: default; }
 .btn-on-device.btn-icon { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 32px; padding: 4px 6px; }
 .btn-on-device.btn-icon svg { flex: none; }
+/* In the track header, right of the channel: small, and their tooltips open towards the inside of the track. */
+.session-track-head .track-device-row { flex: none; flex-wrap: nowrap; gap: 3px; padding: 0; }
+.session-track-head .btn-on-device { min-height: 28px; padding: 2px 6px; font-size: .625rem; }
+.session-track-head .btn-on-device.btn-icon { min-width: 24px; padding: 2px 3px; }
+.session-track-head .btn-icon[data-tip]::after { left: auto; right: 0; }
 
 /* A clip chosen while the transport is stopped waits for Play */
 .session-slot.queued { background: #493d27; border-color: #c5a56b; color: #fae4ba; border-style: dashed; }
