@@ -819,7 +819,9 @@ export class DAWUI {
                 const isOverdubActive = isRecording && this.dawState?.recording?.mode === 'overdub';
                 const isQueued = !!ch.queued && s === ch.activeSlot;   // chosen while stopped: starts with Play
                 const isActive = ch.playing && !ch.queued && s === ch.activeSlot;
-                if (isQueued && !isRecording) {
+                // The clip that plays next on a track that is playing looks queued too (not the one playing: it repeats).
+                const isNext = ch.pendingSlot === s && !isActive;
+                if ((isQueued || isNext) && !isRecording) {
                     cls += ' queued';
                 } else if (isPending) {
                     cls += ' pending';
