@@ -99,15 +99,17 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .track-block { min-width: 0; width: 100%; display: flex; flex-direction: column; gap: 8px; padding: 10px; background: #141b21; border: 1px solid #29333c; border-radius: 11px; }
 .session-track-label { color: #aab9c7; font-size: .6875rem; font-weight: 650; letter-spacing: .04em; padding: 3px 0 7px; }
 .session-track-label { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-/* "Track N" and its MIDI channel always on one line; the buttons after them at the right edge, on the next line when there is no room. */
+/* "Track N" and its MIDI channel on one line, the buttons after them at the right edge; with less room the buttons go to the
+   next line, with still less the channel gets a full-width line of its own between them. */
 .session-track-head { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; margin-bottom: 6px; }
-.session-track-title { display: flex; flex: 1 0 auto; align-items: center; gap: 4px; min-width: 0; }
+.session-track-title { display: flex; flex-wrap: wrap; flex: 1 1 auto; align-items: center; gap: 4px; min-width: 0; }
 .session-track-head .track-device-row { margin-left: auto; }
 .track-remove { flex: none; width: 24px; min-height: 28px; display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: #9fb2c1; font-size: 1.25rem; line-height: 1; cursor: pointer; }
 .track-remove:hover { background: #ffffff1f; color: #ffb3b9; }
 .track-remove:disabled { opacity: .3; cursor: not-allowed; background: none; color: #9fb2c1; }
-.session-track-head .session-track-label { flex: 0 0 auto; width: auto; min-width: 0; min-height: 32px; padding: 3px 0 0; white-space: nowrap; flex-wrap: nowrap; }
-.session-track-channel { flex: 0 1 auto; margin-left: auto; color: var(--accent); background: transparent; border: 1px solid #2c3a46; border-radius: 4px; font-size: .625rem; letter-spacing: 0; width: auto; min-width: 0; max-width: 60%; min-height: 28px; padding: 0 2px; text-overflow: ellipsis; }
+/* The label takes almost all the spare room of a shared line, so the channel stays narrow at its right; alone on its line the channel takes it all. */
+.session-track-head .session-track-label { flex: 1000 0 auto; width: auto; min-width: 0; min-height: 32px; padding: 3px 0 0; white-space: nowrap; flex-wrap: nowrap; }
+.session-track-channel { flex: 1 0 auto; color: var(--accent); background: transparent; border: 1px solid #2c3a46; border-radius: 4px; font-size: .625rem; letter-spacing: 0; width: auto; min-width: 0; min-height: 28px; padding: 0 2px; text-overflow: ellipsis; }
 .session-track-channel option { color: #dfe7ee; background: #141b22; }
 .session-track-label { background: transparent; border: 0; border-radius: 4px; min-height: 44px; width: 100%; text-align: left; }
 .session-track-label:disabled { opacity: 1; cursor: default; }
