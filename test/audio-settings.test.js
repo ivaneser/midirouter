@@ -18,7 +18,7 @@ test('a chosen level is saved and wins over the fallback after a restart', () =>
     const path = file();
     const settings = new AudioSettings(path, 'light');
     assert.equal(settings.setFilter('strong'), 'strong');
-    assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), { filter: 'strong', quality: 'opus-96', packing: 'balanced' });
+    assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), { filter: 'strong', quality: 'opus-96', packing: 'balanced', input: 'auto' });
     assert.equal(new AudioSettings(path, 'off').filter, 'strong');
 });
 

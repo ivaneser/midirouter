@@ -19,6 +19,7 @@ import { createAudioThread } from './audio-thread.js';
 import { serveRecording } from './audio-record.js';
 import { createListenServer, listenOnFirstFree } from './listen-server.js';
 import { AudioSettings, PACKING_FRAMES } from './audio-settings.js';
+import { listAudioCards, describeCards } from './audio-devices.js';
 import { serveWebRtcOffer } from './audio-webrtc.js';
 import { createUpstream } from './mcp-upstream.js';
 import { SystemStats } from './system-stats.js';
@@ -430,8 +431,28 @@ const router = new MIDIRouterWorker();
 // MIDIROUTER_AUDIO=off leaves the device alone (for another program that needs it).
 const audioSettings = new AudioSettings(join(import.meta.dirname, 'audio-settings.json'), process.env.MIDIROUTER_AUDIO_FILTER);
 // Capture and HTTP stay here; the noise filter, Opus encoder and WebRTC run on an audio thread of their own.
-const { capture: audioCapture, opus: opusBroadcast } = createAudioThread({ filter: audioSettings.filter, quality: audioSettings.quality });
+const { capture: audioCapture, opus: opusBroadcast } = createAudioThread({ filter: audioSettings.filter, quality: audioSettings.quality, input: audioSettings.input });
 opusBroadcast.packing = PACKING_FRAMES[audioSettings.packing];
+// The sound cards for the page's Input and Output lists, with the state of the capture. They are polled (from /proc,
+// no process to start), so a card that is plugged in or out shows up within a few seconds.
+let audioCards = [];
+let audioDevicesSent = '';
+function audioDevicesMessage() {
+    const { state, device, error } = audioCapture.status();
+    return { type: 'audio-devices', cards: describeCards(audioCards), input: audioSettings.input, inputState: { state, device, error } };
+}
+function pollAudioDevices() {
+    const cards = listAudioCards();
+    const changed = JSON.stringify(cards) !== JSON.stringify(audioCards);
+    audioCards = cards;
+    if (changed) router.worker?.postMessage({ type: 'audio_cards_changed' });   // a chosen output that came back is used again
+    const message = audioDevicesMessage();
+    const text = JSON.stringify(message);
+    if (text !== audioDevicesSent) {
+        audioDevicesSent = text;
+        router._broadcast(message);
+    }
+}
 let listenServer = null;
 const deviceChannels = new DeviceChannelSettings(join(import.meta.dirname, 'device-channels.json'));
 router.deviceChannels = deviceChannels;
@@ -760,6 +781,7 @@ function startServer() {
         ws.send(JSON.stringify({ type: 'device-channels', channels: deviceChannels.channels }));
         ws.send(JSON.stringify({ type: 'ui-layout', order: uiLayout.order }));
         ws.send(JSON.stringify({ type: 'audio-filter', level: audioSettings.filter }));
+        ws.send(JSON.stringify(audioDevicesMessage()));
         ws.send(JSON.stringify({ type: 'device-configs', devices: deviceCatalog.devices() }));
         for (const message of deviceLists()) ws.send(JSON.stringify(message));
         for (const port of portNames()) if (switchableParts(port).length) ws.send(JSON.stringify(partTypeMessage(port)));
@@ -912,7 +934,7 @@ function startServer() {
                         router.worker.postMessage({ type: 'daw_click_offset', ms: message.ms });
                         break;
 
-                    // Where the audio metronome clicks go: auto | jack | usb.
+                    // Where the metronome clicks and Pi out play: auto or card:<id> (jack | usb | hdmi still work).
                     case 'daw-metronome-output':
                         router.worker.postMessage({ type: 'daw_metronome_output', output: message.output });
                         break;
@@ -1073,6 +1095,16 @@ function startServer() {
                         // Play the live audio input on the Pi's headphone output (with the metronome).
                         router.worker.postMessage({ type: 'daw_audio_monitor', on: message.on === true });
                         break;
+
+                    case 'audio-input': {
+                        // The card the audio is recorded from, for everyone (auto or card:<id>); chosen on this UI only.
+                        const input = audioSettings.setInput(message.input);
+                        if (input) {
+                            audioCapture.setInput(input);
+                            pollAudioDevices();
+                        }
+                        break;
+                    }
 
                     case 'audio-filter': {
                         // The noise filter of the incoming audio (shared by every listener); chosen on this UI only.
@@ -1271,6 +1303,8 @@ function startServer() {
     });
 
     if (process.env.MIDIROUTER_AUDIO !== 'off') audioCapture.start();
+    pollAudioDevices();
+    setInterval(pollAudioDevices, 2000).unref();
     // A separate listen-only page for many devices: port 80 (LISTEN_PORT overrides, "off" disables).
     // Without the permission to open port 80 it falls back to 8080.
     if (process.env.LISTEN_PORT !== 'off') {

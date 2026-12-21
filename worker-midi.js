@@ -16,6 +16,7 @@ import { ControllerEngine, matches } from './controller-engine.js';
 import { ExternalMidiClock } from './external-midi-clock.js';
 import { ClockMaster, clockOutputsFor, stablePortKey } from './clock-master.js';
 import { MetronomeController } from './metronome-controller.js';
+import { isCardChoice } from './audio-devices.js';
 import { aconnectPortDisplayName, isInputSubscribed } from './alsa-subscriptions.js';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -202,7 +203,7 @@ class MIDIRouterWorker {
         // Click latency compensation (ms) for the audio metronome, tuned by ear.
         this._audioMonitorGain = 1;   // the monitored input plays as it is (the knob can boost a quiet one)
         this.clickOffsetMs = 0;    // metronome clicks
-        this._metronomeOutput = 'auto';   // where clicks go: auto | jack | usb | hdmi
+        this._metronomeOutput = 'auto';   // where clicks go: auto | card:<id> (older: jack | usb | hdmi)
 
         // Quantization grid (beats, quarter note = 1) applied by quantizeClip;
         // one of the allowed values (0 = Off), default 0.5 (1/8 note).
@@ -251,7 +252,7 @@ class MIDIRouterWorker {
             this.audioOffsetMs = clamp(s.audioOffsetMs, this.audioOffsetMs);
             this.clickOffsetMs = clamp(s.clickOffsetMs, this.clickOffsetMs);
             if (s.calibration && Number.isFinite(+s.calibration.at)) this._calibration = s.calibration;
-            if (['auto', 'jack', 'usb', 'hdmi'].includes(s.metronomeOutput)) this._metronomeOutput = s.metronomeOutput;
+            if (['auto', 'jack', 'usb', 'hdmi'].includes(s.metronomeOutput) || isCardChoice(s.metronomeOutput)) this._metronomeOutput = s.metronomeOutput;
             if (Number.isFinite(+s.audioMonitorGain)) this._audioMonitorGain = Math.max(0, Math.min(32, +s.audioMonitorGain));
             const cs = s.clockSource;
             if (cs?.kind === 'internal') this._savedClockSource = { kind: 'internal' };
@@ -289,6 +290,7 @@ class MIDIRouterWorker {
             if (this._metronomeOutput !== 'auto') {
                 this.metronomeCtrl.setOutput(this._metronomeOutput).then((ok) => {
                     if (!ok) console.warn(`[WORKER] Saved metronome output '${this._metronomeOutput}' not present; using auto`);
+                    this._broadcastState();
                 });
             }
             if (NO_HARDWARE) {
@@ -2620,6 +2622,14 @@ class MIDIRouterWorker {
                 break;
             }
             // Live audio input mixed into the Pi's headphone output together with the metronome.
+            case 'audio_cards_changed': {
+                // A card was plugged in or out: the chosen output plays again once it is back.
+                if (this._audioMetronomeAvailable && this.metronomeCtrl) {
+                    this.metronomeCtrl.refreshOutput().then(() => this._broadcastState(), () => {});
+                }
+                break;
+            }
+
             case 'daw_audio_monitor': {
                 this._audioMonitor = !!msg.on && this._audioMetronomeAvailable;
                 this.metronomeCtrl?.setMonitor(this._audioMonitor);
@@ -3003,7 +3013,7 @@ class MIDIRouterWorker {
         state.audioMonitorGain = this._audioMonitorGain;
         state.audioOutAvailable = !!this._audioMetronomeAvailable;
         state.metronomeOutput = this.metronomeCtrl?.output || this._metronomeOutput;
-        state.metronomeOutputs = this._audioMetronomeAvailable ? this.metronomeCtrl.getOutputs() : { jack: false, usb: false, hdmi: false };
+        state.metronomeOutputPresent = this._audioMetronomeAvailable ? this.metronomeCtrl.outputPresent() : false;
         state.quantizeGrid = this.quantizeGrid;
         state.clipProgress = this._clipPlaybackProgress();
         parentPort?.postMessage({ type: 'daw_state', state });

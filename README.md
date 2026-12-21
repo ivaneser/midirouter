@@ -104,7 +104,10 @@ The project has been used on Pi 4. Pi 3 models are expected to work, but timing 
 memory use have not been benchmarked on a Pi 3A+. Use a headless OS and open the
 web UI on another device; a powered USB hub can supply multiple instruments.
 
-**Click output:** choose *Auto*, *Headphone jack*, *USB audio device* or *HDMI* under **Click output** in Timing settings. The choice is saved in `settings.json`; options for a device that isn't present are greyed out (a Pi Zero 2 W has no jack).
+**Audio input and output:** the **Audio** panel lists every sound card the Pi sees, refreshed every 2 seconds as cards are plugged in or out.
+- **Input** is the card the router records from, for everyone who listens, records or analyses. *Auto* takes the USB audio interface and leaves out cards with a MIDI port (synths). An instrument with audio over USB, such as the SEQTRAK, can be chosen by name. The choice is saved in `audio-settings.json`.
+- **Output** is where the metronome clicks and *Pi out* play: *Auto* (the headphone jack), the jack, HDMI or any USB card. The choice is saved in `settings.json`.
+- A chosen card that is not connected stays chosen and is marked *not connected*: the input waits for it, and the output plays on the jack until it returns.
 
 **ALSA device for headphones:**
 - The metronome automatically looks for `hw:Headphones` or `headphones` through `aplay -L`.

@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#101418">
     <meta name="color-scheme" content="dark">
     <title>MIDI Router · Session</title>
-    <link rel="stylesheet" href="/css/style.css?v=122">
+    <link rel="stylesheet" href="/css/style.css?v=123">
 </head>
 <body>
     <div id="app">
@@ -154,15 +154,6 @@
                         <button id="calibrate-btn" class="btn" title="Measures how far a note lags the metronome click and sets the Audio offset. The audio input must hear both the click and this instrument. Takes about 45 s: it plays a test note, then restores the sound.">Calibrate</button>
                     </div>
                     <p id="calibration-status" class="calibration-status" role="status" hidden></p>
-                    <label class="transport-label" title="Where metronome clicks are played: the Pi's 3.5 mm jack, a USB audio device or HDMI.">
-                        Click output:
-                        <select id="metro-output">
-                            <option value="auto">Auto</option>
-                            <option value="jack">Headphone jack</option>
-                            <option value="usb">USB audio device</option>
-                            <option value="hdmi">HDMI</option>
-                        </select>
-                    </label>
                 </div>
 
             </div>
@@ -189,6 +180,16 @@
             </summary>
             <div class="config-panel-content">
                 <div class="audio-controls">
+                    <label class="audio-filter" title="The sound card the Pi records from, for everyone who listens, records and analyses. Auto takes the USB audio interface and leaves out synths; an instrument with a USB audio interface of its own (the SEQTRAK) can be chosen here. A card that is not connected is waited for.">
+                        <span>Input</span>
+                        <select id="audio-input" aria-label="Sound card the audio is recorded from"><option value="auto">Auto</option></select>
+                        <span id="audio-input-state" class="audio-device-state" role="status"></span>
+                    </label>
+                    <label class="audio-filter" title="The sound card that plays the metronome clicks and Pi out. Auto is the Pi's headphone jack. A card that is not connected is waited for; the jack plays meanwhile.">
+                        <span>Output</span>
+                        <select id="audio-output" aria-label="Sound card for the metronome and Pi out"><option value="auto">Auto</option></select>
+                        <span id="audio-output-state" class="audio-device-state" role="status"></span>
+                    </label>
                     <button id="btn-listen" class="btn btn-listen" aria-pressed="false" title="Hear the audio interface live">🔊 Listen</button>
                     <span class="monitor-group">
                         <button id="btn-monitor" class="btn" aria-pressed="false" hidden title="Also play the live audio input on the Pi's headphone output, together with the metronome (a microphone near the speakers will howl)">🔈 Pi out</button>
@@ -340,6 +341,6 @@
         <span data-stat="disk" title="Disk used"></span>
     </footer>
 
-    <script type="module" src="/js/app.js?v=127"></script>
+    <script type="module" src="/js/app.js?v=129"></script>
 </body>
 </html>

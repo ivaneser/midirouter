@@ -2,6 +2,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
 import { NoiseFilter } from './audio-clean.js';
+import { listAudioCards, captureDeviceFor, isCardChoice } from './audio-devices.js';
 
 // ALSA periods of about 43 ms with eight of them in the buffer (350 ms): the capture rides out a busy Pi without an
 // overrun (a click in every listener), and listening does not need the capture to be quick.
@@ -35,11 +36,15 @@ export class AudioCapture extends EventEmitter {
         spawnProcess = spawn,
         readCards = () => execFileSync('arecord', ['-l'], { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] }),
         isInstrument = hasMidiPort,
+        input = 'auto',   // 'auto' or 'card:<id>': a card chosen on the page, an instrument such as the SEQTRAK included
+        listCards = listAudioCards,
         retryMs = 3000,
         stallMs = 3000,
     } = {}) {
         super();
         this.configuredDevice = device || null;
+        this.input = isCardChoice(input) ? input : 'auto';
+        this.listCards = listCards;
         this.sampleRate = sampleRate;
         this.filterLevel = ['off', 'light', 'strong'].includes(filter) ? filter : 'light';
         this.cleanFilter = null;      // the one filter, alive while someone listens to the cleaned stream
@@ -81,7 +86,7 @@ export class AudioCapture extends EventEmitter {
     }
 
     status() {
-        return { state: this.state, device: this.device, sampleRate: this.sampleRate, channels: this.channels, filter: this.filterLevel, error: this.error, listeners: this.listeners_ };
+        return { state: this.state, input: this.input, device: this.device, sampleRate: this.sampleRate, channels: this.channels, filter: this.filterLevel, error: this.error, listeners: this.listeners_ };
     }
 
     // The most recent `seconds` of audio as little-endian 16-bit PCM, channels interleaved (less when not that much was captured).
@@ -116,6 +121,22 @@ export class AudioCapture extends EventEmitter {
         this.emit('status', this.status());
     }
 
+    // Record from another card ('auto' or 'card:<id>'): the running capture stops and the chosen card opens at
+    // once. A card that is not connected is waited for. Returns false for a choice that is not one.
+    setInput(choice) {
+        if (choice !== 'auto' && !isCardChoice(choice)) return false;
+        if (choice === this.input) return true;
+        this.input = choice;
+        if (!this.wanted) return true;
+        clearTimeout(this.retryTimer);
+        const proc = this.proc;
+        this.proc = null;   // its close handler then leaves the state alone
+        proc?.kill('SIGTERM');
+        this._open();
+        this.emit('status', this.status());
+        return true;
+    }
+
     _retry() {
         if (!this.wanted) return;
         clearTimeout(this.retryTimer);
@@ -125,14 +146,19 @@ export class AudioCapture extends EventEmitter {
 
     _open() {
         if (!this.wanted || this.proc) return;
-        let device = this.configuredDevice;
-        if (!device) {
-            try { device = pickCaptureDevice(this.readCards(), this.isInstrument); } catch { device = null; }
+        let device = null;
+        if (this.input !== 'auto') {
+            try { device = captureDeviceFor(this.input, this.listCards()); } catch { device = null; }
+        } else {
+            device = this.configuredDevice;
+            if (!device) {
+                try { device = pickCaptureDevice(this.readCards(), this.isInstrument); } catch { device = null; }
+            }
         }
         if (!device) {
             this.state = 'no-device';
             this.device = null;
-            this.error = 'no USB audio interface found';
+            this.error = this.input !== 'auto' ? `${this.input.slice(5)} is not connected` : 'no USB audio interface found';
             this._retry();
             return;
         }

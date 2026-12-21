@@ -10,6 +10,7 @@ import { spawn, execSync } from 'child_process';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import fs from 'fs';
+import { listAudioCards, playbackDeviceFor, isCardChoice } from './audio-devices.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -58,7 +59,7 @@ export class MetronomeController {
         this.volume = options.volume || Number(process.env.MIDIR_METRONOME_VOLUME) || 0.3;
         this.device = options.device || process.env.MIDIR_METRONOME_DEVICE || null;
         this._defaultDevice = this.device;
-        this.output = 'auto';   // 'auto' | 'jack' | 'usb'
+        this.output = 'auto';   // 'auto' | 'card:<id>' | 'jack' | 'usb' | 'hdmi'
         this.pythonPath = options.pythonPath || 'python3';
         this.metronomeScript = path.resolve(
             __dirname,
@@ -117,27 +118,50 @@ export class MetronomeController {
     }
 
     /**
-     * Choose where the clicks go: 'jack' (3.5 mm), 'usb' (USB audio card), 'hdmi' or 'auto'.
-     * A running process is restarted on the new device (and resumes if it was playing).
-     * Returns false for an unknown choice or an output that is not present.
+     * Choose where the clicks (and Pi out) play: 'auto', any card as 'card:<id>', or the older 'jack', 'usb', 'hdmi'.
+     * A card that is not connected is kept as the choice and the default output plays until it is plugged in
+     * (refreshOutput). A running process is restarted on the new device (and resumes if it was playing).
+     * Returns false for an unknown choice, or an older choice whose output is not present.
      * @param {string} choice
      * @returns {Promise<boolean>}
      */
     async setOutput(choice) {
-        if (!OUTPUT_CHOICES.includes(choice)) return false;
-        let device = this._defaultDevice;
-        if (choice !== 'auto') {
-            device = resolveOutputDevice(choice, this._aplayList());
-            if (!device) return false;
-        }
+        if (!OUTPUT_CHOICES.includes(choice) && !isCardChoice(choice)) return false;
+        const device = this._deviceFor(choice);
+        if (OUTPUT_CHOICES.includes(choice) && choice !== 'auto' && !device) return false;
         this.output = choice;
-        if (device === this.device) return true;
+        await this._useDevice(device || this._defaultDevice);
+        return true;
+    }
+
+    /** After a card was plugged in or out: the chosen card plays when it is there, the default output while it is not. */
+    async refreshOutput() {
+        if (this.output === 'auto') return;
+        await this._useDevice(this._deviceFor(this.output) || this._defaultDevice);
+    }
+
+    /** Whether the chosen output is connected (auto always is). */
+    outputPresent() {
+        return this.output === 'auto' || !!this._deviceFor(this.output);
+    }
+
+    _deviceFor(choice) {
+        if (choice === 'auto') return this._defaultDevice;
+        if (isCardChoice(choice)) return playbackDeviceFor(choice, this._listCards());
+        return resolveOutputDevice(choice, this._aplayList());
+    }
+
+    _listCards() {
+        return listAudioCards();
+    }
+
+    async _useDevice(device) {
+        if (device === this.device) return;
         this.device = device;
-        if (!this._process) return true;
+        if (!this._process) return;
         const wasPlaying = this._running;
         await this._restart();
         if (wasPlaying) await this.play();
-        return true;
     }
 
     _restart() {

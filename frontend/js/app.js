@@ -1,7 +1,7 @@
 /* === MIDI Router — auto-connect all to all === */
 
 import { DeviceManager } from './device-manager.js?v=128';
-import { DAWUI } from './daw-ui.js?v=73';
+import { DAWUI } from './daw-ui.js?v=74';
 import { ConfigEditor } from './config-editor.js';
 import { PianoRoll } from './piano-roll.js?v=61';
 import { AudioListener, sliderToGain } from './audio-listener.js?v=15';
@@ -230,12 +230,76 @@ if (audioBuffer) {
         try { localStorage.setItem('audio-buffer', audioBuffer.value); } catch { /* optional */ }
     });
 }
+// The sound cards: Input is what the Pi records from (for everyone), Output plays the metronome and Pi out.
+const audioInput = document.getElementById('audio-input');
+const audioOutput = document.getElementById('audio-output');
+const audioInputState = document.getElementById('audio-input-state');
+const audioOutputState = document.getElementById('audio-output-state');
+let audioCards = [];
+let audioOutputChoice = 'auto';
+let audioOutputPresent = true;
+audioInput?.addEventListener('change', () => {
+    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'audio-input', input: audioInput.value }));
+});
+audioOutput?.addEventListener('change', () => {
+    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'daw-metronome-output', output: audioOutput.value }));
+});
+const OLD_OUTPUTS = { jack: 'Headphone jack', usb: 'USB audio device', hdmi: 'HDMI' };
+function cardLabel(card) {
+    if (/headphones|bcm2835/i.test(`${card.id} ${card.name}`)) return 'Headphone jack';
+    const hdmi = card.id.match(/^vc4hdmi(\d+)$/);
+    if (hdmi) return `HDMI ${Number(hdmi[1]) + 1}`;
+    return card.instrument ? `${card.name} (instrument)` : card.name;
+}
+// Fill a list with Auto, the cards that can do `kind`, and the chosen card even when it is not connected.
+function fillCardSelect(select, kind, chosen, autoLabel) {
+    if (!select || document.activeElement === select) return;
+    const options = [{ value: 'auto', label: autoLabel }];
+    for (const card of audioCards) if (card[kind]) options.push({ value: `card:${card.id}`, label: cardLabel(card) });
+    if (!options.some(o => o.value === chosen)) {
+        options.push({ value: chosen, label: OLD_OUTPUTS[chosen] || `${chosen.replace(/^card:/, '')} (not connected)` });
+    }
+    const signature = JSON.stringify(options);
+    if (select.dataset.options !== signature) {
+        select.replaceChildren(...options.map(o => new Option(o.label, o.value)));
+        select.dataset.options = signature;
+    }
+    select.value = chosen;
+}
+function showAudioDevices(msg) {
+    audioCards = msg.cards || [];
+    const { state, device, error } = msg.inputState || {};
+    const autoCard = msg.input === 'auto' && device ? (device.match(/CARD=([^,]+)/) || [])[1] : null;
+    const autoName = autoCard ? cardLabel(audioCards.find(c => c.id === autoCard) || { id: autoCard, name: autoCard }) : null;
+    fillCardSelect(audioInput, 'capture', msg.input || 'auto', autoName ? `Auto (${autoName})` : 'Auto');
+    if (audioInputState) {
+        const chosenHere = audioCards.some(c => `card:${c.id}` === msg.input && c.capture);
+        audioInputState.textContent = state === 'live' ? ''
+            : state === 'no-device' ? (msg.input === 'auto' ? 'no interface' : chosenHere ? 'cannot record' : 'not connected')
+            : state === 'waiting' ? 'starting…' : '';
+        audioInputState.title = state === 'live' ? '' : error || '';
+    }
+    showAudioOutput();
+}
+function showAudioOutput() {
+    fillCardSelect(audioOutput, 'playback', audioOutputChoice, 'Auto (headphone jack)');
+    if (audioOutputState) audioOutputState.textContent = audioOutputChoice === 'auto' || audioOutputPresent ? '' : 'not connected: the jack plays';
+}
+
 // The noise filter of the Pi's audio input: one central setting, chosen here (the listen page has no controls).
 const audioFilter = document.getElementById('audio-filter');
 audioFilter?.addEventListener('change', () => {
     if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'audio-filter', level: audioFilter.value }));
 });
 function showAudioMonitor(state) {
+    if (audioOutput) {
+        audioOutput.disabled = state.audioOutAvailable === false;
+        if (state.metronomeOutput && (state.metronomeOutput !== audioOutputChoice || state.metronomeOutputPresent !== audioOutputPresent)) {
+            audioOutputChoice = state.metronomeOutput;
+            audioOutputPresent = state.metronomeOutputPresent !== false;
+            showAudioOutput();
+        }
+    }
     if (!monitorButton) return;
     if (gainControl) {
         gainControl.hidden = state.audioOutAvailable === false;
@@ -268,6 +332,7 @@ function handleMessage(msg) {
     if (msg.type === 'daw_state' && msg.payload) restoreClipEvents(msg.payload);
     if (msg.type === 'time-sync') return handleTimeSync(msg);
     if (msg.type === 'audio-filter' && audioFilter) audioFilter.value = msg.level;
+    if (msg.type === 'audio-devices') showAudioDevices(msg);
     if (msg.type === 'audio-quality' && audioQuality) audioQuality.value = msg.quality;
     if (msg.type === 'audio-packing' && audioPacking) audioPacking.value = msg.packing;
     if (msg.type === 'daw_state' && msg.payload) showAudioMonitor(msg.payload);
