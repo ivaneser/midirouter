@@ -600,6 +600,9 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .on-device { border-color: #8dbd6b; background: #314b29; color: #d8f4be; }
 .btn-on-device { cursor: pointer; }
 .btn-on-device.changed { border-color: #d9a441; color: #f3d7a0; }
+.btn-icon[data-tip] { position: relative; }
+.btn-icon[data-tip]::after { content: attr(data-tip); position: absolute; left: 0; bottom: calc(100% + 4px); z-index: 20; white-space: nowrap; padding: 3px 6px; border-radius: 4px; border: 1px solid #36434e; background: #0f151b; color: #dfe7ee; font-size: .6875rem; line-height: 1.2; pointer-events: none; opacity: 0; transition: opacity .08s ease .15s; }
+.btn-icon[data-tip]:hover::after, .btn-icon[data-tip]:focus-visible::after { opacity: 1; }
 .btn-on-device.on { border-color: #8dbd6b; color: #d8f4be; }
 .btn-on-device:disabled { opacity: .6; cursor: default; }
 .btn-on-device.btn-icon { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 32px; padding: 4px 6px; }

@@ -971,9 +971,11 @@ export class DAWUI {
         };
         // An arrow out of a tray (export) or into it (import); the words are its tooltip and its accessible name.
         const ARROWS = { export: 'M12 15V4M7 9l5-5 5 5', import: 'M12 4v11M7 10l5 5 5-5' };
+        // Its tooltip is drawn by the page (data-tip), at once: the browser's own (title) waits about a second.
         const iconButton = (kind, label, title, className, onClick, caption) => {
-            const b = button('', title, `${className} btn-icon`, onClick);
+            const b = button('', '', `${className} btn-icon`, onClick);
             b.setAttribute('aria-label', label);
+            b.dataset.tip = title;
             b.innerHTML = `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${ARROWS[kind]}"/><path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>`;
             if (caption) b.append(Object.assign(document.createElement('span'), { textContent: caption }));
             return b;
