@@ -747,11 +747,8 @@ export class DAWUI {
             channelSelect.addEventListener('change', () => {
                 this._send({ type: 'daw-set-track-channel', trackIdx: t, channel: channelSelect.value ? Number(channelSelect.value) : null });
             });
-            // "Track N" and its channel stay on one line; the buttons right of them (export to the sequencer on this
-            // channel, import from it, remove the track) go to the next line when the track is too narrow.
-            const title = document.createElement('div');
-            title.className = 'session-track-title';
-            title.append(label, channelSelect);
+            // "Track N" with the cross that removes the track at the right; the channel and the buttons (export to the
+            // sequencer on this channel, import from it) beside them or on lines of their own, as the width allows (style.css).
             const tools = document.createElement('div');
             tools.className = 'track-device-row';
             const deviceRow = this._deviceSequencerRow(ch, t);
@@ -766,8 +763,7 @@ export class DAWUI {
                 if (clips && !confirm(`Remove track ${t + 1} with its ${clips === 1 ? 'clip' : `${clips} clips`}?`)) return;
                 this._send({ type: 'daw-remove-track', trackIdx: t });
             });
-            tools.append(removeTrack);
-            head.append(title, tools);
+            head.append(label, channelSelect, tools, removeTrack);
             block.appendChild(head);
 
             // Song order (shown under the + and Song buttons): 1 > 3x2 > 2, the playing step lit, and a long press on the Song button forgets it.
