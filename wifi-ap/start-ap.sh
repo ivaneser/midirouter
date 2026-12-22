@@ -107,6 +107,8 @@ iptables -t filter -N MIDIRouter 2>/dev/null || true
 # no matter which URL or port a client tries — and always serve the UI.
 # Except the listen-only page on port 80 (http://10.0.0.1/), which is served as it is.
 iptables -t nat -A MIDIRouter -p tcp -d 10.0.0.1 --dport 80 -j RETURN 2>/dev/null || true
+# SSH to the Pi itself stays SSH: without this line the redirect below hands it to the web server.
+iptables -t nat -A MIDIRouter -p tcp -d 10.0.0.1 --dport 22 -j RETURN 2>/dev/null || true
 iptables -t nat -A MIDIRouter -p tcp -j REDIRECT --to-port ${WEB_PORT} 2>/dev/null || true
 
 # Apply the captive portal redirect to traffic from AP clients

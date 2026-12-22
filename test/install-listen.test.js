@@ -38,4 +38,6 @@ test('the hotspot leaves 10.0.0.1:80 to the listen page before it redirects ever
     const keep = text.indexOf('-d 10.0.0.1 --dport 80 -j RETURN');
     const redirect = text.indexOf('-j REDIRECT --to-port ${WEB_PORT}');
     assert.ok(keep > 0 && redirect > keep, 'the RETURN rule comes before the REDIRECT rule');
+    const ssh = text.indexOf('-d 10.0.0.1 --dport 22 -j RETURN');
+    assert.ok(ssh > 0 && redirect > ssh, 'SSH over the hotspot reaches the Pi');
 });
