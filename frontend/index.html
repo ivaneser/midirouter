@@ -185,14 +185,14 @@
                         <select id="audio-input" aria-label="Sound card the audio is recorded from"><option value="auto">Auto</option></select>
                         <span id="audio-input-state" class="audio-device-state" role="status"></span>
                     </label>
-                    <label class="audio-filter" title="The sound card that plays the metronome clicks and Pi out. Auto is a DAC board on the Pi when one is fitted, else the headphone jack. A card that is not connected is waited for; Auto plays meanwhile.">
+                    <label class="audio-filter" title="The sound card that plays Pi out. The metronome always plays on the Pi's own headphone jack. Auto is a DAC board on the Pi when one is fitted, else the headphone jack. A card that is not connected is waited for; Auto plays meanwhile.">
                         <span>Output</span>
-                        <select id="audio-output" aria-label="Sound card for the metronome and Pi out"><option value="auto">Auto</option></select>
+                        <select id="audio-output" aria-label="Sound card for Pi out"><option value="auto">Auto</option></select>
                         <span id="audio-output-state" class="audio-device-state" role="status"></span>
                     </label>
                     <button id="btn-listen" class="btn btn-listen" aria-pressed="false" title="Hear the audio interface live">🔊 Listen</button>
                     <span class="monitor-group">
-                        <button id="btn-monitor" class="btn" aria-pressed="false" hidden title="Also play the live audio input on the Pi's headphone output, together with the metronome (a microphone near the speakers will howl)">🔈 Pi out</button>
+                        <button id="btn-monitor" class="btn" aria-pressed="false" hidden title="Play the live audio input on the chosen Output of the Pi (a microphone near the speakers will howl)">🔈 Pi out</button>
                         <label id="monitor-gain-control" class="monitor-gain-control" hidden title="Pi out volume: drag up or down, double-click to reset. 0 dB plays the input exactly as it is; more boosts a quiet input.">
                             <span id="monitor-gain-dial" class="midi-knob"><span class="midi-knob-face" aria-hidden="true"></span><input id="monitor-gain" class="midi-knob-input" aria-label="Pi out volume" type="range" min="0" max="100" step="1" value="50"></span>
                             <output id="monitor-gain-value" class="midi-knob-value" for="monitor-gain">0 dB</output>
@@ -313,7 +313,7 @@
 
                 <h4>🔊 Audio</h4>
                 <ul>
-                    <li><strong>Listen</strong> — hear the audio interface live in this browser. <strong>Pi out</strong> — also play it on the Pi's headphone jack, together with the metronome; the knob sets its volume (0 dB plays it exactly as it is). A microphone near the speakers will howl.</li>
+                    <li><strong>Listen</strong> — hear the audio interface live in this browser. <strong>Pi out</strong> — play it on the Pi's chosen Output; the knob sets its volume (0 dB plays it exactly as it is). A microphone near the speakers will howl.</li>
                     <li><strong>Noise</strong> — a noise filter on the Pi's audio input, shared by everyone who listens (the listen page, the headphone jack and this page). It learns the steady hiss and takes it out, also while music plays, and mutes what is left in the pauses. <em>Light</em> takes about 6–8 dB off the hiss; <em>Strong</em> about 10–14 dB (a very steady, noise-like sound that lasts more than about 20 seconds can be dulled); <em>Off</em> plays the audio as it arrives. Held notes and chords are left alone.</li>
                     <li><strong>Stream and Buffer</strong> — <em>Stream</em> is how the Pi sends the audio to every listener: Opus is encoded once on the Pi and shared, so it needs a fraction of the Wi-Fi traffic of the raw stream (96 kbit/s instead of about 1500). Pick a lower bitrate for a weak connection. <em>Buffer</em> is the delay this browser keeps against Wi-Fi hiccups; Auto adapts to the connection (the listen page always uses Auto).</li>
                     <li><strong>Listen page</strong> — open <code>http://&lt;pi-address&gt;/</code> on any phone or computer: one big play button with the voice level and a visualization around it. It has no controls; the filter is set here.</li>

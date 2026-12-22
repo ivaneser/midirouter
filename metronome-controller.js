@@ -2,15 +2,16 @@
  * MetronomeController — spawns and controls the Python audio metronome
  * (metronome.py) via stdin/stdout IPC.
  *
- * The Python metronome plays actual audio clicks through `aplay -M` to the
- * 3.5mm headphone jack. This controller sends start/stop/bpm commands to it.
+ * The Python metronome plays actual audio clicks through `aplay -M`. This controller sends
+ * start/stop/bpm commands to it. The router runs two of them (createAudioOutputs): one for the
+ * clicks, on the Pi's 3.5 mm headphone jack, and one for Pi out, on the output chosen on the page.
  */
 
 import { spawn, execSync } from 'child_process';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import fs from 'fs';
-import { listAudioCards, playbackDeviceFor, isCardChoice, isDacCard } from './audio-devices.js';
+import { listAudioCards, playbackDeviceFor, isCardChoice, isDacCard, isJackCard } from './audio-devices.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -51,8 +52,24 @@ export function resolveOutputDevice(choice, text) {
     return null;
 }
 
+const CLICK_BUFFER_FRAMES = 4096;   // the clicks are planned ahead: no need for a short buffer
+
+/**
+ * { clicks, output }: the clicks always play on the Pi's own headphone jack, Pi out on the output chosen on the page.
+ * Without a jack, or with a device given (MIDIR_METRONOME_DEVICE), both are one process: a card may take only one.
+ */
+export function createAudioOutputs({ cards = listAudioCards(), device = process.env.MIDIR_METRONOME_DEVICE, Controller = MetronomeController } = {}) {
+    const output = new Controller();
+    const jack = device ? null : cards.find(c => isJackCard(c) && c.playback.length);
+    if (!jack) return { clicks: output, output };
+    return { clicks: new Controller({ device: playbackDeviceFor(`card:${jack.id}`, [jack]), bufferFrames: CLICK_BUFFER_FRAMES }), output };
+}
+
 export class MetronomeController {
+    static pids = new Set();   // the processes of this router: not orphans
+
     constructor(options = {}) {
+        this.bufferFrames = options.bufferFrames || null;
         this.bpm = options.bpm || 120;
         this.beats = options.beats || 4;
         // Click level: quiet next to the live audio that can play with it (MIDIR_METRONOME_VOLUME overrides).
@@ -87,7 +104,7 @@ export class MetronomeController {
             const out = execSync('pgrep -f "metronome\.py" || true', { encoding: 'utf8' }).trim().split('\n').filter(Boolean);
             for (const pid of out) {
                 const p = parseInt(pid, 10);
-                if (p && p !== process.pid) {
+                if (p && p !== process.pid && !MetronomeController.pids.has(p)) {
                     try { process.kill(p, 'SIGTERM'); } catch (_) {}
                 }
             }
@@ -118,7 +135,7 @@ export class MetronomeController {
     }
 
     /**
-     * Choose where the clicks (and Pi out) play: 'auto', any card as 'card:<id>', or the older 'jack', 'usb', 'hdmi'.
+     * Choose where this process plays: 'auto', any card as 'card:<id>', or the older 'jack', 'usb', 'hdmi'.
      * A card that is not connected is kept as the choice and the default output plays until it is plugged in
      * (refreshOutput). A running process is restarted on the new device (and resumes if it was playing).
      * Returns false for an unknown choice, or an older choice whose output is not present.
@@ -213,12 +230,16 @@ export class MetronomeController {
                 '-v', String(this.volume)
             ];
             if (this.device) args.push('-d', this.device);
+            if (this.bufferFrames) args.push('--buffer', String(this.bufferFrames));
             this._process = spawn(this.pythonPath, args, {
                 stdio: ['pipe', 'pipe', 'pipe'],
                 env: { ...process.env, PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin' }
             });
 
             this._pid = this._process.pid;
+            const pid = this._pid;
+            if (pid) MetronomeController.pids.add(pid);
+            this._process.once('close', () => MetronomeController.pids.delete(pid));
             console.log(`[METRONOME] Started Python metronome (PID: ${this._pid})`);
             if (this._clickOffsetMs != null) {
                 this._process.stdin.write(`offset ${this._clickOffsetMs}\n`);
@@ -401,8 +422,7 @@ export class MetronomeController {
     }
 
     /**
-     * Mix the router's live audio input into this process's output (the Pi's headphone jack) next to
-     * the clicks. Remembered, so a restarted process picks it up again.
+     * Play the router's live audio input on this process's output (mixed with the clicks, if it plays them). Remembered, so a restarted process picks it up again.
      * @param {boolean} on
      */
     setMonitor(on) {

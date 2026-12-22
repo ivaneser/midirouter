@@ -57,7 +57,7 @@ met._monitor_primed = True
 chunk = array('i'); chunk.frombytes(met._next_chunk())
 print(json.dumps({"n": len(chunk), "first": chunk[0], "last": chunk[-1]}))
 `);
-    assert.equal(out.n, 1024, '512 stereo frames');
+    assert.equal(out.n, 256, '128 stereo frames');
     assert.equal(out.first, 1000);
     assert.equal(out.last, 1000);
 });
@@ -105,7 +105,7 @@ test('the clicks still work with monitoring off, and monitoring keeps the stream
 a = met._next_chunk()
 met.set_monitor(True); met._monitor_stop.set()
 met.stop()   # the metronome stops, monitoring does not
-print(json.dumps({"silent_when_off": a == bytes(4096), "monitor_after_stop": met._monitor, "status": met.status()["monitor"]}))
+print(json.dumps({"silent_when_off": a == bytes(1024), "monitor_after_stop": met._monitor, "status": met.status()["monitor"]}))
 `);
     assert.equal(out.silent_when_off, true);
     assert.equal(out.monitor_after_stop, true);
@@ -198,18 +198,46 @@ met._playing = True; met._last_write_done = time.monotonic(); met._emit_click(Fa
 c = array('i'); c.frombytes(met._next_chunk())
 print(json.dumps({"n": len(c), "same": all(c[i] == c[i + 1] for i in range(0, len(c), 2)), "heard": max(abs(x) for x in c) > 1000 << 16}))
 `);
-    assert.equal(out.n, 1024);
+    assert.equal(out.n, 256);
     assert.equal(out.same, true);
     assert.equal(out.heard, true);
 });
 
-test('the output stream is stereo and keeps the old buffering time, so click calibration still holds', { skip: !python }, () => {
+test('the output holds little sound, and a click is still heard when the calibration expects it', { skip: !python }, () => {
     const out = py(`
-print(json.dumps({"channels": m.OUT_CHANNELS, "pipe_frames": m.PIPE_BYTES // m.FRAME_BYTES, "latency": m.CLICK_LATENCY_MS}))
+leads = []
+met._emit_in = lambda accent, lead: leads.append(lead * 1000)
+met.click_now(True)
+met._buffer_frames = 4096; met.click_now(True)
+print(json.dumps({"channels": m.OUT_CHANNELS, "click": m.CLICK_LATENCY_MS, "leads": leads, "latency": [1536 / 44.1, 4608 / 44.1]}))
 `);
     assert.equal(out.channels, 2);
-    assert.equal(out.pipe_frames, 2048, 'the same 2048 frames of backlog as in mono');
-    assert.ok(Math.abs(out.latency - (4096 + 2048) * 1000 / 44100) < 0.01, `latency ${out.latency}`);
+    assert.ok(Math.abs(out.click - 139.32) < 0.01);
+    out.leads.forEach((lead, i) => assert.ok(Math.abs(lead + out.latency[i] - out.click) < 0.01, `${lead}`));
+});
+
+test('underruns make the output buffer longer, step by step up to a limit', { skip: !python }, () => {
+    const out = py(`
+import io
+sizes = []
+for _ in range(4):
+    met._watch_underruns(io.BytesIO(b"Playing raw data\\nunderrun!!! (at least 1.2 ms long)\\n" * 3)); sizes.append(met._buffer_frames)
+print(json.dumps({"sizes": sizes, "n": met.underruns}))
+`);
+    assert.deepEqual(out.sizes, [2048, 4096, 4096, 4096]);
+});
+
+test('read directly the cushion starts small, grows when it ran dry, and a stall does not leave a delay', { skip: !python }, () => {
+    const out = py(`
+met._monitor = True; met._set_cushion(m.DIRECT_CUSHION_MS)
+met._monitor_push(${tone(700)}); met._monitor_pull(128); primed = met._monitor_primed
+met._monitor_pull(4000); grown = met._cushion_ms
+met._monitor_push(${tone(44100)})
+print(json.dumps({"primed": primed, "grown": grown, "left": len(met._monitor_buf) / 8 / 44.1}))
+`);
+    assert.equal(out.primed, true);
+    assert.equal(out.grown, 20);
+    assert.ok(Math.abs(out.left - 20) < 0.1, `${out.left} ms`);
 });
 
 test('at gain 1 the card\'s own 24 bits reach the output bit for bit', { skip: !python }, () => {
@@ -219,7 +247,7 @@ random.seed(1)
 data = array('i', [random.randrange(-1 << 23, 1 << 23) << 8 for _ in range(2 * 4096)]).tobytes()
 met._monitor = True
 met._monitor_push(data)
-print(json.dumps({"same": b"".join(met._next_chunk() for _ in range(8)) == data, "slips": met.slips}))
+print(json.dumps({"same": b"".join(met._next_chunk() for _ in range(32)) == data, "slips": met.slips}))
 `);
     assert.deepEqual(out, { same: true, slips: 0 });
 });
@@ -239,37 +267,37 @@ print(json.dumps({"rate": met.rate, "ratio": len(met._normal_click) / before, "l
 `);
     assert.equal(out.rate, 48000);
     assert.ok(Math.abs(out.ratio - 48000 / 44100) < 0.001);
-    assert.ok(Math.abs(out.latency - 6144 / 48) < 0.01);
+    assert.ok(Math.abs(out.latency - 1536 / 48) < 0.01);
 });
 
-// An input clock that is off by `ppm`, arriving in bursts of 1024 frames; a 5 kHz tone, five minutes.
+// An input clock that is off by `ppm`, arriving in bursts of 256 frames; five minutes. And the error of a 5 kHz tone.
 test('clocks that differ are followed without a gap, a skip or an audible error', { skip: !python }, () => {
     const out = py(`
 import math
 m.print = lambda *a, **k: None
 def run(ppm, seconds=300):
-    met = m.Metronome(120, alsa_device='null'); met._monitor = True
-    burst = bytes(1024 * 8); got = 0.0; fills = []; dry = 0; started = False
-    for n in range(int(seconds * 44100 / 512)):
-        got += 512 * (1 + ppm / 1e6)
-        while got >= 1024: got -= 1024; met._monitor_push(burst)
-        met._monitor_pull(512)
+    met = m.Metronome(120, alsa_device='null'); met._monitor = True; met._set_cushion(m.DIRECT_CUSHION_MS)
+    burst = bytes(256 * 8); got = 0.0; fills = []; dry = 0; started = False
+    for n in range(int(seconds * 44100 / 128)):
+        got += 128 * (1 + ppm / 1e6)
+        while got >= 256: got -= 256; met._monitor_push(burst)
+        met._monitor_pull(128)
         if started and not met._monitor_primed: dry += 1
         started = started or met._monitor_primed
-        if n * 512 > 44100 * 60: fills.append(met._cushion * 1000 / 44100)
+        if n * 128 > 44100 * 60: fills.append(met._cushion * 1000 / 44100)
     return {"dry": dry, "min": min(fills), "max": max(fills), "slips": met.slips}
 tone = lambda n: round(0.5 * m.FULL_SCALE * math.sin(2 * math.pi * 5000 * n / 44100))
 past = m.TAPS // 2 - 1
 def error(used):
     data = array('i', [tone(n) for n in range(-past, used + m.TAPS // 2) for _ in (0, 1)]).tobytes()
-    a = array('i'); a.frombytes(met._play_as(512, used, data))
-    e = sum((a[2 * i] - 0.5 * m.FULL_SCALE * math.sin(2 * math.pi * 5000 * i * used / 512 / 44100)) ** 2 for i in range(512))
-    return 10 * math.log10(e / 512 / (0.5 * m.FULL_SCALE) ** 2 * 2)
-print(json.dumps({"runs": [run(p) for p in (-150, 0, 150)], "db": [error(511), error(513)]}))
+    a = array('i'); a.frombytes(met._play_as(128, used, data))
+    e = sum((a[2 * i] - 0.5 * m.FULL_SCALE * math.sin(2 * math.pi * 5000 * i * used / 128 / 44100)) ** 2 for i in range(128))
+    return 10 * math.log10(e / 128 / (0.5 * m.FULL_SCALE) ** 2 * 2)
+print(json.dumps({"runs": [run(p) for p in (-150, 0, 150)], "db": [error(127), error(129)]}))
 `);
     for (const r of out.runs) {
         assert.equal(r.dry, 0);
-        assert.ok(r.min > 30 && r.max < 90, JSON.stringify(r));
+        assert.ok(r.min > 8 && r.max < 30, JSON.stringify(r));
     }
     assert.ok(out.runs[1].slips < 80, `hardly any with equal clocks: ${out.runs[1].slips}`);
     assert.ok(out.db.every(db => db < -70), `error ${out.db} dB`);

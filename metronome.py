@@ -53,13 +53,15 @@ VOLUME      = 0.3        # click level (peak, 1.0 = full scale): quiet next to t
 # until one is full, so a stream that only receives clicks sits on them and
 # then plays them in bursts. A continuous feed avoids that.
 OUT_CHANNELS  = 2                         # stereo output: the clicks play on both sides, the live audio keeps its sides
-PERIOD_FRAMES = 512                       # aplay period (frames)
-BUFFER_FRAMES = 4096                      # ~93 ms ALSA buffer (constant latency)
-CHUNK_FRAMES  = 512                       # feeder write size (~11.6 ms)
+PERIOD_FRAMES = 128                       # aplay period (frames)
+BUFFER_FRAMES = 1024                      # ALSA buffer, 23 ms: the live input is heard with little delay
+MAX_BUFFER_FRAMES = 4096                  # it is doubled up to this when the Pi is too busy for the short one
+MAX_UNDERRUNS = 3                         # within a minute: then it is doubled
+CHUNK_FRAMES  = 128                       # feeder write size (~2.9 ms)
 SAMPLE_BYTES  = 4                         # S32_LE: holds the 24 bits of an audio interface as they are
 FRAME_BYTES   = OUT_CHANNELS * SAMPLE_BYTES
 FULL_SCALE    = 0x7FFFFFFF
-PIPE_BYTES    = 2048 * FRAME_BYTES        # small pipe => writes block at real time (2048 stereo frames)
+PIPE_BYTES    = 512 * FRAME_BYTES         # small pipe => writes block at real time (one page, the smallest there is)
 F_SETPIPE_SZ  = 1031                    # Linux fcntl constant
 MAX_ACTIVE_CLICKS = 8
 # Monitoring: the live audio input is mixed into the output. It is read straight from the sound card, at the card's
@@ -71,24 +73,27 @@ MAX_ACTIVE_CLICKS = 8
 # Only after a stall, with more than MONITOR_MAX_MS piled up, is the oldest audio dropped.
 MONITOR_URL = os.environ.get("MIDIR_AUDIO_URL", "http://127.0.0.1:3000/audio/live")
 STATUS_URL = MONITOR_URL.split("?")[0].rsplit("/", 1)[0] + "/status"
+# The cushion of the router's stream, which comes in bursts of 43 ms, and of the card read directly (bursts of 6 ms).
+# That one starts small and grows by a step whenever it ran dry.
 MONITOR_PRIME_MS = 60
 MONITOR_MAX_MS = 250
 MONITOR_KEEP_MS = 100
-MAX_SLIP = 0.15
-SLIP_GAIN = 0.00025       # frames of correction per chunk for each frame the cushion is off
-CUSHION_SMOOTHING = 1 / 256   # audio arrives in bursts: the size of the cushion is averaged over about 3 s
-SETTLE_CHUNKS = 1024      # about 12 s
+DIRECT_CUSHION_MS = 15
+DIRECT_STEP_MS = 5
+DIRECT_ROOM_MS = 40       # more than the cushion and this: the oldest audio is dropped, down to the cushion
+MAX_SLIP = 0.0375
+SLIP_GAIN = 0.00006       # frames of correction per chunk for each frame the cushion is off
+CUSHION_SMOOTHING = 1 / 1024   # audio arrives in bursts: the size of the cushion is averaged over about 3 s
+SETTLE_CHUNKS = 4096      # about 12 s
 TAPS = 16                 # of the interpolation in a chunk that is made shorter or longer
 DIRECT_RETRY_S = 30       # after the card could not be read directly
 # The live input plays exactly as it arrives (gain 1). The UI knob can boost a quiet input; only then a soft
 # knee keeps it from clipping: linear up to MONITOR_KNEE of full scale, smoothly rounded above it.
 MONITOR_GAIN = 1.0
 MONITOR_KNEE = 0.6
-# Time from writing a click into the stream to hearing it: the ALSA buffer plus the
-# pipe backlog. Estimated from the sizes above; tune with MIDIR_CLICK_LATENCY_MS.
-CLICK_LATENCY_MS = float(os.environ.get(
-    "MIDIR_CLICK_LATENCY_MS",
-    (BUFFER_FRAMES + PIPE_BYTES // FRAME_BYTES) * 1000.0 / SAMPLE_RATE))
+# When a click asked for "now" is heard: the calibration is made for this time, so it stays the same however short the
+# buffers are (the click waits for the rest of it). Tune with MIDIR_CLICK_LATENCY_MS.
+CLICK_LATENCY_MS = float(os.environ.get("MIDIR_CLICK_LATENCY_MS", 6144 * 1000.0 / 44100))
 # Tuned by ear from the UI: negative = click earlier, positive = later.
 CLICK_OFFSET_MS = 0.0
 
@@ -144,6 +149,12 @@ class Metronome:
     _cushion = 0.0        # averaged size of the cushion, in frames
     _slip = 0.0           # correction that is due, in frames
     slips = 0
+    underruns = 0
+    _buffer_frames = BUFFER_FRAMES
+    _cushion_ms = MONITOR_PRIME_MS
+    _limit_ms = MONITOR_MAX_MS
+    _keep_ms = MONITOR_KEEP_MS
+    _direct = False
     _pulls = 0            # chunks since the cushion was built up
     _target = 0.0
     _source = None        # ("direct", device, rate, channels) or ("stream",)
@@ -209,16 +220,34 @@ class Metronome:
                "-f", "S32_LE",
                "-c", str(OUT_CHANNELS),
                "-t", "raw",
-               f"--period-size={PERIOD_FRAMES}",
-               f"--buffer-size={BUFFER_FRAMES}"]
+               f"--period-size={PERIOD_FRAMES * self._buffer_frames // BUFFER_FRAMES}",
+               f"--buffer-size={self._buffer_frames}"]
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE,
                                 stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL)
+                                stderr=subprocess.PIPE, env={**os.environ, "LC_ALL": "C"})
+        threading.Thread(target=self._watch_underruns, args=(proc.stderr,), daemon=True).start()
         try:
             fcntl.fcntl(proc.stdin.fileno(), F_SETPIPE_SZ, PIPE_BYTES)
         except OSError:
             pass
         return proc
+
+    def _watch_underruns(self, messages):
+        """aplay tells of every underrun (a gap in the sound): after a few the buffer is made longer."""
+        recent = []
+        for line in messages:
+            if b"underrun" not in line:
+                continue
+            self.underruns += 1
+            now = time.monotonic()
+            recent = [t for t in recent if now - t < 60] + [now]
+            if len(recent) >= MAX_UNDERRUNS and self._buffer_frames < MAX_BUFFER_FRAMES:
+                self._buffer_frames *= 2   # the feeder reopens the stream
+                print(f"[metronome] Output buffer -> {self._buffer_frames} frames", flush=True)
+                break
+        for _ in messages:   # read on, so that aplay never waits for us
+            pass
+        messages.close()
 
     def _next_chunk(self) -> bytes:
         """Silence plus any clicks that are due, for the next CHUNK_FRAMES.
@@ -261,7 +290,7 @@ class Metronome:
         """Keeps aplay fed while playing. Blocking writes pace it to real time."""
         print("[metronome] Audio feeder started", flush=True)
         proc = None
-        proc_rate = None
+        opened = None   # the rate and the buffer of the stream
         while self._running:
             with self._lock:
                 playing = self._playing or self._monitor
@@ -276,12 +305,12 @@ class Metronome:
                 self._wake.wait(0.2)
                 self._wake.clear()
                 continue
-            if proc is not None and proc_rate != self.rate:   # the input has another rate
+            if proc is not None and opened != (self.rate, self._buffer_frames):
                 self._close_proc(proc)
                 proc = None
             if proc is None or proc.poll() is not None:
                 try:
-                    proc_rate = self.rate
+                    opened = (self.rate, self._buffer_frames)
                     proc = self._open_stream()
                 except FileNotFoundError:
                     print("[metronome] Error: 'aplay' not found. Install alsa-utils.",
@@ -318,8 +347,8 @@ class Metronome:
             proc.terminate()
 
     def _latency_ms(self) -> float:
-        # The buffers hold a fixed number of frames, so their time depends on the rate.
-        return CLICK_LATENCY_MS if "MIDIR_CLICK_LATENCY_MS" in os.environ else CLICK_LATENCY_MS * SAMPLE_RATE / self.rate
+        # Time from writing into the stream to hearing it: the ALSA buffer plus the pipe.
+        return (self._buffer_frames + PIPE_BYTES // FRAME_BYTES) * 1000.0 / self.rate
 
     def _set_rate(self, rate: int):
         """Run the output at `rate`, the rate of the input: the feeder reopens its stream."""
@@ -339,7 +368,13 @@ class Metronome:
         The router predicts the next beat from the external MIDI clock and asks for
         the click ahead of time; the latency here makes it sound on that beat.
         """
-        lead_s = (delay_ms - self._latency_ms() - CLICK_OFFSET_MS) / 1000.0
+        self._emit_in(is_accent, (delay_ms - self._latency_ms() - CLICK_OFFSET_MS) / 1000.0)
+
+    def click_now(self, is_accent: bool):
+        """One click, heard CLICK_LATENCY_MS from now whatever the buffers are."""
+        self._emit_in(is_accent, (CLICK_LATENCY_MS - self._latency_ms()) / 1000.0)
+
+    def _emit_in(self, is_accent: bool, lead_s: float):
         if lead_s <= 0.0:
             self._emit_click(is_accent)
             return
@@ -400,9 +435,9 @@ class Metronome:
             data = stereo.tobytes()
         with self._monitor_lock:
             self._monitor_buf += data
-            limit = int(self.rate * MONITOR_MAX_MS / 1000) * FRAME_BYTES
+            limit = int(self.rate * self._limit_ms / 1000) * FRAME_BYTES
             if len(self._monitor_buf) > limit:
-                keep = int(self.rate * MONITOR_KEEP_MS / 1000) * FRAME_BYTES
+                keep = int(self.rate * self._keep_ms / 1000) * FRAME_BYTES
                 del self._monitor_buf[:len(self._monitor_buf) - keep]
                 self._cushion = keep / FRAME_BYTES
                 print("[metronome] MONITOR: fell behind, skipped ahead", flush=True)
@@ -411,7 +446,7 @@ class Metronome:
         """The next `frames` stereo frames of monitored audio, padded with silence when it ran short."""
         need = frames * FRAME_BYTES
         with self._monitor_lock:
-            target = int(self.rate * MONITOR_PRIME_MS / 1000)
+            target = int(self.rate * self._cushion_ms / 1000)
             buffered = len(self._monitor_buf) // FRAME_BYTES
             if not self._monitor_primed:
                 if buffered < target:
@@ -440,6 +475,8 @@ class Metronome:
             del self._monitor_buf[:used]
             if len(chunk) < need:
                 self._monitor_primed = False   # ran dry: build the cushion up again
+                if self._direct and self._cushion_ms < MONITOR_PRIME_MS:
+                    self._set_cushion(self._cushion_ms + DIRECT_STEP_MS)
                 self._monitor_past = bytes(len(past))
                 chunk += bytes(need - len(chunk))
             return chunk
@@ -492,6 +529,13 @@ class Metronome:
             return ("direct", str(direct["device"]), int(direct["rate"]), direct["channels"])
         return ("stream",)
 
+    def _set_cushion(self, direct_ms=None):
+        """The cushion of the card read directly, or (None) that of the router's stream."""
+        self._direct = direct_ms is not None
+        self._cushion_ms = direct_ms if self._direct else MONITOR_PRIME_MS
+        self._limit_ms = direct_ms + DIRECT_ROOM_MS if self._direct else MONITOR_MAX_MS
+        self._keep_ms = direct_ms if self._direct else MONITOR_KEEP_MS
+
     def _following(self, source) -> bool:
         return self._monitor and not self._monitor_stop.is_set() and self._source == source
 
@@ -523,7 +567,7 @@ class Metronome:
         """Play the sound card's own audio until something changes. False: nothing came from it."""
         _, device, rate, channels = source
         proc = subprocess.Popen(["arecord", "-q", "-t", "raw", "-f", "S32_LE", "-r", str(rate), "-c", str(channels), "-D", device,
-                                 "--period-size=512", "--buffer-size=8192"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                                 "--period-size=256", "--buffer-size=8192"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         heard = False
         try:
             frame_bytes = SAMPLE_BYTES * channels
@@ -537,6 +581,7 @@ class Metronome:
                 if not heard:
                     heard = True
                     self._set_rate(rate)
+                    self._set_cushion(DIRECT_CUSHION_MS)
                     print(f"[metronome] MONITOR: direct from the sound card, {rate} Hz", flush=True)
                 data = pending + data
                 usable = len(data) - len(data) % frame_bytes   # whole frames only
@@ -562,6 +607,7 @@ class Metronome:
                 self._monitor_stop.wait(5)
                 return
             self._set_rate(rate)
+            self._set_cushion()
             frame_bytes = 2 * channels
             pending = b""
             while self._following(source):
@@ -643,6 +689,8 @@ class Metronome:
                 "source": self._source[0] if self._source else None,
                 "cushion_ms": round(self._cushion * 1000 / self.rate, 1),
                 "slips": self.slips,
+                "underruns": self.underruns,
+                "delay_ms": round(self._cushion * 1000 / self.rate + self._latency_ms(), 1),
             }
 
     def _emit_click(self, is_accent: bool):
@@ -692,7 +740,7 @@ def read_commands(metronome: Metronome):
                 # Determine accent from beat index -- default to normal (beat 1).
                 # The controller sends the is_accent flag as an optional arg.
                 is_accent = len(parts) >= 2 and parts[1].lower() in ('1', 'true', 'yes')
-                metronome._emit_click(is_accent)
+                metronome.click_now(is_accent)
             elif cmd == "monitor" and len(parts) >= 2:
                 metronome.set_monitor(parts[1].lower() in ('1', 'true', 'on', 'yes'))
             elif cmd == "volume" and len(parts) >= 2:
@@ -747,11 +795,14 @@ def main():
     parser.add_argument("-a", "--accent", type=int, default=1, help="Accent beat")
     parser.add_argument("-v", "--volume", type=float, default=VOLUME, help="Volume 0.0-1.0")
     parser.add_argument("-d", "--device", type=str, default=None, help="ALSA device")
+    parser.add_argument("--buffer", type=int, default=BUFFER_FRAMES, help="ALSA buffer in frames")
     args = parser.parse_args()
 
     metro = Metronome(bpm=args.bpm, beats_per_bar=args.beats,
                       accent_beat=args.accent, volume=args.volume,
                       alsa_device=args.device)
+
+    metro._buffer_frames = max(BUFFER_FRAMES, min(MAX_BUFFER_FRAMES, args.buffer))
 
     # Start audio feeder (idle until 'start' command)
     playback_thread = threading.Thread(target=metro._feed_loop, daemon=True)

@@ -15,7 +15,7 @@ import { EchoFilter } from './echo-filter.js';
 import { ControllerEngine, matches } from './controller-engine.js';
 import { ExternalMidiClock } from './external-midi-clock.js';
 import { ClockMaster, clockOutputsFor, stablePortKey } from './clock-master.js';
-import { MetronomeController } from './metronome-controller.js';
+import { createAudioOutputs } from './metronome-controller.js';
 import { isCardChoice, cardOfDevice } from './audio-devices.js';
 import { aconnectPortDisplayName, isInputSubscribed } from './alsa-subscriptions.js';
 import * as fs from 'fs';
@@ -92,9 +92,10 @@ class MIDIRouterWorker {
         // Explicit clock source selection — exactly one master at a time.
         this._clockMaster = new ClockMaster();
 
-        // Metronome clicks use the Raspberry Pi's local ALSA audio output,
-        // completely separate from MIDI note and MIDI clock routing.
-        this.metronomeCtrl = new MetronomeController();
+        // Metronome clicks use the Raspberry Pi's own headphone jack, completely separate from
+        // MIDI note and MIDI clock routing. Pi out (the live audio input) has the output chosen on
+        // the page; without a jack the two are one and the same.
+        ({ clicks: this.metronomeCtrl, output: this.outputCtrl } = createAudioOutputs());
         this._audioMetronomeAvailable = process.platform === 'linux' && !NO_HARDWARE
             && this.metronomeCtrl.isAvailable();
         if (this._audioMetronomeAvailable) {
@@ -102,6 +103,9 @@ class MIDIRouterWorker {
                 console.warn(`[METRONOME] Audio process unavailable: ${error.message}`);
                 this._audioMetronomeAvailable = false;
             });
+            if (this.outputCtrl !== this.metronomeCtrl) {
+                this.outputCtrl.start().catch((error) => console.warn(`[METRONOME] Pi out unavailable: ${error.message}`));
+            }
         }
         this.daw._onMetronomeStart = (bpm, beats) => {
             if (!this._audioMetronomeAvailable) return;
@@ -292,9 +296,9 @@ class MIDIRouterWorker {
             this._loadConfig();
             this._loadSettings();
             this.metronomeCtrl.setClickOffset(this.clickOffsetMs);
-            this.metronomeCtrl.setMonitorGain(this._audioMonitorGain);
+            this.outputCtrl.setMonitorGain(this._audioMonitorGain);
             if (this._metronomeOutput !== 'auto') {
-                this.metronomeCtrl.setOutput(this._metronomeOutput).then((ok) => {
+                this.outputCtrl.setOutput(this._metronomeOutput).then((ok) => {
                     if (!ok) console.warn(`[WORKER] Saved metronome output '${this._metronomeOutput}' not present; using auto`);
                     this._broadcastState();
                 });
@@ -2834,10 +2838,10 @@ class MIDIRouterWorker {
                 this._broadcastState();
                 break;
             }
-            // Where the metronome clicks go: the 3.5 mm jack, a USB audio card, or auto.
+            // Where Pi out plays: a sound card, or auto. (The metronome clicks have the headphone jack.)
             case 'daw_metronome_output': {
-                if (this._audioMetronomeAvailable && this.metronomeCtrl) {
-                    this.metronomeCtrl.setOutput(msg.output).then((ok) => {
+                if (this._audioMetronomeAvailable && this.outputCtrl) {
+                    this.outputCtrl.setOutput(msg.output).then((ok) => {
                         if (ok) {
                             this._metronomeOutput = msg.output;
                             this._saveSettings();
@@ -2849,25 +2853,25 @@ class MIDIRouterWorker {
                 }
                 break;
             }
-            // Live audio input mixed into the Pi's headphone output together with the metronome.
             case 'audio_cards_changed': {
                 // A card was plugged in or out: the chosen output plays again once it is back.
-                if (this._audioMetronomeAvailable && this.metronomeCtrl) {
-                    this.metronomeCtrl.refreshOutput().then(() => this._broadcastState(), () => {});
+                if (this._audioMetronomeAvailable && this.outputCtrl) {
+                    this.outputCtrl.refreshOutput().then(() => this._broadcastState(), () => {});
                 }
                 break;
             }
 
+            // Pi out: the live audio input on the chosen output.
             case 'daw_audio_monitor': {
                 this._audioMonitor = !!msg.on && this._audioMetronomeAvailable;
-                this.metronomeCtrl?.setMonitor(this._audioMonitor);
+                this.outputCtrl?.setMonitor(this._audioMonitor);
                 this._broadcastState();
                 break;
             }
             // Gain of that monitored input (1 = as it is): a quiet input needs a boost to be heard next to the clicks.
             case 'daw_audio_monitor_gain': {
                 this._audioMonitorGain = Math.max(0, Math.min(32, Number.isFinite(+msg.gain) ? +msg.gain : 1));
-                this.metronomeCtrl?.setMonitorGain(this._audioMonitorGain);
+                this.outputCtrl?.setMonitorGain(this._audioMonitorGain);
                 this._saveSettings();
                 this._broadcastState();
                 break;
@@ -3249,9 +3253,9 @@ class MIDIRouterWorker {
         state.audioMonitor = !!this._audioMonitor;
         state.audioMonitorGain = this._audioMonitorGain;
         state.audioOutAvailable = !!this._audioMetronomeAvailable;
-        state.metronomeOutput = this.metronomeCtrl?.output || this._metronomeOutput;
-        state.metronomeOutputPresent = this._audioMetronomeAvailable ? this.metronomeCtrl.outputPresent() : false;
-        state.audioOutputCard = cardOfDevice(this.metronomeCtrl?.device);   // null: the jack
+        state.metronomeOutput = this.outputCtrl?.output || this._metronomeOutput;
+        state.metronomeOutputPresent = this._audioMetronomeAvailable ? this.outputCtrl.outputPresent() : false;
+        state.audioOutputCard = cardOfDevice(this.outputCtrl?.device);   // null: the jack
         state.sessionName = this._sessionName ?? null;   // the session last loaded or saved
         state.quantizeGrid = this.quantizeGrid;
         state.clipProgress = this._clipPlaybackProgress();
@@ -3310,6 +3314,7 @@ class MIDIRouterWorker {
         }
         this.daw?._stopMetronome();
         this.metronomeCtrl?.kill();
+        if (this.outputCtrl !== this.metronomeCtrl) this.outputCtrl?.kill();
 
         this._stopAllClipPlayback();
         this._stopPadClock();

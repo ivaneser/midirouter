@@ -34,7 +34,9 @@ The feeder waits while stopped instead of busy-spinning.
 - Normal click: generated 1 kHz decaying sine burst.
 - Accent: generated 2 kHz click on the bar's first beat.
 - Click duration: 50 ms.
-- ALSA period: 512 frames; buffer: 4096 frames.
+- Two processes: the clicks on the headphone jack, Pi out on the chosen output (one for both when there is no jack).
+- Clicks: ALSA period 512 frames, buffer 4096. Pi out: 128 and 1024, doubled up to 4096 when the Pi is too busy (underruns).
+- A click is heard 139 ms after it is asked for, whatever the buffer is: the calibration is made for that.
 - Custom sound upload is not implemented.
 
 ALSA buffering and the physical audio path introduce latency; sample generation

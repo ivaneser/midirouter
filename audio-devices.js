@@ -76,7 +76,7 @@ export function sharedCapture(device, native = nativeCapture) {
     const key = 5900000 + [...card].reduce((sum, c) => (sum * 31 + c.charCodeAt(0)) % 90000, Number(number));
     return {
         device: `plug:{SLAVE={type dsnoop ipc_key ${key} ipc_key_add_uid true slave { pcm { type hw card ${card} device ${number} } `
-            + `format ${own.format} rate ${own.rate} channels ${own.channels} period_size 1024 buffer_size 16384 }}}`,
+            + `format ${own.format} rate ${own.rate} channels ${own.channels} period_size 256 buffer_size 16384 }}}`,
         rate: own.rate,
         channels: own.channels,
     };

@@ -230,7 +230,7 @@ if (audioBuffer) {
         try { localStorage.setItem('audio-buffer', audioBuffer.value); } catch { /* optional */ }
     });
 }
-// The sound cards: Input is what the Pi records from (for everyone), Output plays the metronome and Pi out.
+// The sound cards: Input is what the Pi records from (for everyone), Output plays Pi out (the metronome has the Pi's headphone jack).
 const audioInput = document.getElementById('audio-input');
 const audioOutput = document.getElementById('audio-output');
 const audioInputState = document.getElementById('audio-input-state');

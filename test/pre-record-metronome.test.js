@@ -613,8 +613,8 @@ test('worker drives the Pi audio metronome and never fans clicks out over MIDI',
     const src = fs.readFileSync(new URL('../worker-midi.js', import.meta.url), 'utf8');
 
     assert.ok(
-        /import\s+\{\s*MetronomeController\s*\}\s+from\s+['"]\.\/metronome-controller\.js['"]/.test(src),
-        'worker-midi.js must integrate MetronomeController'
+        /import\s+\{\s*createAudioOutputs\s*\}\s+from\s+['"]\.\/metronome-controller\.js['"]/.test(src),
+        'worker-midi.js must integrate the metronome controller'
     );
 
     const stripped = src
