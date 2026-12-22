@@ -23,7 +23,8 @@ export function pickCaptureDevice(arecordList, isInstrument = hasMidiPort) {
     return found ? `plughw:CARD=${found.short},DEV=${found.device}` : null;
 }
 
-// Owns the audio interface. Captures continuously with arecord into a rolling buffer; the browser
+// Owns the audio interface. Captures with arecord into a rolling buffer, all the time or (onDemand, as the router
+// does) only while someone holds it: a listener, a recording, an analysis; and a little longer. The browser
 // listens to the live stream and mcpi (audio analysis and recording) gets its audio from here, so
 // nothing else needs to open the device.
 export class AudioCapture extends EventEmitter {
@@ -39,6 +40,8 @@ export class AudioCapture extends EventEmitter {
         input = 'auto',   // 'auto' or 'card:<id>': a card chosen on the page, an instrument such as the SEQTRAK included
         listCards = listAudioCards,
         share = sharedCapture,   // (device) => { device, rate, channels }, or null: open it alone
+        onDemand = false,        // capture only while it is held (hold())
+        idleMs = 30000,          // and this much longer: the next recording often comes soon
         retryMs = 3000,
         stallMs = 3000,
     } = {}) {
@@ -59,12 +62,16 @@ export class AudioCapture extends EventEmitter {
         this.spawnProcess = spawnProcess;
         this.readCards = readCards;
         this.isInstrument = isInstrument;
+        this.onDemand = onDemand;
+        this.idleMs = idleMs;
+        this.holders = 0;
+        this.cardsSeen = null;
         this.retryMs = retryMs;
         this.stallMs = stallMs;
         this.ring = [];
         this.ringBytes = 0;
         this.listeners_ = 0;
-        this.state = 'stopped';   // stopped | no-device | waiting | live
+        this.state = 'stopped';   // stopped | no-device | idle (ready, nobody needs it) | waiting | live
         this.device = null;
         this.error = null;
         this.lastDataAt = 0;
@@ -75,24 +82,82 @@ export class AudioCapture extends EventEmitter {
     start() {
         if (this.wanted) return;
         this.wanted = true;
-        this.watchdog = setInterval(() => this._checkStall(), 1000);
+        this.watchdog = setInterval(() => { this._checkStall(); this._rest(); }, 1000);
         this.watchdog.unref?.();
-        this._open();
+        this._openOrRest();
     }
 
     stop() {
         this.wanted = false;
         clearInterval(this.watchdog);
         clearTimeout(this.retryTimer);
+        clearTimeout(this.idleTimer);
         this.proc?.kill('SIGTERM');
         this.proc = null;
         this.state = 'stopped';
     }
 
+    // Someone needs the audio: the capture runs until every holder has let go (the returned function), and a little longer.
+    hold() {
+        this.holders++;
+        clearTimeout(this.idleTimer);
+        if (this.wanted && !this.proc) { clearTimeout(this.retryTimer); this._open(); }
+        let held = true;
+        return () => {
+            if (!held) return;
+            held = false;
+            if (--this.holders > 0 || !this.onDemand) return;
+            this.idleTimer = setTimeout(() => this._close(), this.idleMs);
+            this.idleTimer.unref?.();
+        };
+    }
+
+    // Resolves with the status once the capture is live and holds `seconds` of audio, or cannot be.
+    async ready(seconds = 0, timeoutMs = 4000) {
+        const until = Date.now() + timeoutMs;
+        const wanted = Math.min(this.maxBytes, Math.round(seconds * this.sampleRate) * this.frameBytes);
+        while (Date.now() < until && !['no-device', 'stopped'].includes(this.state)
+            && !(this.state === 'live' && this.ringBytes >= wanted)) await new Promise(resolve => setTimeout(resolve, 10));
+        return this.status();
+    }
+
+    // Nobody needs it any more.
+    _close() {
+        if (this.holders > 0 || !this.proc) return;
+        const proc = this.proc;
+        this.proc = null;   // its close handler then leaves the state alone
+        proc.kill('SIGTERM');
+        this.ring = [];     // old audio must not pass for recent when it starts again
+        this.ringBytes = 0;
+        this.error = null;
+        this._openOrRest();
+        this.emit('status', this.status());
+    }
+
+    _openOrRest() {
+        if (!this.onDemand || this.holders > 0) this._open();
+        else this._rest(true);
+    }
+
+    // While nobody needs it: only know which card there is. Looked up again when a card came or went.
+    _rest(anyway = false) {
+        if (!this.wanted || !this.onDemand || this.holders > 0 || this.proc) return;
+        const cards = JSON.stringify(this.listCards());
+        if (!anyway && cards === this.cardsSeen) return;
+        this.cardsSeen = cards;
+        clearTimeout(this.retryTimer);
+        const device = this._findDevice();
+        if (!device) { this._noDevice(); return; }
+        this.device = device;
+        this.shared = device === this.shareFailed ? null : this.share(device);
+        this.state = 'idle';
+        this.error = null;
+    }
+
     status() {
         return { state: this.state, input: this.input, device: this.device, sampleRate: this.sampleRate, channels: this.channels, filter: this.filterLevel, error: this.error, listeners: this.listeners_,
-            // Where the untouched audio of the card can be read next to this capture (what metronome.py plays).
-            direct: this.state === 'live' && this.filterLevel === 'off' ? this.shared : null };
+            // Where the untouched audio of the card can be read, with or without this capture (what metronome.py plays).
+            direct: this.state !== 'stopped' && this.filterLevel === 'off' ? this.shared : null };
     }
 
     // The most recent `seconds` of audio as little-endian 16-bit PCM, channels interleaved (less when not that much was captured).
@@ -138,7 +203,7 @@ export class AudioCapture extends EventEmitter {
         const proc = this.proc;
         this.proc = null;   // its close handler then leaves the state alone
         proc?.kill('SIGTERM');
-        this._open();
+        this._openOrRest();
         this.emit('status', this.status());
         return true;
     }
@@ -146,30 +211,30 @@ export class AudioCapture extends EventEmitter {
     _retry() {
         if (!this.wanted) return;
         clearTimeout(this.retryTimer);
-        this.retryTimer = setTimeout(() => this._open(), this.retryMs);
+        this.retryTimer = setTimeout(() => this._openOrRest(), this.retryMs);
         this.retryTimer.unref?.();
+    }
+
+    _findDevice() {
+        try {
+            if (this.input !== 'auto') return captureDeviceFor(this.input, this.listCards());
+            return this.configuredDevice || pickCaptureDevice(this.readCards(), this.isInstrument);
+        } catch { return null; }
+    }
+
+    _noDevice() {
+        this.state = 'no-device';
+        this.device = null;
+        this.shared = null;
+        this.shareFailed = null;
+        this.error = this.input !== 'auto' ? `${this.input.slice(5)} is not connected` : 'no USB audio interface found';
+        this._retry();
     }
 
     _open() {
         if (!this.wanted || this.proc) return;
-        let device = null;
-        if (this.input !== 'auto') {
-            try { device = captureDeviceFor(this.input, this.listCards()); } catch { device = null; }
-        } else {
-            device = this.configuredDevice;
-            if (!device) {
-                try { device = pickCaptureDevice(this.readCards(), this.isInstrument); } catch { device = null; }
-            }
-        }
-        if (!device) {
-            this.state = 'no-device';
-            this.device = null;
-            this.shared = null;
-            this.shareFailed = null;
-            this.error = this.input !== 'auto' ? `${this.input.slice(5)} is not connected` : 'no USB audio interface found';
-            this._retry();
-            return;
-        }
+        const device = this._findDevice();
+        if (!device) { this._noDevice(); return; }
         this.device = device;
         this.shared = device === this.shareFailed ? null : this.share(device);
         this.state = 'waiting';
@@ -248,16 +313,28 @@ export class AudioCapture extends EventEmitter {
 // left out of such a stream, so the audio waiting to be sent has to be bounded.
 const LOSSLESS_BACKLOG_SECONDS = 40;
 
+// Runs `serve` once the capture is live (one on demand is started, and held until the response is over), with `seconds`
+// of audio in its buffer; else answers 503.
+export function whenLive(capture, res, seconds, serve) {
+    const answer = status => {
+        if (status.state === 'live') { serve(); return; }
+        res.writeHead(503, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: status.error || `audio capture ${status.state}`, state: status.state }));
+    };
+    if (!capture.onDemand) { answer(capture.status()); return; }
+    res.once('close', capture.hold());
+    capture.ready(seconds).then(status => { if (!res.destroyed) answer(status); })
+        .catch(error => { console.error('[AUDIO]', error.message); res.destroy(); });
+}
+
 // GET /audio/live[?raw=1][&backfill=seconds][&lossless=1]: PCM (S16_LE, channels interleaved; rate in X-Sample-Rate, channel count in X-Channels). Optionally starts
 // with the last `backfill` seconds, then follows the capture live. A client that cannot keep up
 // loses chunks instead of slowing the capture.
 export function serveLiveAudio(capture, req, res, opus = null) {
-    const status = capture.status();
-    if (status.state !== 'live') {
-        res.writeHead(503, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: status.error || `audio capture ${status.state}`, state: status.state }));
-        return;
-    }
+    whenLive(capture, res, 0, () => sendLiveAudio(capture, req, res, opus));
+}
+
+function sendLiveAudio(capture, req, res, opus) {
     const params = new URL(req.url, 'http://x').searchParams;
     // By default the stream is the noise-filtered capture. ?raw=1 is the untouched capture (what analysis needs;
     // only it can start with ?backfill=seconds of recent audio).

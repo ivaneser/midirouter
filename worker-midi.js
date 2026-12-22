@@ -211,7 +211,7 @@ class MIDIRouterWorker {
         // Calibration offsets (ms), tuned by ear: negative = earlier, positive = later.
         this.audioOffsetMs = -30;  // clip notes
         // Click latency compensation (ms) for the audio metronome, tuned by ear.
-        this._audioMonitorGain = 1;   // the monitored input plays as it is (the knob can boost a quiet one)
+        this._audioMonitorGain = 1;   // Pi out starts at 0 dB, the input as it is; the knob's setting is not kept over a restart
         this.clickOffsetMs = 0;    // metronome clicks
         this._metronomeOutput = 'auto';   // where clicks go: auto | card:<id> (older: jack | usb | hdmi)
 
@@ -263,7 +263,6 @@ class MIDIRouterWorker {
             this.clickOffsetMs = clamp(s.clickOffsetMs, this.clickOffsetMs);
             if (s.calibration && Number.isFinite(+s.calibration.at)) this._calibration = s.calibration;
             if (['auto', 'jack', 'usb', 'hdmi'].includes(s.metronomeOutput) || isCardChoice(s.metronomeOutput)) this._metronomeOutput = s.metronomeOutput;
-            if (Number.isFinite(+s.audioMonitorGain)) this._audioMonitorGain = Math.max(0, Math.min(32, +s.audioMonitorGain));
             const cs = s.clockSource;
             if (cs?.kind === 'internal') this._savedClockSource = { kind: 'internal' };
             else if (cs?.kind === 'external' && typeof cs.portName === 'string' && cs.portName) {
@@ -280,7 +279,6 @@ class MIDIRouterWorker {
             fs.writeFileSync(this._settingsPath(), JSON.stringify({
                 audioOffsetMs: this.audioOffsetMs,
                 clickOffsetMs: this.clickOffsetMs,
-                audioMonitorGain: this._audioMonitorGain,
                 metronomeOutput: this._metronomeOutput,
                 calibration: this._calibration || undefined,
                 clockSource: this._savedClockSource || undefined,
@@ -2872,7 +2870,6 @@ class MIDIRouterWorker {
             case 'daw_audio_monitor_gain': {
                 this._audioMonitorGain = Math.max(0, Math.min(32, Number.isFinite(+msg.gain) ? +msg.gain : 1));
                 this.outputCtrl?.setMonitorGain(this._audioMonitorGain);
-                this._saveSettings();
                 this._broadcastState();
                 break;
             }

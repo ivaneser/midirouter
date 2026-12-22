@@ -1,3 +1,5 @@
+import { whenLive } from './audio-capture.js';
+
 // Records one sound from the capture: from the moment it is asked until the sound has died away, with the
 // silence in front of the first note and behind the last one cut off. The router owns the audio interface,
 // so analysis tools ask it for a recording instead of capturing the audio themselves.
@@ -94,12 +96,11 @@ export function wavOf(pcm, sampleRate, channels) {
 // The headers go out at once (the caller starts the sound when it has them); the body, sent when the recording
 // is complete, is JSON: the measurements and the audio as base64 PCM (S16_LE, channels interleaved).
 export function serveRecording(capture, req, res) {
-    const status = capture.status();
-    if (status.state !== 'live') {
-        res.writeHead(503, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: status.error || `audio capture ${status.state}`, state: status.state }));
-        return;
-    }
+    // A little audio first: the noise floor is measured in it.
+    whenLive(capture, res, 0.3, () => sendRecording(capture, req, res));
+}
+
+function sendRecording(capture, req, res) {
     const params = new URL(req.url, 'http://x').searchParams;
     const number = (name, fallback, min, max) => { const v = params.get(name); const n = v === null || v === '' ? NaN : Number(v); return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback; };
     const abort = new AbortController();

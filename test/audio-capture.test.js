@@ -338,3 +338,69 @@ test('a lossless listener gets every byte even when it reads slowly; a hopeless 
     assert.equal(hopeless.written, 0);
     audio.stop();
 });
+
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+test('on demand: nothing is recorded until someone needs it, and it ends a little after the last one', async t => {
+    let cards = [{ id: 'H2n', capture: [0] }];
+    const share = () => ({ device: 'shared', rate: 44100, channels: 2 });
+    const { audio, processes, calls } = capture({ onDemand: true, idleMs: 30, input: 'card:H2n', listCards: () => cards, share, filter: 'off' });
+    t.after(() => audio.stop());
+    audio.start();
+    assert.equal(calls.length, 0);
+    assert.equal(audio.status().state, 'idle');
+    assert.equal(audio.status().direct.device, 'shared', 'Pi out can read the card without the capture');
+
+    const first = audio.hold(), second = audio.hold();
+    assert.equal(calls.length, 1, 'one capture for all');
+    setTimeout(() => processes[0].stdout.emit('data', samples(100)), 10);
+    assert.equal((await audio.ready(0.1)).state, 'live');
+    first(); first();
+    await wait(50);
+    assert.equal(audio.status().state, 'live', 'letting go twice counts once: the other still needs it');
+    second();
+    const third = audio.hold();
+    await wait(50);
+    assert.equal(audio.status().state, 'live', 'held again within the time');
+    third();
+    await wait(50);
+    assert.deepEqual(processes[0].killed, ['SIGTERM']);
+    assert.equal(audio.status().state, 'idle');
+    assert.equal(audio.snapshot(1).length, 0, 'old audio is forgotten');
+    await wait(30);
+    assert.equal(calls.length, 1, 'and it is not restarted');
+
+    cards = [];
+    audio._rest();
+    assert.equal(audio.status().state, 'no-device');
+    assert.equal((await audio.ready()).state, 'no-device', 'answered at once');
+});
+
+test('on demand: a listener starts the capture, and leaving ends it; without a card it gets 503', async t => {
+    let cards = [{ id: 'H2n', capture: [0] }];
+    const { audio, processes } = capture({ onDemand: true, idleMs: 20, input: 'card:H2n', listCards: () => cards, share: () => null });
+    audio.start();
+    const server = createServer((req, res) => serveLiveAudio(audio, req, res));
+    await new Promise(resolve => server.listen(0, resolve));
+    t.after(() => { audio.stop(); server.closeAllConnections(); server.close(); });
+    const url = `http://127.0.0.1:${server.address().port}/audio/live?raw=1`;
+    const abort = new AbortController();
+    const asked = fetch(url, { signal: abort.signal });
+    while (!processes.length) await wait(5);
+    processes[0].stdout.emit('data', samples(50));
+    const response = await asked;
+    assert.equal(response.status, 200);
+    const reader = response.body.getReader();
+    const reading = reader.read();
+    await wait(20);
+    processes[0].stdout.emit('data', samples(50));
+    assert.equal((await reading).value.length, 100);
+    abort.abort();
+    await wait(80);
+    assert.equal(audio.holders, 0);
+    assert.equal(audio.status().state, 'idle');
+    cards = [];
+    const refused = await fetch(url);
+    assert.equal(refused.status, 503);
+    await refused.text();
+});

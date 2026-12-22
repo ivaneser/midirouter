@@ -69,9 +69,11 @@ export function serveWebRtcOffer(capture, opus, req, res) {
         res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
         res.end(JSON.stringify(body));
     };
-    const status = capture.status();
-    if (status.state !== 'live') return reply(503, { error: status.error || `audio capture ${status.state}` });
+    const refuse = status => reply(503, { error: status.error || `audio capture ${status.state}` });
+    if (!capture.onDemand && capture.status().state !== 'live') return refuse(capture.status());
     if (!opus?.available) return reply(501, { error: 'Opus stream is off' });   // not 503: the browser then uses the HTTP stream
+    const release = capture.onDemand ? capture.hold() : () => {};   // held until the call ends
+    req.once('close', () => { if (!req.complete) release(); });
     let body = '';
     let tooBig = false;
     req.on('data', chunk => { body += chunk; if (body.length > 65536) { tooBig = true; req.destroy(); } });
@@ -79,13 +81,18 @@ export function serveWebRtcOffer(capture, opus, req, res) {
         if (tooBig) return;
         let sdp;
         try { sdp = JSON.parse(body).sdp; } catch { /* handled below */ }
-        if (typeof sdp !== 'string' || !sdp) return reply(400, { error: 'expected {"sdp": "..."}' });
+        if (typeof sdp !== 'string' || !sdp) { release(); return reply(400, { error: 'expected {"sdp": "..."}' }); }
+        if (capture.onDemand) {
+            const status = await capture.ready();
+            if (status.state !== 'live') { release(); return refuse(status); }
+        }
         try {
             capture.listeners_++;
-            const onClose = () => { capture.listeners_ = Math.max(0, capture.listeners_ - 1); };
+            const onClose = () => { release(); capture.listeners_ = Math.max(0, capture.listeners_ - 1); };
             const call = await (opus.answerOffer ? opus.answerOffer(sdp, { onClose }) : answerOffer(opus, sdp, { onClose }));
             reply(200, { sdp: call.sdp, channels: capture.channels });
         } catch (error) {
+            release();
             capture.listeners_ = Math.max(0, capture.listeners_ - 1);
             reply(400, { error: error.message });
         }

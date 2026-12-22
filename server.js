@@ -434,7 +434,7 @@ const router = new MIDIRouterWorker();
 // MIDIROUTER_AUDIO=off leaves the device alone (for another program that needs it).
 const audioSettings = new AudioSettings(join(import.meta.dirname, 'audio-settings.json'), process.env.MIDIROUTER_AUDIO_FILTER);
 // Capture and HTTP stay here; the noise filter, Opus encoder and WebRTC run on an audio thread of their own.
-const { capture: audioCapture, opus: opusBroadcast } = createAudioThread({ filter: audioSettings.filter, quality: audioSettings.quality, input: audioSettings.input });
+const { capture: audioCapture, opus: opusBroadcast } = createAudioThread({ filter: audioSettings.filter, quality: audioSettings.quality, input: audioSettings.input, onDemand: true });
 opusBroadcast.packing = PACKING_FRAMES[audioSettings.packing];
 // The sound cards for the page's Input and Output lists, with the state of the capture. They are polled (from /proc,
 // no process to start), so a card that is plugged in or out shows up within a few seconds.
@@ -596,7 +596,7 @@ const mcp = createMcpServer({
         return true;
     },
     getDawState: () => router.dawState,
-    audio: { status: () => audioCapture.status(), snapshot: seconds => audioCapture.snapshot(seconds) },
+    audio: { status: () => audioCapture.status(), snapshot: seconds => audioCapture.snapshot(seconds), hold: () => audioCapture.hold(), ready: () => audioCapture.ready() },
     // The sound card the router records from (the page's Audio panel Input): what every recording tool hears.
     audioInput: {
         get: () => ({ ...audioDevicesMessage(), cards: describeCards(listAudioCards()) }),

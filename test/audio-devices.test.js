@@ -170,7 +170,6 @@ test('a card is shared at its own rate and format; one that will not share is op
     t.after(() => audio.stop());
     audio.start();
     assert.match(opened[0], /dsnoop/);
-    assert.equal(audio.status().direct, null, 'not before audio comes');
     procs[0].stdout.emit('data', Buffer.alloc(8));
     assert.equal(audio.status().direct.rate, 44100);
     audio.setFilterLevel('light');

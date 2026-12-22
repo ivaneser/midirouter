@@ -762,14 +762,17 @@ export function createMcpServer(ctx) {
             const output = resolve(device);
             const ch = channelFor(output, channel);
             const audio = ctx.audio;
-            if (!audio || audio.status().state !== 'live') throw new ToolError(`the audio input is not live (${audio?.status().state ?? 'no capture'}): connect the interface that hears the click and the synth`);
+            const release = audio?.hold?.() ?? (() => {});   // the router records only while someone needs it
+            const refuse = message => { release(); throw new ToolError(message); };
+            await audio?.ready?.();
+            if (!audio || audio.status().state !== 'live') refuse(`the audio input is not live (${audio?.status().state ?? 'no capture'}): connect the interface that hears the click and the synth`);
             if (!ctx.getDawState()?.tracks) { ctx.daw({ type: 'daw_state_request' }); await new Promise(done => setTimeout(done, 500)); }
             const start = ctx.getDawState();
-            if (!start?.tracks) throw new ToolError('no DAW state yet');
-            if (start.recording) throw new ToolError('stop recording first');
+            if (!start?.tracks) refuse('no DAW state yet');
+            if (start.recording) refuse('stop recording first');
             let track = -1, slot = -1;
             start.tracks.forEach((t, i) => { if (track < 0 && !t.playing) { const k = t.clips.findIndex(c => !c.notes); if (k >= 0) { track = i; slot = k; } } });
-            if (track < 0) throw new ToolError('no empty clip slot to play the test in; clear one');
+            if (track < 0) refuse('no empty clip slot to play the test in; clear one');
             const sleep = ms => new Promise(done => setTimeout(done, ms));
             const beatSec = 60 / bpm, barSec = 4 * beatSec;
             const noteHz = 440 * 2 ** ((note - 69) / 12);
@@ -815,6 +818,7 @@ export function createMcpServer(ctx) {
                     if (round === rounds) break;
                 }
             } finally {
+                release();
                 try {
                     if (before.volume) ctx.daw({ type: 'daw_metronome_volume', volume: before.volume });
                     handlers.daw_stop_clip({ track });
