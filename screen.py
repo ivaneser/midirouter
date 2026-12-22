@@ -3,7 +3,8 @@
 session's name and the load of the Pi. Started by screen-controller.js, which writes one JSON object
 a line to stdin: {"session": name or null, "cpu": %, "tempC": C, "mem": %, "disk": %}; with a "volume"
 (% or null) that is shown in place of the session. It answers "ready", then "button up" and "button down"
-for its two buttons (held: again and again).
+for its two buttons. A long press turns the picture a quarter: clockwise with the button on GPIO23,
+counter-clockwise with the one on GPIO24. That is kept in screen-settings.json.
 
     screen.py --detect            exit code 0 when the screen is there, 3 when it is not
     screen.py --preview out.png   draw the first line of stdin into a picture (no screen needed)
@@ -23,13 +24,14 @@ import time
 
 SIZE = 240
 DC, BACKLIGHT, BUTTONS = 25, 22, (23, 24)
-UP, DOWN = BUTTONS if os.environ.get("MIDIROUTER_SCREEN_BUTTONS") != "swap" else BUTTONS[::-1]
-HOLD, REPEAT = 0.5, 0.15   # seconds until a held button repeats, and between repeats
+SWAP = os.environ.get("MIDIROUTER_SCREEN_BUTTONS") == "swap"
+LONG = 0.7   # seconds: a button held this long turns the picture
+SETTINGS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "screen-settings.json")
 ABSENT = 3   # exit code: no screen fitted
 ROW_OFFSET = 80   # the panel shows 240 of the controller's 320 rows
 FONT_DIR = os.environ.get("MIDIROUTER_SCREEN_FONTS", "/usr/share/fonts/truetype/dejavu")
 
-BACKGROUND, DIM, TEXT = (13, 17, 20), (128, 146, 160), (236, 242, 246)
+BACKGROUND, DIM, TEXT = (0, 0, 0), (128, 146, 160), (236, 242, 246)
 TRACK = (38, 48, 56)
 LEVELS = {"ok": (163, 224, 122), "warn": (255, 190, 92), "high": (240, 110, 110)}
 LIMITS = {"cpu": (70, 90), "tempC": (70, 80), "mem": (75, 90), "disk": (80, 92)}   # from here on: warn, high
@@ -143,39 +145,101 @@ def detect(lgpio, chip):
             lgpio.gpio_free(chip, pin)
 
 
-def repeat_presses(events, pressed, tell):
-    """Turns the buttons' edges (pin, level) into presses: one at once, more while it is held. None ends it."""
-    held, again = None, 0
+def read_presses(events, pressed, short, long):
+    """Turns the buttons' edges (pin, level) into short presses (told at the release) and long ones (told while it is
+    still held). None ends it."""
+    held, until = None, 0
     while True:
         try:
-            event = events.get(timeout=None if held is None else max(0, again - time.monotonic()))
+            event = events.get(timeout=None if held is None else max(0, until - time.monotonic()))
         except queue.Empty:
-            if pressed(held):
-                tell(held)
-                again = time.monotonic() + REPEAT
-            else:
-                held = None   # its release was missed
+            (long if pressed(held) else short)(held)   # not pressed any more: its release was missed
+            held = None
             continue
         if event is None:
             return
         pin, level = event
         if level == 0:   # pressed: it pulls the pin low
-            held, again = pin, time.monotonic() + HOLD
-            tell(pin)
+            held, until = pin, time.monotonic() + LONG
         elif level == 1 and pin == held:
             held = None
+            short(pin)
 
 
-def watch_buttons(lgpio, chip):
+def watch_buttons(lgpio, chip, short, long):
     events = queue.Queue()
     callbacks = []
     for pin in BUTTONS:
         lgpio.gpio_claim_alert(chip, pin, lgpio.BOTH_EDGES, lgpio.SET_PULL_UP)
         lgpio.gpio_set_debounce_micros(chip, pin, 15000)
         callbacks.append(lgpio.callback(chip, pin, lgpio.BOTH_EDGES, lambda _chip, gpio, level, _tick: events.put((gpio, level))))
-    tell = lambda pin: print("button up" if pin == UP else "button down", flush=True)
-    threading.Thread(target=repeat_presses, args=(events, lambda pin: lgpio.gpio_read(chip, pin) == 0, tell), daemon=True).start()
+    threading.Thread(target=read_presses, args=(events, lambda pin: lgpio.gpio_read(chip, pin) == 0, short, long), daemon=True).start()
     return callbacks
+
+
+def load_turn(path=SETTINGS):
+    """How far the picture is turned clockwise, in degrees."""
+    try:
+        with open(path) as file:
+            turn = json.load(file)["clockwise"]
+        return turn if turn in (0, 90, 180, 270) else 0
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0
+
+
+def save_turn(turn, path=SETTINGS):
+    try:
+        with open(path + ".tmp", "w") as file:
+            json.dump({"clockwise": turn}, file)
+        os.replace(path + ".tmp", path)
+    except OSError as error:
+        print(f"the turn of the picture is not kept: {error}", file=sys.stderr, flush=True)
+
+
+def is_up(pin, turn, swap=SWAP):
+    """Whether a button is volume up: the upper one, or the right one, as the picture is read.
+
+    Unturned the buttons are on the left, GPIO23 above GPIO24.
+    """
+    return (pin == (BUTTONS[0] if turn % 360 in (0, 270) else BUTTONS[1])) != swap
+
+
+class Screen:
+    """What is shown, and how it is turned. The states and the buttons come from two threads."""
+    def __init__(self, panel, base=0, path=SETTINGS):
+        self.panel, self.base, self.path = panel, base, path
+        self.turn = load_turn(path)
+        self.state = None
+        self.lock = threading.Lock()
+
+    def show(self, state):
+        with self.lock:
+            if state != self.state:
+                self.state = state
+                self._draw()
+
+    def _draw(self):
+        # rotate() turns counter-clockwise; 180: upright for the panel's row order.
+        self.panel.show(render(self.state).rotate((180 + self.base - self.turn) % 360))
+
+    def short(self, pin):
+        print("button up" if is_up(pin, self.turn - self.base) else "button down", flush=True)
+
+    def long(self, pin):
+        with self.lock:
+            self.turn = (self.turn + (90 if pin == BUTTONS[0] else -90)) % 360
+            if self.state is not None:
+                self._draw()
+        save_turn(self.turn, self.path)
+
+
+# The panel's voltages, frame rate and contrast curves: with the controller's own defaults black is a washed-out blue.
+PANEL_SETUP = (
+    (0xB2, "0C 0C 00 33 33"), (0xB7, "35"), (0xBB, "19"), (0xC0, "2C"), (0xC2, "01"), (0xC3, "12"), (0xC4, "20"),
+    (0xC6, "0F"), (0xD0, "A4 A1"),
+    (0xE0, "D0 04 0D 11 13 2B 3F 54 4C 18 0D 0B 1F 23"),
+    (0xE1, "D0 04 0C 11 13 2C 3F 44 51 2F 1F 1F 20 23"),
+)
 
 
 class Panel:
@@ -194,6 +258,8 @@ class Panel:
         time.sleep(0.12)
         self.command(0x3A, b"\x55")         # 16 bits a pixel
         self.command(0x36, b"\xC0")         # row and column order, RGB
+        for code, values in PANEL_SETUP:
+            self.command(code, bytes.fromhex(values))
         self.command(0x21)                  # inverted: an IPS panel
         self.command(0x13)
         self.command(0x29)                  # display on
@@ -232,23 +298,20 @@ def main():
         return 0
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     signal.signal(signal.SIGINT, signal.SIG_IGN)   # the router ends it by closing stdin
-    turn = int(os.environ.get("MIDIROUTER_SCREEN_ROTATE", "0"))
     panel = Panel(lgpio, chip)
+    screen = Screen(panel, int(os.environ.get("MIDIROUTER_SCREEN_ROTATE", "0")))
     print("ready", flush=True)
     try:
-        buttons = watch_buttons(lgpio, chip)   # kept: they work as long as they are referred to
+        buttons = watch_buttons(lgpio, chip, screen.short, screen.long)   # kept: they work as long as they are referred to
     except Exception as error:   # the picture does not depend on them
         print(f"no buttons: {error}", file=sys.stderr, flush=True)
-    shown = None
     try:
         for line in sys.stdin:
             try:
                 state = json.loads(line)
             except ValueError:
                 continue
-            if state != shown:
-                panel.show(render(state).rotate((180 + turn) % 360))   # upright for the row order above
-                shown = state
+            screen.show(state)
     finally:
         panel.off()
     return 0

@@ -182,19 +182,40 @@ test('a button is passed on, and the volume is on the screen for a moment', t =>
     screen.stop();
 });
 
-test('screen.py: a press tells once, a held button repeats, a missed release ends it', () => {
+test('screen.py: a short press tells at its release, a long one while held, a missed release counts as short', () => {
     const code = `
 import queue, sys, threading, time
 sys.path.insert(0, sys.argv[1]); sys.dont_write_bytecode = True
 import screen
 def run(steps, down):
     events, told = queue.Queue(), []
-    t = threading.Thread(target=screen.repeat_presses, args=(events, lambda p: down[0], told.append)); t.start()
+    t = threading.Thread(target=screen.read_presses, args=(events, lambda p: down, lambda p: told.append(p), lambda p: told.append(-p))); t.start()
     for wait, event in steps: time.sleep(wait); events.put(event)
     t.join(); return told
-print(run([(0, (23, 0)), (.1, (23, 1)), (.7, (24, 0)), (.1, (24, 1)), (0, None)], [True]))
-print(len(run([(0, (23, 0)), (.73, (23, 1)), (.4, None)], [True])))
-print(len(run([(0, (23, 0)), (1, None)], [False])))`;
+print(run([(0, (23, 0)), (.1, (23, 1)), (.1, (24, 0)), (.9, (24, 1)), (.1, (23, 0)), (.1, (23, 1)), (0, None)], True))
+print(run([(0, (23, 0)), (.9, None)], False))`;
     const out = execFileSync('python3', ['-c', code, join(import.meta.dirname, '..')], { encoding: 'utf8' }).trim().split('\n');
-    assert.deepEqual(out, ['[23, 24]', '3', '1']);
+    assert.deepEqual(out, ['[23, -24, 23]', '[23]']);
+});
+
+test('screen.py: long presses turn the picture both ways, it is kept, and up stays the upper or right button', t => {
+    const code = `
+import sys
+sys.path.insert(0, sys.argv[1]); sys.dont_write_bytecode = True
+import screen
+angles = []
+class Picture:
+    def rotate(self, angle): return angle
+class Panel:
+    def show(self, image): angles.append(image)
+screen.render = lambda state: Picture()
+path = sys.argv[2]
+s = screen.Screen(Panel(), path=path)
+s.show({}); s.show({})
+s.long(23); s.short(24); s.long(23); s.short(24); s.long(23); s.short(23)
+print(angles, s.turn, screen.Screen(Panel(), path=path).turn)
+s.long(24); s.long(24); s.long(24); print(s.turn); s.long(24); print(s.turn)
+open(path, 'w').write('{"clockwise": 45}'); print(screen.load_turn(path))`;
+    const out = execFileSync('python3', ['-c', code, join(import.meta.dirname, '..'), join(temp(t), 'screen.json')], { encoding: 'utf8' }).trim().split('\n');
+    assert.deepEqual(out, ['button up', 'button up', 'button up', '[180, 90, 0, 270] 270 270', '0', '270', '0']);
 });

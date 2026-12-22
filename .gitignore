@@ -19,3 +19,4 @@ user_presets/
 sessions/
 # copies of the patterns that were in the instruments before the router wrote there (per machine)
 device_patterns/
+screen-settings.json
