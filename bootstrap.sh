@@ -88,13 +88,14 @@ fi
 #                           (the SEQTRAK records at 44.1 kHz) to the router's 48 kHz cleanly
 #    python3                the audio metronome (metronome.py, standard library only)
 #    libcap2-bin            getcap/setcap
+#    bluez rfkill           Bluetooth MIDI instruments
 # -----------------------------------------------------------------------------
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
 apt-get install -y --no-install-recommends \
     nodejs npm build-essential python3 \
     alsa-utils libasound2-dev libasound2-plugins \
-    git ca-certificates curl sudo libcap2-bin \
+    git ca-certificates curl sudo libcap2-bin bluez rfkill \
     || { err "apt-get install failed"; exit 1; }
 
 NODE_MAJOR=$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)
@@ -154,6 +155,10 @@ systemctl daemon-reload
 systemctl enable midirouter.service
 systemctl restart midirouter.service
 log "midirouter.service enabled and started"
+
+# Bluetooth MIDI instruments (the page's Devices section): Raspberry Pi OS keeps Bluetooth switched off at first.
+# The choice is kept over a restart.
+if command -v rfkill >/dev/null; then rfkill unblock bluetooth || warn "Bluetooth could not be switched on"; fi
 
 # The DAC board and the small screen on the GPIO header: their drivers, whether or not they are fitted now.
 bash "${REPO_DIR}/setup-hats.sh" "$USER_NAME" || warn "the DAC and the screen could not be set up (setup-hats.sh)"

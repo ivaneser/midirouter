@@ -10,6 +10,7 @@ import { devicesFolder } from './device-folders.js';
 import { PresetNames, bankSelectMessages, presetPosition } from './preset-names.js';
 import { NetworkSmoother } from './network-smoother.js';
 import { deviceChannelKey } from './frontend/js/device-channels.js';
+import { withoutCableTwins } from './bluetooth-midi.js';
 import { computeRoutingStep } from './route-midi.js';
 import { EchoFilter } from './echo-filter.js';
 import { ControllerEngine, matches } from './controller-engine.js';
@@ -2388,7 +2389,7 @@ class MIDIRouterWorker {
                 real.push({ index: i, name });
             }
         }
-        return real;
+        return withoutCableTwins(real);
     }
 
     // Moves an incoming controller note into the session scale. A note-off always releases the note its

@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#101418">
     <meta name="color-scheme" content="dark">
     <title>MIDI Router · Session</title>
-    <link rel="stylesheet" href="/css/style.css?v=141">
+    <link rel="stylesheet" href="/css/style.css?v=142">
 </head>
 <body>
     <div id="app">
@@ -169,6 +169,11 @@
                 <div class="port-section">
                     <div class="device-list" id="device-list"></div>
                 </div>
+                <div id="bluetooth" class="bluetooth" hidden>
+                    <div class="bluetooth-title"><h4>Bluetooth MIDI</h4><button type="button" id="bluetooth-find" class="device-config-button" title="Search for Bluetooth MIDI instruments for half a minute">Find</button></div>
+                    <p id="bluetooth-hint" class="tab-hint" role="status"></p>
+                    <div id="bluetooth-list" class="bluetooth-list"></div>
+                </div>
             </div>
         </details>
 
@@ -322,6 +327,7 @@
                 <ul>
                     <li>All connected MIDI devices are routed to each other automatically; hot-plug is supported.</li>
                     <li>Custom routes: Routing → <strong>+ Add Route</strong>. Devices lists every connected port.</li>
+                    <li><strong>Bluetooth MIDI</strong> — Devices → <strong>Find</strong>, start pairing on the instrument, then <strong>Connect</strong>. It carries MIDI, not sound. While the same instrument is plugged in by cable, the cable is used.</li>
                 </ul>
             </div>
         </details>
@@ -340,6 +346,6 @@
         <span data-stat="disk" title="Disk used"></span>
     </footer>
 
-    <script type="module" src="/js/app.js?v=153"></script>
+    <script type="module" src="/js/app.js?v=154"></script>
 </body>
 </html>

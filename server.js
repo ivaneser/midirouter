@@ -23,6 +23,7 @@ import { listAudioCards, describeCards, isJackCard } from './audio-devices.js';
 import { OutputVolume } from './output-volume.js';
 import { serveWebRtcOffer } from './audio-webrtc.js';
 import { createUpstream } from './mcp-upstream.js';
+import { BluetoothMidi } from './bluetooth-midi.js';
 import { SystemStats } from './system-stats.js';
 import { ScreenController, screenState } from './screen-controller.js';
 import { deviceChannelKey } from './frontend/js/device-channels.js';
@@ -575,6 +576,9 @@ function deviceLists() {
     return [...devices.map(({ id: file }) => ({ type: 'favorites', file, numbers: deviceCatalog.favorites(file) })),
         ...devices.filter(d => d.savedSounds).map(({ id: file }) => ({ type: 'user-presets', file, presets: router.userPresets.list(file) }))];
 }
+// Bluetooth MIDI instruments (the page's Devices section): the open pages hear of every change.
+const bluetooth = new BluetoothMidi({ changed: async () => router._broadcast(await bluetoothMessage()) });
+const bluetoothMessage = async () => ({ type: 'bluetooth', ...await bluetooth.status(portNames()) });
 let calibrating = false;   // one latency calibration at a time
 const mcp = createMcpServer({
     upstream: createUpstream({ url: process.env.MCPI_URL ?? 'http://127.0.0.1:8000/mcp', token: process.env.MCPI_TOKEN }),
@@ -1120,6 +1124,22 @@ function startServer() {
                         router.worker.postMessage({ type: 'daw_set_clip', trackIdx, slot, notes: clean, keepLength: true });
                         break;
                     }
+
+                    case 'bluetooth-get':
+                        bluetoothMessage().then(status => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(status)); });
+                        break;
+                    case 'bluetooth-scan':
+                        bluetooth.startScan();
+                        break;
+                    case 'bluetooth-connect':
+                        bluetooth.connect(String(message.id));
+                        break;
+                    case 'bluetooth-disconnect':
+                        bluetooth.disconnect(String(message.id));
+                        break;
+                    case 'bluetooth-forget':
+                        bluetooth.forget(String(message.id));
+                        break;
 
                     case 'audio-monitor':
                         // Play the live audio input on the Pi's headphone output (with the metronome).

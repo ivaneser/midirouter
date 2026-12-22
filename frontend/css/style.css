@@ -162,6 +162,16 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .device-config-message ul { flex: 1 1 100%; margin: 0; padding-left: 18px; color: var(--muted); }
 .device-item:not(.device-group) > .device-item-name:has(~ .device-config-buttons) { flex-basis: 110px; }
 .device-program-controls:has(~ .device-config-buttons) { flex-grow: 6; }
+/* Bluetooth MIDI, under the connected devices. */
+.bluetooth { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.bluetooth[hidden] { display: none; }
+.bluetooth-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.bluetooth-title h4 { margin: 0; }
+.bluetooth .tab-hint { margin: 8px 0; }
+.bluetooth .tab-hint.error { color: #ff9aa6; }
+.bluetooth-list { display: grid; gap: 8px; }
+.bluetooth-device { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; font-size: .8125rem; }
+.bluetooth-state { flex: 1 1 140px; color: var(--muted); }
 .devices-absent { display: grid; }
 .devices-absent > summary { cursor: pointer; padding: 8px 4px; font-size: .8125rem; color: var(--muted); }
 .devices-absent > .device-item + .device-item { margin-top: 8px; }
