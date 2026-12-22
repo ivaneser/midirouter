@@ -25,6 +25,12 @@ import { fileURLToPath } from 'url';
 import { DeviceSequencers } from './device-sequencers.js';
 import { SequencerError } from './sequencer-drivers.js';
 
+// A note's length in clock ticks (24 a beat), cut at the end of a clip `loopTicks` long.
+const cutAtLoopEnd = (note, loopTicks) => {
+    const startTick = ((Math.round(note.start * 24) % loopTicks) + loopTicks) % loopTicks;
+    return Math.max(1, Math.min(Math.round((note.dur || 0.25) * 24), loopTicks - startTick));
+};
+
 // A note with a chance below 100 % plays on each pass only that often.
 const skipByChance = note => note.chance > 0 && note.chance < 100 && Math.random() * 100 >= note.chance;
 
@@ -791,7 +797,7 @@ class MIDIRouterWorker {
             playback.noteEvents = clip.notes.filter(note => note.start < playback.loopTicks / 24).map(note => ({
                 ...note,
                 startTick: ((Math.round(note.start * 24) % playback.loopTicks) + playback.loopTicks) % playback.loopTicks,
-                durationTicks: Math.max(1, Math.round((note.dur || 0.25) * 24)),
+                durationTicks: cutAtLoopEnd(note, playback.loopTicks),
                 // Clamp only the first occurrence: a finished take cannot send
                 // its opening note into the past. Later passes keep the shift.
                 nextOnTick: Math.max(currentTick, playback.startTick
@@ -836,6 +842,13 @@ class MIDIRouterWorker {
         if (!playback) return;
         for (const timer of playback.timeouts) clearTimeout(timer);
         playback.timeouts.clear();
+        // A note it already started has lost its note-off with the timers: end it.
+        for (const key of new Set([...(playback.active?.keys() ?? []), ...(playback.held || [])])) {
+            const [channel, note] = key.split(':').map(Number);
+            this._sendToSynthOutputs(noteOff(channel - 1, note));
+        }
+        playback.active?.clear();
+        playback.held?.clear();
     }
 
     // Builds the playback of clip `slot` that begins at the boundary `stopAtMs` of the playing clip: every note is
@@ -894,6 +907,9 @@ class MIDIRouterWorker {
                     schedule(fire, nextAt - performance.now(), true);
                     return;
                 }
+                // The same note still sounds (it ends right here, its off is not sent yet, or it runs over the loop end):
+                // end it first. A synth that gives every note-on a voice of its own would keep the first one ringing.
+                if (playback.active.has(key) || playback.held?.has(key)) this._sendToSynthOutputs(noteOff(channel - 1, note.note));
                 this._sendToSynthOutputs(noteOn(channel - 1, note.note, note.velocity > 0 ? note.velocity : 80));
                 if (bridged.has(note)) {
                     // Its note-off would land on the next pass's note-on of the same note: leave it out.
@@ -903,8 +919,8 @@ class MIDIRouterWorker {
                     return;
                 }
                 playback.active.set(key, (playback.active.get(key) || 0) + 1);
-                // A note that ends where the same note starts again: timers of the same millisecond fire in any order,
-                // and an off that came after the next on would silence it. Only the newest on of a key may end it.
+                // A note that ends where the same note starts again: timers of the same millisecond fire in any order.
+                // An off that comes after the next on was already sent before it (above): only the newest on of a key may end it.
                 const generations = playback.generations ??= new Map();
                 const generation = (generations.get(key) || 0) + 1;
                 generations.set(key, generation);
@@ -913,7 +929,7 @@ class MIDIRouterWorker {
                     const count = playback.active.get(key) || 0;
                     if (count <= 1) playback.active.delete(key);
                     else playback.active.set(key, count - 1);
-                }, (note.dur || 0.25) * playback.msPerBeat, false);
+                }, Math.min(note.dur || 0.25, loopBeats - eventOffset) * playback.msPerBeat, false);   // the clip's end cuts a longer note
 
                 // Schedule against the ideal absolute cycle boundary, avoiding
                 // cumulative drift from repeatedly adding timer callback latency.
@@ -990,7 +1006,7 @@ class MIDIRouterWorker {
             playback.noteEvents.push({
                 ...note,
                 startTick: ((Math.round(note.start * 24) % loopTicks) + loopTicks) % loopTicks,
-                durationTicks: Math.max(1, Math.round((note.dur || 0.25) * 24)),
+                durationTicks: cutAtLoopEnd(note, loopTicks),
             });
             return;
         }
@@ -1390,6 +1406,16 @@ class MIDIRouterWorker {
                 if (!event.bridged && skipByChance(event)) continue;   // this pass leaves the note out
                 const channel = Math.max(1, event.channel || 1);
                 const key = `${channel}:${event.note}`;
+                // Still sounding (run over the loop end, or a longer note of the same pitch): end it before it starts again.
+                if (playback.held?.has(key) || playback.active.has(key)) {
+                    this._sendToSynthOutputs(noteOff(channel - 1, event.note));
+                    // Its own off, still to come, would end the new one: it was sent now.
+                    for (const [offTick, list] of playback.pendingNoteOffs) {
+                        const kept = list.filter(off => off.key !== key);
+                        if (kept.length) playback.pendingNoteOffs.set(offTick, kept); else playback.pendingNoteOffs.delete(offTick);
+                    }
+                    playback.active.delete(key);
+                }
                 this._sendToSynthOutputs(noteOn(channel - 1, event.note, event.velocity > 0 ? event.velocity : 80));
                 if (event.bridged) { (playback.held ??= new Set()).add(key); continue; }   // no note-off at the loop end: the next pass retriggers it
                 playback.active.set(key, (playback.active.get(key) || 0) + 1);
