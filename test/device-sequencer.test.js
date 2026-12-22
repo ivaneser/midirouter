@@ -35,6 +35,30 @@ test('clip notes become events on the grid (drum steps: at their middle), and ba
     assert.deepEqual(drum.events.map(e => e.tick), [60, 1919]);
 });
 
+test('many requests are on their way at once, fewer after a lost answer, and the answers keep their order', async () => {
+    let waiting = 0, most = 0, lose = new Set();
+    const link = new SequencerLink(bytes => {
+        const address = bytes.slice(6, 9);
+        if (lose.delete(address[2])) return;
+        most = Math.max(most, ++waiting);
+        // The answers come late, and not in the order of the requests.
+        setTimeout(() => { waiting--; link.receive([0xf0, 0x43, 0x10, 0x7f, 0x1c, 0x0c, ...address, ...(address[2] % 3 ? [address[2]] : []), 0xf7]); }, 1 + address[2] % 4);
+    }, { replyMs: 40, gapMs: 0, window: 8 });
+    const places = Array.from({ length: 100 }, (_, i) => [0x70, 0x40, i]);
+    const right = answers => assert.deepEqual(answers, places.map((_, i) => (i % 3 ? [i] : [])));
+    right(await link.readAll(places));
+    assert.equal(most, 8);
+    lose = new Set([5, 90]);
+    right(await link.readAll(places));
+    assert.ok(link.window < 8, 'less at once after a lost answer');
+    right(await link.readAll(places));
+    right(await link.readAll(places));
+    assert.equal(link.window, 8, 'and more again when all goes well');
+    assert.deepEqual(await link.readAll([]), []);
+    const dead = new SequencerLink(() => {}, { replyMs: 2, window: 4 });
+    await assert.rejects(dead.readAll(places), /does not answer/);
+});
+
 test('DAW tracks are written, read back, and from then on the instrument plays them', async t => {
     const { synth, daw, run } = setup(t);
     synth.lose = 7;   // a request now and then gets no answer
