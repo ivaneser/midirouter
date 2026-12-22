@@ -37,6 +37,10 @@ export const cardOfChoice = choice => (isCardChoice(choice) ? choice.slice(5) : 
 // The Pi's own 3.5 mm jack.
 export const isJackCard = card => /headphones|bcm2835/i.test(`${card.id} ${card.name}`);
 
+// A DAC board on the Pi's GPIO header (I2S): its driver only makes a card when the board is fitted.
+export const isDacCard = card => !card.instrument && card.playback?.length > 0
+    && /hifiberry|iqaudio|allo-?(boss|piano|katana)|pcm51\d\d|snd_?rpi_?/i.test(`${card.id} ${card.name}`);
+
 // The ALSA device that records from a chosen card, or null when it is not connected or cannot record.
 export function captureDeviceFor(choice, cards) {
     const card = cards.find(c => c.id === cardOfChoice(choice));
@@ -56,5 +60,6 @@ export function playbackDeviceFor(choice, cards) {
 export function describeCards(cards) {
     return cards.map(({ id, name, capture, playback, instrument }) => ({
         id, name, instrument, capture: capture.length > 0, playback: playback.length > 0,
+        ...(isDacCard({ id, name, instrument, playback }) ? { dac: true } : {}),
     }));
 }

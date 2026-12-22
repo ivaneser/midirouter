@@ -10,7 +10,7 @@ import { spawn, execSync } from 'child_process';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import fs from 'fs';
-import { listAudioCards, playbackDeviceFor, isCardChoice } from './audio-devices.js';
+import { listAudioCards, playbackDeviceFor, isCardChoice, isDacCard } from './audio-devices.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -57,8 +57,8 @@ export class MetronomeController {
         this.beats = options.beats || 4;
         // Click level: quiet next to the live audio that can play with it (MIDIR_METRONOME_VOLUME overrides).
         this.volume = options.volume || Number(process.env.MIDIR_METRONOME_VOLUME) || 0.3;
-        this.device = options.device || process.env.MIDIR_METRONOME_DEVICE || null;
-        this._defaultDevice = this.device;
+        this._defaultDevice = options.device || process.env.MIDIR_METRONOME_DEVICE || null;
+        this.device = this._autoDevice();
         this.output = 'auto';   // 'auto' | 'card:<id>' | 'jack' | 'usb' | 'hdmi'
         this.pythonPath = options.pythonPath || 'python3';
         this.metronomeScript = path.resolve(
@@ -130,14 +130,13 @@ export class MetronomeController {
         const device = this._deviceFor(choice);
         if (OUTPUT_CHOICES.includes(choice) && choice !== 'auto' && !device) return false;
         this.output = choice;
-        await this._useDevice(device || this._defaultDevice);
+        await this._useDevice(device || this._autoDevice());
         return true;
     }
 
     /** After a card was plugged in or out: the chosen card plays when it is there, the default output while it is not. */
     async refreshOutput() {
-        if (this.output === 'auto') return;
-        await this._useDevice(this._deviceFor(this.output) || this._defaultDevice);
+        await this._useDevice(this._deviceFor(this.output) || this._autoDevice());
     }
 
     /** Whether the chosen output is connected (auto always is). */
@@ -145,8 +144,15 @@ export class MetronomeController {
         return this.output === 'auto' || !!this._deviceFor(this.output);
     }
 
+    // Auto: the device given, else a DAC board on the Pi, else null (metronome.py takes the headphone jack).
+    _autoDevice() {
+        if (this._defaultDevice) return this._defaultDevice;
+        const dac = this._listCards().find(isDacCard);
+        return dac ? playbackDeviceFor(`card:${dac.id}`, [dac]) : null;
+    }
+
     _deviceFor(choice) {
-        if (choice === 'auto') return this._defaultDevice;
+        if (choice === 'auto') return this._autoDevice();
         if (isCardChoice(choice)) return playbackDeviceFor(choice, this._listCards());
         return resolveOutputDevice(choice, this._aplayList());
     }

@@ -2687,6 +2687,7 @@ class MIDIRouterWorker {
                 this._broadcastState();
                 break;
             case 'daw_reset_arm_record': {
+                this._sessionName = null;
                 // Reset: all clips to zero, default track/clip counts + ready for a new recording.
                 // First stop playback (note-offs) and the transport,
                 // then erase the clips; the default Mode is Play ('none').
@@ -3250,6 +3251,7 @@ class MIDIRouterWorker {
         state.audioOutAvailable = !!this._audioMetronomeAvailable;
         state.metronomeOutput = this.metronomeCtrl?.output || this._metronomeOutput;
         state.metronomeOutputPresent = this._audioMetronomeAvailable ? this.metronomeCtrl.outputPresent() : false;
+        state.sessionName = this._sessionName ?? null;   // the session last loaded or saved
         state.quantizeGrid = this.quantizeGrid;
         state.clipProgress = this._clipPlaybackProgress();
         parentPort?.postMessage({ type: 'daw_state', state });
@@ -3738,6 +3740,8 @@ class MIDIRouterWorker {
             fs.writeFileSync(file, JSON.stringify(data, null, 2));
             console.log(`[DAW] Session saved: ${name} (${notes} notes)`);
             this._noteRecentSession(name);
+            this._sessionName = name;
+            this._broadcastState();
             this._listSessions();
             return { ok: true, name, notes, overwritten };
         } catch (error) {
@@ -3773,6 +3777,7 @@ class MIDIRouterWorker {
                 setTimeout(() => { if (token === this._restoreToken) { restoreEdits(); this._broadcastState(); } }, wait).unref?.();
             } else restoreEdits();
             this._transportPlaying = false;
+            this._sessionName = name;
             this._clearStaleRecordingFeedback();
             this._refreshPadLeds();
             this._syncPadClock();
@@ -3795,6 +3800,7 @@ class MIDIRouterWorker {
             try {
                 fs.unlinkSync(path.join(this._sessionsDir(), `${name}.json`));
                 console.log(`[DAW] Session deleted: ${name}`);
+                if (this._sessionName === name) { this._sessionName = null; this._broadcastState(); }
                 result = { ok: true, name };
             } catch (error) {
                 console.error(`[DAW] Session delete failed: ${error.message}`);

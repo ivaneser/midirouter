@@ -23,6 +23,7 @@ import { listAudioCards, describeCards } from './audio-devices.js';
 import { serveWebRtcOffer } from './audio-webrtc.js';
 import { createUpstream } from './mcp-upstream.js';
 import { SystemStats } from './system-stats.js';
+import { ScreenController, screenState } from './screen-controller.js';
 import { deviceChannelKey } from './frontend/js/device-channels.js';
 import { deviceOfPort, fixedPart, fixedTracks, partTypesOf, setPartTypes } from './frontend/js/synth-catalog.js';
 import { effectWrite } from './device-sequencer.js';
@@ -1352,6 +1353,10 @@ function startServer() {
     setInterval(() => {
         if (wss?.clients.size) router._broadcast({ type: 'system-stats', stats: systemStats.sample() });
     }, 3000).unref();
+    // The small screen on the Pi's header, when one is fitted (its own stats: a CPU sample counts from the one before).
+    const screenStats = new SystemStats();
+    const screen = new ScreenController({ read: () => screenState(router.dawState, screenStats.sample()) });
+    screen.start();
 
     server.listen(PORT, '0.0.0.0', () => {
         console.log('\n========================================');
@@ -1409,6 +1414,7 @@ function startServer() {
         isShuttingDown = true;
         console.log('\n[SERVER] Shutting down...');
         router.cleanup();
+        screen.stop();
         audioCapture.stop();
         listenServer?.closeAllConnections();   // its audio streams are long-lived
         listenServer?.close();

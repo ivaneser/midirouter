@@ -155,6 +155,9 @@ systemctl enable midirouter.service
 systemctl restart midirouter.service
 log "midirouter.service enabled and started"
 
+# The DAC board and the small screen on the GPIO header: their drivers, whether or not they are fitted now.
+bash "${REPO_DIR}/setup-hats.sh" "$USER_NAME" || warn "the DAC and the screen could not be set up (setup-hats.sh)"
+
 # -----------------------------------------------------------------------------
 # 7. Optional: the "midirouter" Wi-Fi hotspot (phones and tablets reach the page without a network)
 # -----------------------------------------------------------------------------

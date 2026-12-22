@@ -247,6 +247,7 @@ audioOutput?.addEventListener('change', () => {
 const OLD_OUTPUTS = { jack: 'Headphone jack', usb: 'USB audio device', hdmi: 'HDMI' };
 function cardLabel(card) {
     if (/headphones|bcm2835/i.test(`${card.id} ${card.name}`)) return 'Headphone jack';
+    if (card.dac) return 'DAC (RCA, line out)';
     const hdmi = card.id.match(/^vc4hdmi(\d+)$/);
     if (hdmi) return `HDMI ${Number(hdmi[1]) + 1}`;
     return card.instrument ? `${card.name} (instrument)` : card.name;
@@ -282,8 +283,9 @@ function showAudioDevices(msg) {
     showAudioOutput();
 }
 function showAudioOutput() {
-    fillCardSelect(audioOutput, 'playback', audioOutputChoice, 'Auto (headphone jack)');
-    if (audioOutputState) audioOutputState.textContent = audioOutputChoice === 'auto' || audioOutputPresent ? '' : 'not connected: the jack plays';
+    const auto = audioCards.some(c => c.dac) ? 'DAC' : 'headphone jack';   // what Auto takes
+    fillCardSelect(audioOutput, 'playback', audioOutputChoice, `Auto (${auto})`);
+    if (audioOutputState) audioOutputState.textContent = audioOutputChoice === 'auto' || audioOutputPresent ? '' : `not connected: the ${auto === 'DAC' ? 'DAC' : 'jack'} plays`;
 }
 
 // The noise filter of the Pi's audio input: one central setting, chosen here (the listen page has no controls).
