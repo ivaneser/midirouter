@@ -12,8 +12,6 @@ export class DAWUI {
         this.padNotes = {}; // `trackIdx-slot` -> controller labels
         this._cueTimers = new Map();
         this._sessions = [];
-        this._recent = [];
-        this._activeSession = null; // name of the project currently loaded (shown green in header)
         this._initControls();
         this._initSessions();
         this._bindPadGestures();
@@ -114,7 +112,7 @@ export class DAWUI {
         if (!saveBtn && !loadBtn) return;
         if (saveBtn) {
             saveBtn.addEventListener('click', () => {
-                const name = prompt('Save session as:', this._activeSession || '');
+                const name = prompt('Save session as:', this.dawState?.sessionName || '');
                 if (name && name.trim()) this._send({ type: 'daw-save-session', name: name.trim() });
             });
         }
@@ -198,26 +196,19 @@ export class DAWUI {
         return row;
     }
 
-    // Header: quick-load buttons for the 3 sessions last loaded or saved (left of Save)
-    _renderRecentSessions() {
-        const box = document.getElementById('session-recent');
-        if (!box) return;
-        box.innerHTML = '';
-        for (const name of this._recent) {
-            const btn = document.createElement('button');
-            btn.className = 'btn btn-sm session-recent-item';
-            if (name === this._activeSession) btn.classList.add('btn-green');
-            btn.textContent = name;
-            btn.title = `Load "${name}"`;
-            btn.addEventListener('click', () => this._loadSession(name));
-            box.appendChild(btn);
-        }
+    // The page's title is the name of the session last loaded or saved; the router's own name while there is none.
+    _showSessionName(name) {
+        const heading = document.getElementById('page-title');
+        const caption = document.getElementById('page-caption');
+        if (!heading || heading.dataset.session === (name || '')) return;
+        heading.dataset.session = name || '';
+        heading.textContent = name || 'MIDI Router';
+        heading.title = name || '';
+        if (caption) caption.textContent = name ? 'MIDI Router' : 'Performance workspace';
+        document.title = name ? `${name} · MIDI Router` : 'MIDI Router · Session';
     }
 
-    // Load a project and mark it as the active one (green button in header)
     _loadSession(name) {
-        this._activeSession = name;
-        this._renderRecentSessions();
         this._send({ type: 'daw-load-session', name });
     }
 
@@ -394,6 +385,7 @@ export class DAWUI {
     handleMessage(msg) {
         if (msg.type === 'daw_state') {
             this.dawState = msg.payload;
+            this._showSessionName(msg.payload?.sessionName);
             this._syncControls();
             this._renderClockMasterUI();
             this._renderGrid();
@@ -427,18 +419,12 @@ export class DAWUI {
             this._flashPad(msg.event);
         } else if (msg.type === 'daw_session_list') {
             this._sessions = Array.isArray(msg.sessions) ? msg.sessions : [];
-            this._recent = Array.isArray(msg.recent) ? msg.recent : [];
             this._renderSessions();
-            this._renderRecentSessions();
         } else if (msg.type === 'device-sequencer-result') {
             this._sequencerResult(msg);
         } else if (msg.type === 'daw-session-loaded') {
             if (msg.ok) this._offerSessionToSequencers(msg.name);
         } else if (msg.type === 'daw_session_error') {
-            if (msg.name && msg.name === this._activeSession) {
-                this._activeSession = null;
-                this._renderRecentSessions();
-            }
             this._flashSessionStatus(msg.error || 'Session error', true);
         }
     }
