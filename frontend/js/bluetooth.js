@@ -7,11 +7,12 @@ const OPEN_KEY = 'bluetooth-open';
 export function bluetoothHint(status) {
     if (status.scanning) return 'Searching… Start Bluetooth pairing on the instrument now, and close its phone app: it talks to one device at a time.';
     if (!status.devices.some(device => device.midi)) return 'No Bluetooth instruments yet. Press Find, then start Bluetooth pairing on the instrument.';
-    return 'To connect a known instrument again, start Bluetooth pairing on it and press Connect. Bluetooth carries MIDI only: its sound still needs a cable.';
+    return 'A known instrument connects by itself; if it stays hidden, start Bluetooth pairing on it. Bluetooth carries MIDI only: its sound still needs a cable.';
 }
 
 export function deviceState(device, busy) {
     if (busy === device.id) return 'Working…';
+    if (device.looking && device.known) return 'Looking for it…';
     if (!device.connected) return device.known ? 'Known, not connected' : 'Found';
     if (device.cable) return 'Connected, waiting: the cable is used while it is plugged in';
     return device.inUse ? 'Connected' : 'Connected, opening its MIDI port…';
@@ -61,7 +62,7 @@ export function setupBluetooth({ send, doc = document }) {
                 el.addEventListener('click', () => send({ type, id: device.id }));
                 return el;
             };
-            row.append(name, state, device.connected
+            row.append(name, state, device.connected || (device.looking && device.known)
                 ? button('Disconnect', 'bluetooth-disconnect', 'Disconnect until you connect it again')
                 : button('Connect', 'bluetooth-connect', 'Connect it now'));
             if (device.known) row.append(button('Forget', 'bluetooth-forget', 'Forget this instrument'));

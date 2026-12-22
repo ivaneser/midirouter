@@ -2379,7 +2379,7 @@ class MIDIRouterWorker {
         const count = device.getPortCount();
         const real = [];
         // Always ignore our own ALSA client names and generic RtMidi virtual clients
-        const selfPorts = ['midirouter', 'rtmidi output client', 'rtmidi input client', 'rtmidi client'];
+        const selfPorts = ['midirouter', 'aseqdump', 'rtmidi output client', 'rtmidi input client', 'rtmidi client'];
         for (let i = 0; i < count; i++) {
             const name = device.getPortName(i);
             const lower = name.toLowerCase();

@@ -1,12 +1,16 @@
 // ---------------------------------------------------------------------------
-// `bluetooth-midi.js` — Find, pair and connect Bluetooth MIDI instruments.
+// `bluetooth-midi.js` — Find, connect and remember Bluetooth MIDI instruments.
 //
-// BlueZ, the system's Bluetooth service, does the MIDI itself: a connected
-// instrument becomes an ordinary ALSA port named "<name> Bluetooth", which the
-// router's hot-plug picks up like a USB one. This file only asks BlueZ to
-// search, pair, connect and forget, through `busctl`.
+// BlueZ, the system's Bluetooth service, only searches (asked through `busctl`).
+// The connection and the MIDI are our own program's, bluetooth/ble-midi.c, one
+// for each instrument: BlueZ's MIDI sends notes to the wrong channel and stalls
+// (see there). A connected instrument is an ordinary ALSA port named
+// "<name> Bluetooth", which the router's hot-plug picks up like a USB one.
 // ---------------------------------------------------------------------------
 import { execFile, spawn } from 'node:child_process';
+import { readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
 import { deviceOfPort } from './frontend/js/synth-catalog.js';
 
 /** The service every Bluetooth MIDI instrument offers. */
@@ -91,19 +95,113 @@ function busctl(args, timeoutMs = 10000) {
 // Holds the search for as long as it runs: BlueZ ends a search when the program that asked for it leaves.
 const startSearch = seconds => spawn('bluetoothctl', ['--timeout', String(seconds), 'scan', 'le'], { stdio: 'ignore' });
 
+const SOURCE = join(import.meta.dirname, 'bluetooth', 'ble-midi.c');
+const PROGRAM = join(import.meta.dirname, 'bluetooth', 'ble-midi');
+const KNOWN_FILE = join(import.meta.dirname, 'bluetooth-devices.json');
+const CONNECT_SECONDS = 40;
+
+const changedAt = path => { try { return statSync(path).mtimeMs; } catch { return 0; } };
+let building = null;
+/** Builds ble-midi when it is missing or older than its source. */
+function build() {
+    if (changedAt(PROGRAM) > changedAt(SOURCE)) return Promise.resolve();
+    return building ??= new Promise((resolve, reject) => {
+        const fresh = `${PROGRAM}.new`;
+        execFile('cc', ['-O2', '-o', fresh, SOURCE, '-lasound'], { timeout: 120000 }, (error, _, stderr) => {
+            building = null;
+            if (error) return reject(new Error(`ble-midi could not be built: ${String(stderr || error.message).trim().split('\n')[0]}`));
+            try { renameSync(fresh, PROGRAM); resolve(); } catch (problem) { reject(problem); }
+        });
+    });
+}
+
+// The program that holds the connection to one instrument; it writes its state as lines.
+async function openLink({ id, type, name }) {
+    await build();
+    return spawn(PROGRAM, [id, type, name], { stdio: ['ignore', 'pipe', 'inherit'] });
+}
+
+/** The instruments connected before: [{ id, type, name, on }]; `on` is false after Disconnect. */
+class KnownFile {
+    constructor(path = KNOWN_FILE) { this.path = path; }
+    read() { try { return JSON.parse(readFileSync(this.path, 'utf8')); } catch { return []; } }
+    write(list) { writeFileSync(this.path, JSON.stringify(list, null, 2)); }
+}
+
 const ERRORS = [
-    [/Authentication ?(Canceled|Failed|Rejected|Timeout)/i, 'The instrument refused the pairing. Start pairing on it again, then press Connect.'],
+    [/pairing failed|refused the connection/i, 'The instrument refused the connection. Start Bluetooth pairing on it again, then press Connect.'],
     [/UnknownObject|does ?n.t exist|does not exist/i, 'The instrument is out of sight. Search again.'],
-    [/timed? ?out|abort|ConnectionAttemptFailed|le-connection|NotAvailable/i, 'The instrument did not answer. Check that it is in pairing mode, near, and not connected to a phone.'],
+    [/offers no MIDI|does not send MIDI/i, 'This device has no Bluetooth MIDI.'],
+    [/timed? ?out|abort|no answer|refused|reset|host is down|unreachable/i, 'The instrument did not answer. Start Bluetooth pairing on it, and check that it is near and not connected to a phone.'],
 ];
 const explain = error => ERRORS.find(([pattern]) => pattern.test(error.message))?.[1] ?? `Bluetooth: ${error.message}`;
 
 export class BluetoothMidi {
-    constructor({ call = busctl, search = startSearch, changed = () => {} } = {}) {
-        Object.assign(this, { call, search, changed });
-        this.scan = null;     // the running search
-        this.busy = null;     // address of the instrument being connected, disconnected or forgotten
-        this.error = null;    // what went wrong last, for the page
+    constructor({ call = busctl, search = startSearch, open = openLink, known = new KnownFile(), changed = () => {}, connectMs = CONNECT_SECONDS * 1000 } = {}) {
+        Object.assign(this, { call, search, open, store: known, changed, connectMs });
+        this.known = known.read();
+        this.links = new Map();   // address -> { program, connected, stopped, waiting: [callback] }
+        this.scan = null;         // the running search
+        this.busy = null;         // address of the instrument being connected, disconnected or forgotten
+        this.error = null;        // what went wrong last, for the page
+    }
+
+    /** Looks for the instruments that were connected before, for as long as the router runs. */
+    start() {
+        for (const device of this.known) if (device.on) this._link(device);
+    }
+
+    _save() {
+        try { this.store.write(this.known); } catch (error) { console.error(`[BLUETOOTH] ${error.message}`); }
+    }
+
+    // Starts the program for an instrument; started again when it ends by itself.
+    _link(device) {
+        const link = { program: null, connected: false, stopped: false, waiting: new Set() };
+        this.links.set(device.id, link);
+        const tell = problem => { for (const callback of [...link.waiting]) callback(problem); };
+        const onLine = line => {
+            const [state, ...rest] = line.split(' ');
+            if (state === 'connecting') return;
+            const was = link.connected;
+            link.connected = state === 'connected' || (state === 'error' && was);
+            if (state === 'connected') tell(null);
+            if (state === 'error') tell(new Error(rest.join(' ')));
+            if (was !== link.connected || was) console.log(`[BLUETOOTH] ${device.name}: ${line}`);
+            if (was !== link.connected) this.changed();
+        };
+        const run = async () => {
+            if (link.stopped) return;
+            let ended = false;
+            const again = problem => {
+                if (ended) return;
+                ended = true;
+                const was = link.connected;
+                link.connected = false;
+                if (problem) tell(problem);
+                if (was) this.changed();
+                if (!link.stopped) link.timer = setTimeout(run, 5000).unref();
+            };
+            try {
+                const program = await this.open(device);
+                link.program = program;
+                if (link.stopped) program.kill();
+                createInterface({ input: program.stdout }).on('line', onLine);
+                program.once('error', again);
+                program.once('exit', () => again(new Error('the connection program ended')));
+            } catch (error) { again(error); }
+        };
+        run();
+        return link;
+    }
+
+    _unlink(id) {
+        const link = this.links.get(id);
+        if (!link) return;
+        link.stopped = true;
+        clearTimeout(link.timer);
+        this.links.delete(id);
+        link.program?.kill();
     }
 
     async _objects() {
@@ -124,19 +222,20 @@ export class BluetoothMidi {
         try { found = await this._objects(); } catch { return { ...base, available: false, devices: [] }; }
         if (!found.adapter) return { ...base, available: false, devices: [] };
         const used = ports.filter(isBluetoothPort);
+        const describe = (id, name, midi, known) => {
+            const connected = this.links.get(id)?.connected === true;
+            return {
+                id, name, midi, known, connected,
+                looking: this.links.has(id) && !connected,
+                inUse: connected && used.some(port => clientName(port) === name.trim().toLowerCase()),
+                cable: connected && ports.some(port => !isBluetoothPort(port) && sameInstrument(name, port)),
+            };
+        };
         const isMidi = d => (d.UUIDs ?? []).some(id => id.toLowerCase() === MIDI_SERVICE);
         // An instrument may name its services only once it is connected: the page also gives the others that have a name.
-        const devices = found.devices
-            .filter(d => isMidi(d) || (d.Name && !d.Paired && !d.Trusted && !d.Connected))
-            .map(d => {
-                const name = d.Alias || d.Name || d.Address;
-                const connected = d.Connected === true;
-                return {
-                    id: d.Address, name, midi: isMidi(d), known: d.Paired === true || d.Trusted === true, connected,
-                    inUse: connected && used.some(port => clientName(port) === name.trim().toLowerCase()),
-                    cable: connected && ports.some(port => !isBluetoothPort(port) && sameInstrument(name, port)),
-                };
-            })
+        const others = found.devices.filter(d => !this.known.some(k => k.id === d.Address) && (isMidi(d) || (d.Name && !d.Paired && !d.Connected)));
+        const devices = [...this.known.map(k => describe(k.id, k.name, true, true)),
+            ...others.map(d => describe(d.Address, d.Alias || d.Name || d.Address, isMidi(d), false))]
             .sort((a, b) => Number(b.known) - Number(a.known) || a.name.localeCompare(b.name));
         return { ...base, available: true, blocked: found.adapter.PowerState === 'off-blocked', devices };
     }
@@ -179,10 +278,7 @@ export class BluetoothMidi {
         this.error = null;
         this.changed();
         try {
-            const { adapter, devices } = await this._objects();
-            const device = devices.find(d => d.Address === id);
-            if (!adapter || !device) throw new Error('UnknownObject');
-            await action(device, adapter);
+            await action();
         } catch (error) {
             console.warn(`[BLUETOOTH] ${error.message}`);
             this.error = explain(error);
@@ -192,27 +288,58 @@ export class BluetoothMidi {
         }
     }
 
-    /** Connects an instrument and remembers it (`Trusted`). */
+    // BlueZ must not hold the instrument: it takes one connection, and BlueZ would open its own MIDI port on it.
+    async _takeFromBlueZ(id) {
+        const { adapter, devices } = await this._objects();
+        const device = devices.find(d => d.Address === id);
+        if (adapter && device) await this.call(['call', 'org.bluez', adapter.path, ADAPTER, 'RemoveDevice', 'o', device.path]);
+        return device;
+    }
+
+    /** Connects an instrument and remembers it: the router then connects it by itself whenever it is there. */
     connect(id) {
-        return this._act(id, async device => {
+        return this._act(id, async () => {
             this.stopScan();
-            const ask = (method, timeoutMs) => this.call(['call', 'org.bluez', device.path, DEVICE, method], timeoutMs);
-            // Connected first, not paired: some instruments refuse pairing altogether, and one that needs it is
-            // paired by BlueZ when it asks. Pairing is the second try.
-            try { await ask('Connect', 30000); } catch (error) {
-                if (device.Paired || /UnknownObject|does ?n.t exist/i.test(error.message)) throw error;
-                await ask('Pair', 30000);
-                await ask('Connect', 30000);
+            const known = this.known.find(k => k.id === id);
+            const seen = await this._takeFromBlueZ(id);
+            if (!known && !seen) throw new Error('UnknownObject');
+            const device = known ?? { id, type: seen.AddressType === 'random' ? 'random' : 'public', name: seen.Alias || seen.Name || id };
+            if (this.links.get(id)?.connected) return;
+            const link = this.links.get(id) ?? this._link(device);
+            let answer, timer;
+            try {
+                await new Promise((resolve, reject) => {
+                    answer = problem => (problem ? reject(problem) : resolve());
+                    link.waiting.add(answer);
+                    timer = setTimeout(() => reject(new Error('timed out')), this.connectMs);
+                });
+            } catch (error) {
+                if (!known) this._unlink(id);
+                throw error;
+            } finally {
+                clearTimeout(timer);
+                link.waiting.delete(answer);
+                if (known) known.on = true;
+                else if (link.connected) this.known.push({ ...device, on: true });
+                this._save();
             }
-            await this.call(['set-property', 'org.bluez', device.path, DEVICE, 'Trusted', 'b', 'true']);
         });
     }
 
     disconnect(id) {
-        return this._act(id, device => this.call(['call', 'org.bluez', device.path, DEVICE, 'Disconnect']));
+        return this._act(id, async () => {
+            this._unlink(id);
+            const known = this.known.find(k => k.id === id);
+            if (known) { known.on = false; this._save(); }
+        });
     }
 
     forget(id) {
-        return this._act(id, (device, adapter) => this.call(['call', 'org.bluez', adapter.path, ADAPTER, 'RemoveDevice', 'o', device.path]));
+        return this._act(id, async () => {
+            this._unlink(id);
+            this.known = this.known.filter(k => k.id !== id);
+            this._save();
+            await this._takeFromBlueZ(id);
+        });
     }
 }

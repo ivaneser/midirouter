@@ -579,6 +579,7 @@ function deviceLists() {
 // Bluetooth MIDI instruments (the page's Devices section): the open pages hear of every change.
 const bluetooth = new BluetoothMidi({ changed: async () => router._broadcast(await bluetoothMessage()) });
 const bluetoothMessage = async () => ({ type: 'bluetooth', ...await bluetooth.status(portNames()) });
+if (process.platform === 'linux') bluetooth.start();
 let calibrating = false;   // one latency calibration at a time
 const mcp = createMcpServer({
     upstream: createUpstream({ url: process.env.MCPI_URL ?? 'http://127.0.0.1:8000/mcp', token: process.env.MCPI_TOKEN }),
