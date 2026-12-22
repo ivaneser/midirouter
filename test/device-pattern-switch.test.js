@@ -48,8 +48,23 @@ test('with Play every such track starts on the pattern of its clip', () => {
     w.daw.setOnDevice(0, [1, 2]);
     w.daw.setOnDevice(1, [1]);
     w.daw.clipState[0] = 1;   // chosen while stopped
+    w._ledBy = 'SEQTRAK';     // started with the instrument's own Play: track 2 follows with its first clip
     w._selectDevicePatternsForStart();
     assert.deepEqual(w.selects.map(s => s.slice(0, 3)), [['SEQTRAK', 1, 1], ['SEQTRAK', 8, 0]]);
+});
+
+test("the DAW's own Play starts only the clips chosen, not the other tracks written into the instrument", () => {
+    const w = worker();
+    w.daw.setClipNotes(0, 0, [note(36, 0)], 1);
+    w.daw.setClipNotes(0, 1, [note(38, 0)], 1);
+    w.daw.setClipNotes(1, 0, [note(60, 0)], 8);
+    w.daw.setOnDevice(0, [1, 2]);
+    w.daw.setOnDevice(1, [1]);
+    w.daw.clipState[0] = 1;
+    w._ledBy = null;
+    w._selectDevicePatternsForStart();
+    assert.deepEqual(w.selects.map(s => s.slice(0, 3)), [['SEQTRAK', 1, 1]]);
+    assert.equal(w.daw.clipState[1], -1, 'track 2 stays stopped');
 });
 
 test('a song switches the instrument to the pattern of its next step at the end of the clip', async () => {

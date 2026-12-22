@@ -1304,9 +1304,11 @@ class MIDIRouterWorker {
         playback.patternTimer = setTimeout(() => this._selectDevicePattern(trackIdx, pattern), Math.max(0, at - performance.now()));
     }
 
-    // Before Play: every such track starts on the pattern of the clip it starts with.
+    // Before Play: every such track starts on the pattern of the clip it starts with. Started on an instrument, the
+    // instrument plays all its tracks, so a track written into it with no clip chosen follows with its first clip;
+    // with the DAW's Play only the clips chosen (queued) start.
     _selectDevicePatternsForStart() {
-        this.daw.followDeviceTracks();
+        if (this._ledBy) this.daw.followDeviceTracks();
         this.daw.tracks.forEach((track, trackIdx) => {
             const slot = this.daw.clipState[trackIdx];
             if (track.onDevice && slot >= 0) this._selectDevicePattern(trackIdx, this._devicePattern(trackIdx, slot));
@@ -1995,7 +1997,7 @@ class MIDIRouterWorker {
 
     // Play: every clip queued while the transport was stopped starts now, all from their beat 0 together.
     _startQueuedClips() {
-        this.daw.followDeviceTracks();
+        if (this._ledBy) this.daw.followDeviceTracks();   // see _selectDevicePatternsForStart
         const gridNow = this.daw._pressTime(performance.now());
         this._broadcastHeld = true;
         try {
