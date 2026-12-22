@@ -5,6 +5,7 @@ a line to stdin: {"session": name or null, "cpu": %, "tempC": C, "mem": %, "disk
 (% or null) that is shown in place of the session. It answers "ready", then "button up" and "button down"
 for its two buttons. A long press turns the picture a quarter: clockwise with the button on GPIO23,
 counter-clockwise with the one on GPIO24. That is kept in screen-settings.json.
+A red dot on the bars of the CPU and the temperature marks their highest value of the last 10 minutes.
 
     screen.py --detect            exit code 0 when the screen is there, 3 when it is not
     screen.py --preview out.png   draw the first line of stdin into a picture (no screen needed)
@@ -13,6 +14,7 @@ The panel cannot be read back, but its two buttons have 10K pull-ups to 3.3 V: w
 pull-downs on, both pins read high only when the board is fitted.
 Pins: SPI0 CE0, DC GPIO25, backlight GPIO22, buttons GPIO23 and GPIO24.
 """
+import collections
 import functools
 import json
 import os
@@ -33,6 +35,8 @@ FONT_DIR = os.environ.get("MIDIROUTER_SCREEN_FONTS", "/usr/share/fonts/truetype/
 
 BACKGROUND, DIM, TEXT = (0, 0, 0), (128, 146, 160), (236, 242, 246)
 TRACK = (38, 48, 56)
+PEAK = (255, 48, 48)
+PEAK_KEYS, PEAK_SECONDS = ("cpu", "tempC"), 600
 LEVELS = {"ok": (163, 224, 122), "warn": (255, 190, 92), "high": (240, 110, 110)}
 LIMITS = {"cpu": (70, 90), "tempC": (70, 80), "mem": (75, 90), "disk": (80, 92)}   # from here on: warn, high
 
@@ -80,6 +84,13 @@ def bar(draw, left, right, top, height, percent, colour):
         draw.rounded_rectangle((left, top, end, top + height), height // 2, fill=colour)
 
 
+def dot(draw, left, right, middle, percent):
+    """A small red dot on a bar, with a black rim so that it stands out from a red bar too."""
+    x = left + 3 + (right - left - 6) * min(100, max(0, percent)) / 100
+    draw.ellipse((x - 5, middle - 5, x + 5, middle + 5), fill=BACKGROUND)
+    draw.ellipse((x - 4, middle - 4, x + 4, middle + 4), fill=PEAK)
+
+
 def draw_session(draw, name, left, right):
     draw.text((left, 9), "SESSION", font=font(13, True), fill=DIM)
     face, lines = fit_name(draw, str(name or "Not saved yet"), right - left)
@@ -116,6 +127,9 @@ def render(state):
         draw.text((left, y + 9), label, font=font(16), fill=DIM, anchor="lm")
         draw.text((right, y + 9), f"{round(value)}{unit}" if known else "–", font=font(18, True), fill=colour, anchor="rm")
         bar(draw, left, right, y + 22, 6, value if known else 0, colour)
+        peak = (state.get("peaks") or {}).get(key)
+        if peak is not None:
+            dot(draw, left, right, y + 25, peak)
     return image
 
 
@@ -204,16 +218,34 @@ def is_up(pin, turn, swap=SWAP):
     return (pin == (BUTTONS[0] if turn % 360 in (0, 270) else BUTTONS[1])) != swap
 
 
+class Peak:
+    """The highest value of the last PEAK_SECONDS."""
+    def __init__(self):
+        self.values = collections.deque()   # (time, value), each lower than the one before: the first is the highest
+
+    def add(self, value, now):
+        if isinstance(value, (int, float)):
+            while self.values and self.values[-1][1] <= value:
+                self.values.pop()
+            self.values.append((now, value))
+        while self.values and now - self.values[0][0] > PEAK_SECONDS:
+            self.values.popleft()
+        return self.values[0][1] if self.values else None
+
+
 class Screen:
     """What is shown, and how it is turned. The states and the buttons come from two threads."""
     def __init__(self, panel, base=0, path=SETTINGS):
         self.panel, self.base, self.path = panel, base, path
         self.turn = load_turn(path)
         self.state = None
+        self.peaks = {key: Peak() for key in PEAK_KEYS}
         self.lock = threading.Lock()
 
     def show(self, state):
         with self.lock:
+            now = time.monotonic()
+            state = {**state, "peaks": {key: peak.add(state.get(key), now) for key, peak in self.peaks.items()}}
             if state != self.state:
                 self.state = state
                 self._draw()

@@ -219,3 +219,23 @@ open(path, 'w').write('{"clockwise": 45}'); print(screen.load_turn(path))`;
     const out = execFileSync('python3', ['-c', code, join(import.meta.dirname, '..'), join(temp(t), 'screen.json')], { encoding: 'utf8' }).trim().split('\n');
     assert.deepEqual(out, ['button up', 'button up', 'button up', '[180, 90, 0, 270] 270 270', '0', '270', '0']);
 });
+
+test('screen.py: the red dots stand at the highest CPU and temperature of the last 10 minutes', t => {
+    const code = `
+import sys
+sys.path.insert(0, sys.argv[1]); sys.dont_write_bytecode = True
+import screen
+p = screen.Peak()
+print([p.add(v, at) for v, at in ((20, 0), (90, 10), (30, 20), (None, 30), (40, 610), (10, 611), (10, 1300))])
+class Picture:
+    def rotate(self, angle): return self
+class Panel:
+    def show(self, image): pass
+seen = []
+screen.render = lambda state: (seen.append(state["peaks"]), Picture())[1]
+s = screen.Screen(Panel(), path=sys.argv[2])
+for cpu in (50, 8, 8): s.show({"cpu": cpu, "tempC": 48, "mem": 61})
+print(seen)`;
+    const out = execFileSync('python3', ['-c', code, join(import.meta.dirname, '..'), join(temp(t), 'screen.json')], { encoding: 'utf8' }).trim().split('\n');
+    assert.deepEqual(out, ['[20, 90, 90, 90, 90, 40, 10]', "[{'cpu': 50, 'tempC': 48}, {'cpu': 50, 'tempC': 48}]"]);
+});
