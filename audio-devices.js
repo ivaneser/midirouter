@@ -56,6 +56,9 @@ export function playbackDeviceFor(choice, cards) {
     return isJackCard(card) ? `hw:${card.id}` : `plughw:CARD=${card.id},DEV=${card.playback[0]}`;
 }
 
+// The card an ALSA device name plays on (plughw:CARD=X,DEV=0 or hw:X), or null.
+export const cardOfDevice = device => String(device ?? '').match(/^(?:plug)?hw:(?:CARD=)?([^,]+)/)?.[1] ?? null;
+
 // What the page shows in its lists.
 export function describeCards(cards) {
     return cards.map(({ id, name, capture, playback, instrument }) => ({

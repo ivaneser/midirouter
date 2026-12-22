@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """The router's small screen: a 1.3" 240x240 colour TFT (ST7789) on the Pi's GPIO header, showing the
 session's name and the load of the Pi. Started by screen-controller.js, which writes one JSON object
-a line to stdin: {"session": name or null, "cpu": %, "tempC": C, "mem": %, "disk": %}.
+a line to stdin: {"session": name or null, "cpu": %, "tempC": C, "mem": %, "disk": %}; with a "volume"
+(% or null) that is shown in place of the session. It answers "ready", then "button up" and "button down"
+for its two buttons (held: again and again).
 
     screen.py --detect            exit code 0 when the screen is there, 3 when it is not
     screen.py --preview out.png   draw the first line of stdin into a picture (no screen needed)
@@ -10,14 +12,19 @@ The panel cannot be read back, but its two buttons have 10K pull-ups to 3.3 V: w
 pull-downs on, both pins read high only when the board is fitted.
 Pins: SPI0 CE0, DC GPIO25, backlight GPIO22, buttons GPIO23 and GPIO24.
 """
+import functools
 import json
 import os
+import queue
 import signal
 import sys
+import threading
 import time
 
 SIZE = 240
 DC, BACKLIGHT, BUTTONS = 25, 22, (23, 24)
+UP, DOWN = BUTTONS if os.environ.get("MIDIROUTER_SCREEN_BUTTONS") != "swap" else BUTTONS[::-1]
+HOLD, REPEAT = 0.5, 0.15   # seconds until a held button repeats, and between repeats
 ABSENT = 3   # exit code: no screen fitted
 ROW_OFFSET = 80   # the panel shows 240 of the controller's 320 rows
 FONT_DIR = os.environ.get("MIDIROUTER_SCREEN_FONTS", "/usr/share/fonts/truetype/dejavu")
@@ -34,6 +41,7 @@ def level(key, value):
 
 
 # ---- Drawing ----
+@functools.lru_cache(maxsize=None)
 def font(size, bold=False):
     from PIL import ImageFont
     try:
@@ -63,18 +71,39 @@ def fit_name(draw, name, width):
     return face, [first, rest]
 
 
+def bar(draw, left, right, top, height, percent, colour):
+    draw.rounded_rectangle((left, top, right, top + height), height // 2, fill=TRACK)
+    end = left + (right - left) * min(100, max(0, percent)) / 100
+    if end - left >= height:
+        draw.rounded_rectangle((left, top, end, top + height), height // 2, fill=colour)
+
+
+def draw_session(draw, name, left, right):
+    draw.text((left, 9), "SESSION", font=font(13, True), fill=DIM)
+    face, lines = fit_name(draw, str(name or "Not saved yet"), right - left)
+    top = 55 - (14 if len(lines) > 1 else 0)
+    for i, line in enumerate(lines):
+        draw.text((left, top + i * 28), line, font=face, fill=TEXT if name else DIM, anchor="lm")
+
+
+def draw_volume(draw, percent, left, right):
+    draw.text((left, 9), "VOLUME", font=font(13, True), fill=DIM)
+    if percent is None:
+        draw.text((left, 55), "No control", font=font(26, True), fill=DIM, anchor="lm")
+        return
+    draw.text((left, 47), f"{percent}%", font=font(34, True), fill=TEXT, anchor="lm")
+    bar(draw, left, right, 72, 10, percent, TEXT)
+
+
 def render(state):
     from PIL import Image, ImageDraw
     image = Image.new("RGB", (SIZE, SIZE), BACKGROUND)
     draw = ImageDraw.Draw(image)
     left, right = 12, SIZE - 12
-    draw.text((left, 9), "SESSION", font=font(13, True), fill=DIM)
-    name = state.get("session")
-    face, lines = fit_name(draw, str(name or "Not saved yet"), right - left)
-    height = 28 if len(lines) > 1 else 0
-    top = 55 - height // 2
-    for i, line in enumerate(lines):
-        draw.text((left, top + i * 28), line, font=face, fill=TEXT if name else DIM, anchor="lm")
+    if "volume" in state:
+        draw_volume(draw, state["volume"], left, right)
+    else:
+        draw_session(draw, state.get("session"), left, right)
     draw.line((left, 91, right, 91), fill=TRACK)
     rows = (("CPU", "cpu", "%"), ("Temp", "tempC", "°C"), ("Memory", "mem", "%"), ("Disk", "disk", "%"))
     for i, (label, key, unit) in enumerate(rows):
@@ -84,11 +113,7 @@ def render(state):
         colour = LEVELS[level(key, value)] if known else DIM
         draw.text((left, y + 9), label, font=font(16), fill=DIM, anchor="lm")
         draw.text((right, y + 9), f"{round(value)}{unit}" if known else "–", font=font(18, True), fill=colour, anchor="rm")
-        draw.rounded_rectangle((left, y + 22, right, y + 28), 3, fill=TRACK)
-        if known:
-            end = left + (right - left) * min(100, max(0, value)) / 100
-            if end - left >= 6:
-                draw.rounded_rectangle((left, y + 22, end, y + 28), 3, fill=colour)
+        bar(draw, left, right, y + 22, 6, value if known else 0, colour)
     return image
 
 
@@ -116,6 +141,41 @@ def detect(lgpio, chip):
     finally:
         for pin in BUTTONS:
             lgpio.gpio_free(chip, pin)
+
+
+def repeat_presses(events, pressed, tell):
+    """Turns the buttons' edges (pin, level) into presses: one at once, more while it is held. None ends it."""
+    held, again = None, 0
+    while True:
+        try:
+            event = events.get(timeout=None if held is None else max(0, again - time.monotonic()))
+        except queue.Empty:
+            if pressed(held):
+                tell(held)
+                again = time.monotonic() + REPEAT
+            else:
+                held = None   # its release was missed
+            continue
+        if event is None:
+            return
+        pin, level = event
+        if level == 0:   # pressed: it pulls the pin low
+            held, again = pin, time.monotonic() + HOLD
+            tell(pin)
+        elif level == 1 and pin == held:
+            held = None
+
+
+def watch_buttons(lgpio, chip):
+    events = queue.Queue()
+    callbacks = []
+    for pin in BUTTONS:
+        lgpio.gpio_claim_alert(chip, pin, lgpio.BOTH_EDGES, lgpio.SET_PULL_UP)
+        lgpio.gpio_set_debounce_micros(chip, pin, 15000)
+        callbacks.append(lgpio.callback(chip, pin, lgpio.BOTH_EDGES, lambda _chip, gpio, level, _tick: events.put((gpio, level))))
+    tell = lambda pin: print("button up" if pin == UP else "button down", flush=True)
+    threading.Thread(target=repeat_presses, args=(events, lambda pin: lgpio.gpio_read(chip, pin) == 0, tell), daemon=True).start()
+    return callbacks
 
 
 class Panel:
@@ -175,6 +235,10 @@ def main():
     turn = int(os.environ.get("MIDIROUTER_SCREEN_ROTATE", "0"))
     panel = Panel(lgpio, chip)
     print("ready", flush=True)
+    try:
+        buttons = watch_buttons(lgpio, chip)   # kept: they work as long as they are referred to
+    except Exception as error:   # the picture does not depend on them
+        print(f"no buttons: {error}", file=sys.stderr, flush=True)
     shown = None
     try:
         for line in sys.stdin:

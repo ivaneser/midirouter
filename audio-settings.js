@@ -17,6 +17,7 @@ export class AudioSettings {
         this.filter = FILTER_CHOICES.includes(fallback) ? fallback : 'light';
         this.quality = 'opus-96';
         this.packing = 'balanced';
+        this.volumes = {};     // card id -> percent, once set with the screen's buttons
         this.input = 'auto';   // the card the audio is recorded from: auto or card:<id>
         try {
             if (existsSync(path)) {
@@ -25,6 +26,8 @@ export class AudioSettings {
                 if (QUALITY_CHOICES.includes(saved.quality)) this.quality = saved.quality;
                 if (PACKING_CHOICES.includes(saved.packing)) this.packing = saved.packing;
                 if (isCardChoice(saved.input)) this.input = saved.input;
+                for (const [card, percent] of Object.entries(saved.volumes ?? {}))
+                    if (Number.isInteger(percent) && percent >= 0 && percent <= 100) this.volumes[card] = percent;
             }
         } catch (error) {
             console.error('[SERVER] Could not load audio settings:', error.message);
@@ -32,7 +35,8 @@ export class AudioSettings {
     }
 
     _save() {
-        writeFileSync(`${this.path}.tmp`, JSON.stringify({ filter: this.filter, quality: this.quality, packing: this.packing, input: this.input }, null, 2));
+        writeFileSync(`${this.path}.tmp`, JSON.stringify({ filter: this.filter, quality: this.quality, packing: this.packing, input: this.input,
+            ...(Object.keys(this.volumes).length ? { volumes: this.volumes } : {}) }, null, 2));
         renameSync(`${this.path}.tmp`, this.path);
     }
 
@@ -58,6 +62,11 @@ export class AudioSettings {
         this.input = input;
         this._save();
         return input;
+    }
+
+    setVolume(card, percent) {
+        this.volumes[card] = percent;
+        this._save();
     }
 
     // Returns the new packing, or null for one that does not exist.

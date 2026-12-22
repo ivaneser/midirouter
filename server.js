@@ -19,7 +19,8 @@ import { createAudioThread } from './audio-thread.js';
 import { serveRecording } from './audio-record.js';
 import { createListenServer, listenOnFirstFree } from './listen-server.js';
 import { AudioSettings, PACKING_FRAMES } from './audio-settings.js';
-import { listAudioCards, describeCards } from './audio-devices.js';
+import { listAudioCards, describeCards, isJackCard } from './audio-devices.js';
+import { OutputVolume } from './output-volume.js';
 import { serveWebRtcOffer } from './audio-webrtc.js';
 import { createUpstream } from './mcp-upstream.js';
 import { SystemStats } from './system-stats.js';
@@ -1355,7 +1356,16 @@ function startServer() {
     }, 3000).unref();
     // The small screen on the Pi's header, when one is fitted (its own stats: a CPU sample counts from the one before).
     const screenStats = new SystemStats();
-    const screen = new ScreenController({ read: () => screenState(router.dawState, screenStats.sample()) });
+    // Its two buttons turn the volume of the card the router plays on.
+    const volume = new OutputVolume({
+        card: () => (router.dawState ? router.dawState.audioOutputCard ?? audioCards.find(isJackCard)?.id ?? null : null),
+        saved: { get: card => audioSettings.volumes[card], set: (card, percent) => audioSettings.setVolume(card, percent) },
+    });
+    setInterval(() => volume.sync(), 3000).unref();
+    const screen = new ScreenController({
+        read: () => screenState(router.dawState, screenStats.sample()),
+        onButton: button => volume.step(button === 'up' ? 1 : -1).then(percent => screen.showVolume(percent)),
+    });
     screen.start();
 
     server.listen(PORT, '0.0.0.0', () => {

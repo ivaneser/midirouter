@@ -5,7 +5,9 @@ import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, rmSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { listAudioCards, describeCards, isDacCard } from '../audio-devices.js';
+import { listAudioCards, describeCards, isDacCard, cardOfDevice } from '../audio-devices.js';
+import { AudioSettings } from '../audio-settings.js';
+import { OutputVolume } from '../output-volume.js';
 import { MetronomeController } from '../metronome-controller.js';
 import { ScreenController, SCREEN_ABSENT, screenState } from '../screen-controller.js';
 
@@ -106,4 +108,93 @@ test('setup-hats.sh adds the drivers once, for every model, and keeps the old fi
     assert.doesNotMatch(readFileSync(`${file}.before-midirouter-hats`, 'utf8'), /hifiberry/);
     // In a terminal bash sets LINES to the window's height after a command: it once got into config.txt.
     assert.doesNotMatch(readFileSync(join(import.meta.dirname, '..', 'setup-hats.sh'), 'utf8'), /\bLINES\b/);
+});
+
+function mixer(level = 100, control = 'Digital') {
+    const calls = [];
+    const run = async args => {
+        calls.push(args.join(' '));
+        if (args.includes('scontrols')) return control ? `Simple mixer control 'Analogue',0\nSimple mixer control '${control}',0\n` : '';
+        if (args.includes('sset')) level = Number(args.at(-1).replace('%', ''));
+        return `  Front Left: Playback 207 [${level}%] [0.00dB] [on]\n`;
+    };
+    return { run, calls, level: () => level };
+}
+const store = (values = {}) => ({ values, get: card => values[card], set: (card, percent) => { values[card] = percent; } });
+
+test('the buttons step the volume of the card that plays, and it is kept', async () => {
+    const m = mixer(100), saved = store();
+    const volume = new OutputVolume({ card: () => 'sndrpihifiberry', saved, run: m.run });
+    assert.deepEqual(await Promise.all([volume.step(-1), volume.step(-1), volume.step(-1)]), [95, 90, 85], 'quick presses add up');
+    assert.equal(m.calls.at(-1), '-M -c sndrpihifiberry sset Digital 85%');
+    assert.deepEqual(saved.values, { sndrpihifiberry: 85 });
+    const odd = new OutputVolume({ card: () => 'x', saved: store(), run: mixer(63).run });
+    assert.equal(await odd.step(1), 65);
+    const low = new OutputVolume({ card: () => 'x', saved: store(), run: mixer(3).run });
+    assert.equal(await low.step(-1), 0);
+    assert.equal(await low.step(-1), 0);
+    assert.equal(await new OutputVolume({ card: () => 'x', saved: store(), run: mixer(50, null).run }).step(1), null, 'no control');
+    assert.equal(await new OutputVolume({ card: () => null, saved: store(), run: m.run }).step(1), null, 'no card');
+});
+
+test('a card gets its kept volume once when it begins to play; one never set is left alone', async () => {
+    const m = mixer(100);
+    let card = 'Headphones';
+    const volume = new OutputVolume({ card: () => card, saved: store({ dac: 40 }), run: m.run });
+    await volume.sync();
+    assert.equal(m.calls.length, 0);
+    card = 'dac';
+    await volume.sync(); await volume.sync();
+    assert.equal(m.calls.filter(c => c.includes('sset')).length, 1);
+    assert.equal(m.level(), 40);
+    assert.equal(await volume.step(1), 45);
+});
+
+test('volumes survive a restart of the router', t => {
+    const file = join(temp(t), 'audio-settings.json');
+    new AudioSettings(file).setVolume('dac', 45);
+    assert.deepEqual(new AudioSettings(file).volumes, { dac: 45 });
+});
+
+test('the card is read from the ALSA device name', () => {
+    assert.equal(cardOfDevice('plughw:CARD=sndrpihifiberry,DEV=0'), 'sndrpihifiberry');
+    assert.equal(cardOfDevice('hw:Headphones'), 'Headphones');
+    assert.equal(cardOfDevice(null), null);
+});
+
+test('a button is passed on, and the volume is on the screen for a moment', t => {
+    t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+    const proc = fakeProcess(), pressed = [];
+    const screen = new ScreenController({ mode: 'auto', exists: () => true, run: () => proc, read: () => ({ session: 'A' }), onButton: b => pressed.push(b) });
+    screen.start();
+    proc.stdout.emit('data', 'ready\n');
+    proc.stdout.emit('data', 'button up\nbutton down\n');
+    assert.deepEqual(pressed, ['up', 'down']);
+    const last = () => JSON.parse(proc.stdin.lines.at(-1));
+    screen.showVolume(70);
+    assert.deepEqual(last(), { session: 'A', volume: 70 });
+    t.mock.timers.tick(1400);
+    screen.showVolume(75);
+    t.mock.timers.tick(1400);
+    assert.equal(last().volume, 75, 'the regular update does not hide it');
+    t.mock.timers.tick(200);
+    assert.deepEqual(last(), { session: 'A' });
+    screen.stop();
+});
+
+test('screen.py: a press tells once, a held button repeats, a missed release ends it', () => {
+    const code = `
+import queue, sys, threading, time
+sys.path.insert(0, sys.argv[1]); sys.dont_write_bytecode = True
+import screen
+def run(steps, down):
+    events, told = queue.Queue(), []
+    t = threading.Thread(target=screen.repeat_presses, args=(events, lambda p: down[0], told.append)); t.start()
+    for wait, event in steps: time.sleep(wait); events.put(event)
+    t.join(); return told
+print(run([(0, (23, 0)), (.1, (23, 1)), (.7, (24, 0)), (.1, (24, 1)), (0, None)], [True]))
+print(len(run([(0, (23, 0)), (.73, (23, 1)), (.4, None)], [True])))
+print(len(run([(0, (23, 0)), (1, None)], [False])))`;
+    const out = execFileSync('python3', ['-c', code, join(import.meta.dirname, '..')], { encoding: 'utf8' }).trim().split('\n');
+    assert.deepEqual(out, ['[23, 24]', '3', '1']);
 });

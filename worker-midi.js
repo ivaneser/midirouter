@@ -16,7 +16,7 @@ import { ControllerEngine, matches } from './controller-engine.js';
 import { ExternalMidiClock } from './external-midi-clock.js';
 import { ClockMaster, clockOutputsFor, stablePortKey } from './clock-master.js';
 import { MetronomeController } from './metronome-controller.js';
-import { isCardChoice } from './audio-devices.js';
+import { isCardChoice, cardOfDevice } from './audio-devices.js';
 import { aconnectPortDisplayName, isInputSubscribed } from './alsa-subscriptions.js';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -3251,6 +3251,7 @@ class MIDIRouterWorker {
         state.audioOutAvailable = !!this._audioMetronomeAvailable;
         state.metronomeOutput = this.metronomeCtrl?.output || this._metronomeOutput;
         state.metronomeOutputPresent = this._audioMetronomeAvailable ? this.metronomeCtrl.outputPresent() : false;
+        state.audioOutputCard = cardOfDevice(this.metronomeCtrl?.device);   // null: the jack
         state.sessionName = this._sessionName ?? null;   // the session last loaded or saved
         state.quantizeGrid = this.quantizeGrid;
         state.clipProgress = this._clipPlaybackProgress();
