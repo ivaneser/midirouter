@@ -5,6 +5,24 @@ import { deviceOfPort } from './synth-catalog.js?v=37';
 // The name a device gives itself: its MIDI port without the port and address ("SEQTRAK", not "SEQTRAK:SEQTRAK MIDI 1 20:0").
 const portDeviceName = port => String(port).split(':')[0].replace(/\s+\d+:\d+$/, '').trim() || String(port);
 
+// The buttons that export to and import from an instrument's sequencer: the instrument drawn on the right (a box with
+// knobs and pads), an arrow going into it or coming out of it. The words are its tooltip and its accessible name.
+const ARROWS = { export: 'M1.5 10h10M8 6.5l3.5 3.5L8 13.5', import: 'M12.5 10h-10M6 6.5L2.5 10 6 13.5' };
+const GEAR = '<rect x="15.5" y="3" width="15" height="14" rx="2"/>'
+    + '<g fill="currentColor" stroke="none"><circle cx="19.5" cy="7.2" r="1.5"/><circle cx="24" cy="7.2" r="1.5"/><circle cx="27.5" cy="7.2" r=".9"/>'
+    + '<rect x="18" y="11.5" width="2.4" height="2.4" rx=".4"/><rect x="21.6" y="11.5" width="2.4" height="2.4" rx=".4"/><rect x="25.2" y="11.5" width="2.4" height="2.4" rx=".4"/></g>';
+// Its tooltip is drawn by the page (data-tip), at once: the browser's own (title) waits about a second.
+function iconButton(kind, label, tip, className, onClick, caption) {
+    const b = Object.assign(document.createElement('button'), { type: 'button', className: `${className} btn-icon` });
+    b.addEventListener('click', onClick);
+    b.setAttribute('aria-label', label);
+    b.dataset.tip = tip;
+    b.innerHTML = `<svg viewBox="0 0 32 20" width="34" height="21" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${ARROWS[kind]}"/>${GEAR}</svg>`;
+    if (caption) b.append(Object.assign(document.createElement('span'), { textContent: caption }));
+    return b;
+}
+const busyButton = text => Object.assign(document.createElement('button'), { type: 'button', className: 'btn-on-device', textContent: text, disabled: true });
+
 export class DAWUI {
     constructor(deviceManager) {
         this.deviceManager = deviceManager;
@@ -422,8 +440,6 @@ export class DAWUI {
             this._renderSessions();
         } else if (msg.type === 'device-sequencer-result') {
             this._sequencerResult(msg);
-        } else if (msg.type === 'daw-session-loaded') {
-            if (msg.ok) this._offerSessionToSequencers(msg.name);
         } else if (msg.type === 'daw_session_error') {
             this._flashSessionStatus(msg.error || 'Session error', true);
         }
@@ -627,7 +643,7 @@ export class DAWUI {
         const sequencers = synths.map(d => d.name).filter(name => deviceOfPort(name).sequencer);
         // ...and which other instruments are connected: a track on one of their channels plays there, not on the sequencer.
         this._otherSynths = synths.map(d => d.name).filter(name => !deviceOfPort(name).sequencer);
-        if (sequencers.join('\n') !== (this._sequencerDevices || []).join('\n')) { this._sequencerDevices = sequencers; if (this.dawState) this._renderGrid(); }
+        if (sequencers.join('\n') !== (this._sequencerDevices || []).join('\n')) { this._sequencerDevices = sequencers; this._renderSessionSequencers(); if (this.dawState) this._renderGrid(); }
         // The device's own name ("Blofeld", not "Blofeld · MIDI 1" or its address); a second one of the same kind is numbered.
         const seen = new Map();
         const label = d => {
@@ -1010,26 +1026,6 @@ export class DAWUI {
         const devices = (this._sequencerDevices || []).filter(device => deviceOfPort(device)?.parts?.[track.channel - 1]);
         if (!devices.length) return null;
         const clips = (track.clips || []).filter(clip => clip?.notes > 0).length;
-        const button = (text, title, className, onClick) => {
-            const b = Object.assign(document.createElement('button'), { type: 'button', textContent: text, title, className });
-            b.addEventListener('click', onClick);
-            return b;
-        };
-        // The instrument drawn on the right (a box with knobs and pads); export is an arrow going into it, import one
-        // coming out of it. The words are its tooltip and its accessible name.
-        const ARROWS = { export: 'M1.5 10h10M8 6.5l3.5 3.5L8 13.5', import: 'M12.5 10h-10M6 6.5L2.5 10 6 13.5' };
-        const GEAR = '<rect x="15.5" y="3" width="15" height="14" rx="2"/>'
-            + '<g fill="currentColor" stroke="none"><circle cx="19.5" cy="7.2" r="1.5"/><circle cx="24" cy="7.2" r="1.5"/><circle cx="27.5" cy="7.2" r=".9"/>'
-            + '<rect x="18" y="11.5" width="2.4" height="2.4" rx=".4"/><rect x="21.6" y="11.5" width="2.4" height="2.4" rx=".4"/><rect x="25.2" y="11.5" width="2.4" height="2.4" rx=".4"/></g>';
-        // Its tooltip is drawn by the page (data-tip), at once: the browser's own (title) waits about a second.
-        const iconButton = (kind, label, title, className, onClick, caption) => {
-            const b = button('', '', `${className} btn-icon`, onClick);
-            b.setAttribute('aria-label', label);
-            b.dataset.tip = title;
-            b.innerHTML = `<svg viewBox="0 0 32 20" width="34" height="21" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${ARROWS[kind]}"/>${GEAR}</svg>`;
-            if (caption) b.append(Object.assign(document.createElement('span'), { textContent: caption }));
-            return b;
-        };
         const start = (device, op, text) => {
             this._sequencerBusy = index;
             this._sequencerBusyText = text;
@@ -1040,8 +1036,8 @@ export class DAWUI {
         };
         const row = document.createElement('div');
         row.className = 'track-device-row';
-        if (this._sequencerBusy === index || this._projectWriting) {
-            row.append(Object.assign(button(this._projectWriting ? 'Writing…' : this._sequencerBusyText || 'Writing…', '', 'btn-on-device', () => {}), { disabled: true }));
+        if (this._sequencerBusy === index || this._projectBusy) {
+            row.append(busyButton(this._projectBusy || this._sequencerBusyText || 'Writing…'));
             return row;
         }
         for (const device of devices) {
@@ -1072,34 +1068,62 @@ export class DAWUI {
         return row;
     }
 
-    // A session just loaded from memory with clips on the channels of a connected sequencer: offer to make the project
-    // chosen on it anew from them (every pattern of every track; a copy of the old one is kept on the router).
-    _offerSessionToSequencers(name) {
-        const tracks = this.dawState?.tracks || [];
-        for (const device of this._sequencerDevices || []) {
-            const parts = deviceOfPort(device)?.parts || [];
-            const mine = tracks.map((track, index) => ({ track, index }))
-                .filter(({ track }) => parts[track.channel - 1] && (track.clips || []).some(clip => clip?.notes > 0));
-            if (!mine.length) continue;
-            const deviceLabel = portDeviceName(device);
-            const channels = mine.map(({ track }) => track.channel).join(', ');
-            if (!confirm(`Session "${name}" has clips for the ${deviceLabel} (channel ${channels}). Write them to the ${deviceLabel}?
+    // Next to Save and Load: the whole session to the sequencer of a connected instrument, and back. Hidden without one.
+    _renderSessionSequencers() {
+        const box = document.getElementById('session-sequencers');
+        if (!box) return;
+        const devices = this._sequencerDevices || [];
+        box.hidden = !devices.length;
+        if (this._projectBusy) { box.replaceChildren(busyButton(this._projectBusy)); return; }
+        box.replaceChildren(...devices.flatMap(device => {
+            const name = portDeviceName(device), caption = devices.length > 1 ? name : '';
+            return [
+                iconButton('export', `Export the whole session to the ${name}`, `Export session to ${name}`, 'btn-on-device', () => this._exportSession(device), caption),
+                iconButton('import', `Import the whole session from the ${name}`, `Import session from ${name}`, 'btn-on-device', () => this._importSession(device), caption),
+            ];
+        }));
+    }
 
-The project chosen on the ${deviceLabel} is made anew: every pattern of its ${parts.length} tracks is deleted, the clips of each track become its patterns 1, 2, … and the tempo becomes ${Math.round(this.dawState.tempo)}. A copy of the old project is kept. Its sequencer must be stopped. This takes a minute or more.`)) continue;
-            this._projectWriting = (this._projectWriting || 0) + 1;
-            this._renderGrid();
-            this._flashSessionStatus(`Writing session "${name}" into the ${deviceLabel}…`);
-            this._send({ type: 'device-sequencer', target: device, op: 'replace_project', args: { tracks: mine.map(({ index }) => index) } });
-            clearTimeout(this._projectTimer);   // no answer can come when the connection broke meanwhile
-            this._projectTimer = setTimeout(() => { this._projectWriting = 0; if (this.dawState) this._renderGrid(); }, 610000);
-        }
+    _projectStart(device, op, args, text) {
+        this._projectBusy = text;
+        this._renderSessionSequencers();
+        this._renderGrid();
+        this._send({ type: 'device-sequencer', target: device, op, args });
+        clearTimeout(this._projectTimer);   // no answer can come when the connection broke meanwhile
+        this._projectTimer = setTimeout(() => this._projectEnd(), 610000);
+    }
+
+    _projectEnd() {
+        clearTimeout(this._projectTimer);
+        this._projectBusy = null;
+        this._renderSessionSequencers();
+    }
+
+    // The project chosen on the instrument is made anew from the session (every pattern of every track; the router keeps a copy of the old one).
+    _exportSession(device) {
+        if (!this.dawState) return;
+        const parts = deviceOfPort(device)?.parts || [], name = portDeviceName(device);
+        const mine = this.dawState.tracks.map((track, index) => ({ track, index }))
+            .filter(({ track }) => parts[track.channel - 1] && (track.clips || []).some(clip => clip?.notes > 0));
+        if (!mine.length) { this._flashSessionStatus(`The session has no clips on the channels of the ${name}`, true); return; }
+        if (!confirm(`Write the whole session to the ${name}?
+
+The project chosen on the ${name} is made anew: every pattern of its ${parts.length} tracks is deleted, the clips on channel ${mine.map(({ track }) => track.channel).join(', ')} become patterns 1, 2, … of these tracks and the tempo becomes ${Math.round(this.dawState.tempo)}. A copy of the old patterns is kept. Its sequencer must be stopped. This can take a minute or more.`)) return;
+        this._projectStart(device, 'replace_project', { tracks: mine.map(({ index }) => index) }, 'Writing…');
+    }
+
+    _importSession(device) {
+        if (!this.dawState) return;
+        const parts = deviceOfPort(device)?.parts || [], name = portDeviceName(device);
+        if (!confirm(`Read the whole project chosen on the ${name} into this session?
+
+Every pattern with notes of its ${parts.length} tracks becomes the clip with the same number, and the tempo is taken over. All other clips and the songs on channels 1-${parts.length} are deleted: save the session first if you need them. Nothing changes on the ${name}. Its sequencer and the DAW must be stopped.`)) return;
+        this._projectStart(device, 'import_project', {}, 'Reading…');
     }
 
     _sequencerResult(msg) {
-        if (msg.op === 'replace_project') {
-            this._projectWriting = Math.max(0, (this._projectWriting || 0) - 1);
-            if (!this._projectWriting) clearTimeout(this._projectTimer);
-        } else {
+        if (msg.op === 'replace_project' || msg.op === 'import_project') this._projectEnd();
+        else {
             clearTimeout(this._sequencerTimer);
             this._sequencerBusy = null;
         }
@@ -1113,13 +1137,16 @@ The project chosen on the ${deviceLabel} is made anew: every pattern of its ${pa
             const { track, pattern } = msg.written.at(-1);
             const dropped = msg.written.reduce((sum, w) => sum + (w.dropped || 0), 0);
             this._flashSessionStatus(`Written and checked: track ${track}, ${pattern === 1 ? 'pattern 1' : `patterns 1-${pattern}`}${dropped ? `; ${dropped} notes left out (one note per step on drum tracks)` : ''}${msg.followsMidiClock ? '' : '. The instrument does not follow MIDI clock: set its MIDI Sync to Auto'}`);
+        } else if (msg.ok && msg.op === 'import_project') {
+            const count = msg.imported.reduce((sum, t) => sum + t.clips.length, 0);
+            this._flashSessionStatus(`Session read: ${count} pattern${count === 1 ? '' : 's'} on channel ${msg.imported.map(t => t.channel).join(', ')}`);
         } else if (msg.ok && msg.op === 'import_tracks') {
             const done = msg.imported?.[0];
             const clips = done?.clips || [];
             const text = clips.length ? clips.map(c => `pattern ${c.pattern} → clip ${c.clip}`).join(', ') : 'no pattern with notes';
             this._flashSessionStatus(`Imported into track ${done?.track ?? ''}: ${text}${done?.cleared?.length ? `; emptied clip ${done.cleared.join(', ')}` : ''}${done?.preset ? `; preset ${done.preset}` : ''}`);
         } else if (msg.ok && msg.op === 'enable_replies') this._flashSessionStatus('The instrument answers now: try again');
-        else if (!msg.ok && /does not answer/.test(msg.error) && ['send_tracks', 'replace_project', 'import_tracks'].includes(msg.op)) {
+        else if (!msg.ok && /does not answer/.test(msg.error) && ['send_tracks', 'replace_project', 'import_tracks', 'import_project'].includes(msg.op)) {
             if (confirm('The instrument does not answer, and nothing was written or read.\n\nMost likely its USB MIDI setting "Transmit System Exclusive" is off. Switch it on?')) this._send({ type: 'device-sequencer', target: msg.target, op: 'enable_replies' });
         } else if (!msg.ok) this._flashSessionStatus(msg.error, true);
     }

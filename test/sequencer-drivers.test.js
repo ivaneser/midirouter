@@ -65,7 +65,7 @@ test('export and import work the same with any sequencer the router has a driver
     const { imported } = await run('import_tracks', { tracks: [0] });
     assert.deepEqual(imported[0].clips.map(c => [c.pattern, c.clip, c.beats]), [[1, 1, 4], [2, 2, 8], [4, 3, 16]]);
     assert.deepEqual(daw.tracks[0].clips[2].notes.map(n => [n.note, n.start, n.channel]), [[41, 12, 14]]);
-    assert.equal(daw.getState().tracks[0].onDevice, 'current', 'the clips are now what the instrument holds, in order');
+    assert.equal(daw.getState().tracks[0].onDevice, null, 'clip 3 is pattern 4 there, not 3: the router plays the track');
 
     hub.selectPattern(port, 14, 2);
     assert.equal(driver.selected.get(13), 2);

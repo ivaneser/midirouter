@@ -44,7 +44,7 @@ export class DeviceSequencers {
             return driver[name];
         };
         const action = { status: () => driver.status(link), enable_replies: () => needs('enableReplies')(link), read: () => this._read(driver, link, args), write: () => this._write(target, driver, link, args),
-            send_tracks: () => this._sendTracks(target, driver, link, args), replace_project: () => this._replaceProject(target, driver, link, args), import_tracks: () => this._importTracks(target, driver, link, args), restore: () => this._restore(target, driver, link, args),
+            send_tracks: () => this._sendTracks(target, driver, link, args), replace_project: () => this._replaceProject(target, driver, link, args), import_tracks: () => this._importTracks(target, driver, link, args), import_project: () => this._importProject(target, driver, link, args), restore: () => this._restore(target, driver, link, args),
             part_types: () => this._partTypes(needs('partType'), link, args), track_effects: () => this._trackEffects(needs('trackEffects'), link, args),
             set_part_type: () => this._setPartType(target, driver, link, args) }[op];
         if (!action) throw new SequencerError(`unknown action "${op}"`);
@@ -174,13 +174,64 @@ export class DeviceSequencers {
                 else this.daw.setClipNotes(index, slot, notes, channel, undefined, 0, steps);
                 clips.push({ pattern: k + 1, clip: slot + 1, notes: notes.length, beats: steps / 4 });
             });
-            const inOrder = clips.map(c => c.clip - 1).every((slot, i, all) => i === 0 || slot > all[i - 1]) && !cleared.length;
+            // Clip k with notes is taken for pattern k: a pattern left empty between them breaks that.
+            const inOrder = clips.every((c, i) => c.pattern === i + 1 && (i === 0 || c.clip > clips[i - 1].clip)) && !cleared.length;
             this.daw.setOnDevice(index, inOrder && clips.length ? filledClips(source).map(clipSignature) : null, deviceName(target));
             // The sound the instrument plays on this track becomes the track's preset (kept in the session).
             if (preset != null) this.onPreset(target, channel, preset);
             imported.push({ track: index + 1, clips, cleared, ...(preset != null ? { preset } : {}) });
         }
         return { imported };
+    }
+
+    // The whole project chosen on the instrument -> the DAW session, the way back of replace_project: every pattern with
+    // notes of every track, pattern k into clip k of the DAW track with its channel (added when there is none), with the
+    // track's sound and the tempo. The tracks on the instrument's channels then hold only what it holds: their other clips
+    // and their songs go. Tracks on other channels stay. Everything is read before anything is changed.
+    async _importProject(target, driver, link, { tempo = true }) {
+        const { tracks: TRACKS, patterns: PATTERNS } = driver.limits;
+        const assertIdle = () => {
+            if (this.daw.recording) throw new SequencerError('a recording is running');
+            if (this.daw.playing) throw new SequencerError('stop the DAW first: its clips are about to be replaced');
+        };
+        assertIdle();
+        const read = [];
+        for (let channel = 1; channel <= TRACKS; channel++) {
+            const patterns = (await driver.readPatterns(link, channel - 1, [...Array(PATTERNS).keys()])).patterns.filter(p => p.notes.length);
+            if (patterns.length) read.push({ channel, patterns, preset: driver.trackSound ? await driver.trackSound(link, channel - 1) : null });
+        }
+        if (!read.length) throw new SequencerError('the project chosen on the instrument has no notes; the session is unchanged');
+        const status = await driver.status(link);
+        assertIdle();
+        const missing = read.filter(({ channel }) => !this.daw.tracks.some(t => t.channel === channel)).length;
+        if (missing > this.daw.getState().maxTracks - this.daw.tracks.length) throw new SequencerError(`the session has no room for ${missing} more tracks`);
+
+        this.daw.tracks.forEach((track, index) => {
+            if (track.channel > TRACKS) return;
+            track.clips.forEach((_, slot) => this.daw.clearClip(index, slot));
+            track.song = { steps: [], mode: 'off', pos: 0 };
+            this.daw.setOnDevice(index, null);
+        });
+        if (tempo && status.tempo) this.daw.setTempo(status.tempo);
+        const bar = 4 * Math.max(1, this.daw._metronomeBeatsPerMeasure || 4);   // 16th steps in a bar
+        const imported = [];
+        for (const { channel, patterns, preset } of read) {
+            let index = this.daw.tracks.findIndex(t => t.channel === channel);
+            if (index < 0) this.daw.setTrackChannel(index = this.daw.addTrack(), channel);
+            const track = this.daw.tracks[index];
+            const clips = [];
+            for (const { pattern, steps, notes } of patterns) {
+                while (track.clips.length <= pattern && this.daw.addClip(index) >= 0);
+                if (steps % bar === 0) this.daw.setClipNotes(index, pattern, notes, channel, steps / bar);
+                else this.daw.setClipNotes(index, pattern, notes, channel, undefined, 0, Math.max(1, steps));
+                clips.push({ pattern: pattern + 1, clip: pattern + 1, notes: notes.length, beats: steps / 4 });
+            }
+            // Clip k with notes is taken for pattern k: true only without an empty pattern between them.
+            if (clips.every((c, i) => c.pattern === i + 1)) this.daw.setOnDevice(index, filledClips(track).map(clipSignature), deviceName(target));
+            if (preset != null) this.onPreset(target, channel, preset);
+            imported.push({ track: index + 1, channel, clips, ...(preset != null ? { preset } : {}) });
+        }
+        return { ...status, imported };
     }
 
     async _restore(target, driver, link, { backup }) {

@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#101418">
     <meta name="color-scheme" content="dark">
     <title>MIDI Router · Session</title>
-    <link rel="stylesheet" href="/css/style.css?v=143">
+    <link rel="stylesheet" href="/css/style.css?v=144">
 </head>
 <body>
     <div id="app">
@@ -21,6 +21,8 @@
                         <button id="btn-load-session" class="btn btn-sm" title="Load a saved recording" aria-haspopup="true" aria-expanded="false">Load</button>
                         <div id="session-picker" class="session-picker" hidden></div>
                     </div>
+                    <!-- Export and import of the whole session, for each connected instrument with a sequencer -->
+                    <div id="session-sequencers" class="session-sequencers" hidden></div>
                 </div>
                 <button id="btn-connect" class="btn btn-connect is-offline" title="Not connected: click to connect" aria-pressed="false">Connect</button>
                 <button id="btn-panic" class="btn btn-danger" title="Release held notes on every MIDI output and channel">Panic</button>
@@ -312,6 +314,7 @@
                 <ul>
                     <li><strong>Save</strong> — saves all clips, notes, songs, BPM and mode to <code>sessions/&lt;name&gt;.json</code>.</li>
                     <li><strong>Load</strong> — lists saved sessions to load or delete. The title at the top of the page is the name of the session last loaded or saved.</li>
+                    <li><strong>Export / import icons</strong> next to Load (shown while an instrument with its own sequencer is connected) — write the whole session into the project chosen on the instrument, or read every pattern with notes of every track from it.</li>
                     <li>Routing presets (Routing → Save / 📂 Load) store routing only and are separate from sessions.</li>
                 </ul>
 
@@ -346,6 +349,6 @@
         <span data-stat="disk" title="Disk used"></span>
     </footer>
 
-    <script type="module" src="/js/app.js?v=157"></script>
+    <script type="module" src="/js/app.js?v=158"></script>
 </body>
 </html>

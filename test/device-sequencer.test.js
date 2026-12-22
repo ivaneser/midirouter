@@ -383,3 +383,55 @@ test('replace_project makes the whole project anew from a session: its clips as 
     await run('restore');
     assert.deepEqual(structuredClone(synth.patterns), before, 'the old project comes back');
 });
+
+test('import_project reads every pattern with notes of every track into the session, and nothing else stays on these channels', async t => {
+    const { synth, daw, sequencers, run } = setup(t);
+    const presets = [];
+    sequencers.onPreset = (target, channel, preset) => presets.push([channel, preset]);
+    await run('write', { track: 1, pattern: 1, beats: 4, notes: [note(60, 0), note(60, 1)] });
+    await run('write', { track: 1, pattern: 2, beats: 2, notes: [note(60, 0.5)] });
+    await run('write', { track: 8, pattern: 6, beats: 8, notes: [note(50, 5, 1)] });
+    await run('write', { track: 11, pattern: 1, beats: 4, notes: [note(64, 0)] });
+    synth._write(0x30, 0x40, 0x76, [0, 97]);
+    const before = structuredClone(synth.patterns);
+    daw.setClipNotes(2, 0, [note(40, 0)], 3);    // nothing of it on the instrument
+    daw.setClipNotes(0, 3, [note(41, 0)], 1);    // a clip further on, in a song
+    daw.tracks[0].song = { steps: [3], mode: 'play', pos: 0 };
+    daw.setClipNotes(1, 0, [note(42, 0)], 12);   // another instrument's channel
+    const count = daw.tracks.length;
+
+    daw.playing = true;
+    await assert.rejects(run('import_project'), /stop the DAW first/);
+    daw.playing = false;
+    assert.equal(daw.tracks[2].clips[0].notes.length, 1, 'nothing was changed');
+
+    const result = await run('import_project');
+    assert.deepEqual(result.imported.map(i => [i.channel, i.clips.map(c => [c.clip, c.notes, c.beats])]), [[1, [[1, 2, 4], [2, 1, 2]]], [8, [[6, 1, 8]]], [11, [[1, 1, 4]]]]);
+    const filled = Object.fromEntries(daw.tracks.map(x => [x.channel, x.clips.flatMap((c, i) => (c.notes.length ? [i + 1] : []))]).filter(([, clips]) => clips.length));
+    assert.deepEqual(filled, { 1: [1, 2], 8: [6], 11: [1], 12: [1] });
+    assert.equal(new Set(daw.tracks.map(x => x.channel)).size >= 4 && daw.tracks.length >= count, true);
+    assert.deepEqual(daw.tracks[0].song, { steps: [], mode: 'off', pos: 0 });
+    assert.equal(daw.tempo, 97);
+    const state = Object.fromEntries(daw.getState().tracks.map(x => [x.channel, x.onDevice]));
+    assert.deepEqual([state[1], state[8], state[11]], ['current', null, 'current'], 'a clip that is not the pattern of its place in the row is played by the router');
+    assert.deepEqual(presets.map(p => p[0]), [1, 8, 11], 'the sounds of the tracks that were read');
+    assert.deepEqual(structuredClone(synth.patterns), before, 'the instrument is not changed');
+
+    synth.patterns.forEach(track => track.forEach(p => { p.length = 0; }));
+    await assert.rejects(run('import_project'), /no notes; the session is unchanged/);
+    assert.equal(daw.tracks[0].clips[0].notes.length, 2);
+});
+
+test('import_project keeps the DAW tempo on request, and changes nothing when the session has no room for the tracks', async t => {
+    const { synth, daw, run } = setup(t);
+    await run('write', { track: 8, pattern: 1, beats: 4, notes: [note(50, 0)] });
+    synth._write(0x30, 0x40, 0x76, [0, 97]);
+    daw.setTempo(133);
+    await run('import_project', { tempo: false });
+    assert.equal(daw.tempo, 133);
+    while (daw.addTrack() >= 0);
+    daw.tracks.forEach((x, i) => daw.setTrackChannel(i, 12));
+    daw.setClipNotes(0, 0, [note(40, 0)], 12);
+    await assert.rejects(run('import_project'), /no room for 1 more/);
+    assert.equal(daw.tracks[0].clips[0].notes.length, 1);
+});
