@@ -104,4 +104,6 @@ test('setup-hats.sh adds the drivers once, for every model, and keeps the old fi
     run();
     assert.equal(readFileSync(file, 'utf8'), once);
     assert.doesNotMatch(readFileSync(`${file}.before-midirouter-hats`, 'utf8'), /hifiberry/);
+    // In a terminal bash sets LINES to the window's height after a command: it once got into config.txt.
+    assert.doesNotMatch(readFileSync(join(import.meta.dirname, '..', 'setup-hats.sh'), 'utf8'), /\bLINES\b/);
 });

@@ -18,15 +18,15 @@ fi
 [ -w "$CONFIG" ] || { echo "[hats] run it with sudo: sudo bash setup-hats.sh"; exit 1; }
 
 # Only what is not there yet, in a block of its own that applies to every model.
-LINES=()
-grep -qE '^\s*dtparam=(.*,)?spi=on' "$CONFIG" || LINES+=("dtparam=spi=on")
-grep -qE '^\s*dtoverlay=(hifiberry|iqaudio|allo)-' "$CONFIG" || LINES+=("dtoverlay=hifiberry-dacplus")
-if [ "${#LINES[@]}" -eq 0 ]; then
+ADDED=()
+grep -qE '^\s*dtparam=(.*,)?spi=on' "$CONFIG" || ADDED+=("dtparam=spi=on")
+grep -qE '^\s*dtoverlay=(hifiberry|iqaudio|allo)-' "$CONFIG" || ADDED+=("dtoverlay=hifiberry-dacplus")
+if [ "${#ADDED[@]}" -eq 0 ]; then
     echo "[hats] $CONFIG already has the DAC and the screen"
 else
     cp -p "$CONFIG" "$CONFIG.before-midirouter-hats"
-    { printf '\n[all]\n# midirouter: HiFi DAC (PCM5122) and 1.3" TFT screen\n'; printf '%s\n' "${LINES[@]}"; } >> "$CONFIG"
-    echo "[hats] added to $CONFIG: ${LINES[*]} (the old file: $CONFIG.before-midirouter-hats)"
+    { printf '\n[all]\n# midirouter: HiFi DAC (PCM5122) and 1.3" TFT screen\n'; printf '%s\n' "${ADDED[@]}"; } >> "$CONFIG"
+    echo "[hats] added to $CONFIG: ${ADDED[*]} (the old file: $CONFIG.before-midirouter-hats)"
 fi
 
 if [ "${MIDIR_CONFIG_ONLY:-0}" != "1" ]; then
