@@ -92,8 +92,8 @@ function busctl(args, timeoutMs = 10000) {
 const startSearch = seconds => spawn('bluetoothctl', ['--timeout', String(seconds), 'scan', 'le'], { stdio: 'ignore' });
 
 const ERRORS = [
-    [/AuthenticationCanceled|AuthenticationFailed|AuthenticationRejected|AuthenticationTimeout/i, 'The instrument refused the pairing. Start pairing on it again, then press Connect.'],
-    [/UnknownObject|does not exist|doesn't exist/i, 'The instrument is out of sight. Search again.'],
+    [/Authentication ?(Canceled|Failed|Rejected|Timeout)/i, 'The instrument refused the pairing. Start pairing on it again, then press Connect.'],
+    [/UnknownObject|does ?n.t exist|does not exist/i, 'The instrument is out of sight. Search again.'],
     [/timed? ?out|abort|ConnectionAttemptFailed|le-connection|NotAvailable/i, 'The instrument did not answer. Check that it is in pairing mode, near, and not connected to a phone.'],
 ];
 const explain = error => ERRORS.find(([pattern]) => pattern.test(error.message))?.[1] ?? `Bluetooth: ${error.message}`;
@@ -127,17 +127,17 @@ export class BluetoothMidi {
         const isMidi = d => (d.UUIDs ?? []).some(id => id.toLowerCase() === MIDI_SERVICE);
         // An instrument may name its services only once it is connected: the page also gives the others that have a name.
         const devices = found.devices
-            .filter(d => isMidi(d) || (d.Name && !d.Paired && !d.Connected))
+            .filter(d => isMidi(d) || (d.Name && !d.Paired && !d.Trusted && !d.Connected))
             .map(d => {
                 const name = d.Alias || d.Name || d.Address;
                 const connected = d.Connected === true;
                 return {
-                    id: d.Address, name, midi: isMidi(d), paired: d.Paired === true, connected,
+                    id: d.Address, name, midi: isMidi(d), known: d.Paired === true || d.Trusted === true, connected,
                     inUse: connected && used.some(port => clientName(port) === name.trim().toLowerCase()),
                     cable: connected && ports.some(port => !isBluetoothPort(port) && sameInstrument(name, port)),
                 };
             })
-            .sort((a, b) => Number(b.paired) - Number(a.paired) || a.name.localeCompare(b.name));
+            .sort((a, b) => Number(b.known) - Number(a.known) || a.name.localeCompare(b.name));
         return { ...base, available: true, blocked: found.adapter.PowerState === 'off-blocked', devices };
     }
 
@@ -192,14 +192,19 @@ export class BluetoothMidi {
         }
     }
 
-    /** Pairs an instrument met for the first time, and connects it. From then on it connects by itself. */
+    /** Connects an instrument and remembers it (`Trusted`). */
     connect(id) {
         return this._act(id, async device => {
             this.stopScan();
             const ask = (method, timeoutMs) => this.call(['call', 'org.bluez', device.path, DEVICE, method], timeoutMs);
-            if (!device.Paired) await ask('Pair', 45000);
+            // Connected first, not paired: some instruments refuse pairing altogether, and one that needs it is
+            // paired by BlueZ when it asks. Pairing is the second try.
+            try { await ask('Connect', 30000); } catch (error) {
+                if (device.Paired || /UnknownObject|does ?n.t exist/i.test(error.message)) throw error;
+                await ask('Pair', 30000);
+                await ask('Connect', 30000);
+            }
             await this.call(['set-property', 'org.bluez', device.path, DEVICE, 'Trusted', 'b', 'true']);
-            await ask('Connect', 30000);   // already connected after pairing: BlueZ then answers at once
         });
     }
 

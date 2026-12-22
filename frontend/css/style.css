@@ -165,7 +165,11 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 /* Bluetooth MIDI, under the connected devices. */
 .bluetooth { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
 .bluetooth[hidden] { display: none; }
-.bluetooth-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.bluetooth-title { display: flex; align-items: center; gap: 6px 12px; cursor: pointer; list-style: none; }
+.bluetooth-title::-webkit-details-marker { display: none; }
+.bluetooth-title::before { content: "▸"; color: var(--accent); }
+.bluetooth[open] > .bluetooth-title::before { content: "▾"; }
+.bluetooth-title .bluetooth-state { flex: 1 1 0; min-width: 0; font-size: .8125rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bluetooth-title h4 { margin: 0; }
 .bluetooth .tab-hint { margin: 8px 0; }
 .bluetooth .tab-hint.error { color: #ff9aa6; }

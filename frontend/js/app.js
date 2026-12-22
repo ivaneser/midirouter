@@ -8,7 +8,7 @@ import { AudioListener, sliderToGain } from './audio-listener.js?v=15';
 import { attachMidiKnob } from './midi-knob.js?v=26';
 import { MidiKeyboard } from './midi-keyboard.js?v=58';
 import { SectionOrder } from './section-order.js?v=1';
-import { setupBluetooth } from './bluetooth.js?v=1';
+import { setupBluetooth } from './bluetooth.js?v=3';
 
 // Auto-detect WebSocket URL from current page location
 (function autoDetectWsUrl() {

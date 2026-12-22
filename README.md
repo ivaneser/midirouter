@@ -64,7 +64,7 @@ See [DEVICE-MAPPING.md](DEVICE-MAPPING.md) for map formats and supported paramet
 [DEVICE-CONFIG.md](DEVICE-CONFIG.md) for adding an instrument from a configuration file (import and export in the page and over MCP).
 
 #### Bluetooth MIDI instruments
-Devices → **Bluetooth MIDI** → **Find**, start Bluetooth pairing on the instrument, then **Connect**. BlueZ makes it an ordinary MIDI port, which the router picks up within a few seconds; a paired instrument connects by itself later. Bluetooth carries MIDI only, not the instrument's sound, with a delay that varies a little. An instrument that is also plugged in by cable is used through the cable: its Bluetooth port is left out, because as two ports it would be sent its own notes. On a Pi set up before this, switch Bluetooth on once with `sudo rfkill unblock bluetooth` (it stays on after a restart).
+Devices → **Bluetooth MIDI** → **Find**, start Bluetooth pairing on the instrument, then **Connect**. BlueZ makes it an ordinary MIDI port, which the router picks up within a few seconds; the Pi remembers it, and **Connect** is enough next time (with pairing started on the instrument again, if it hides without it). Bluetooth carries MIDI only, not the instrument's sound, with a delay that varies a little. An instrument that is also plugged in by cable is used through the cable: its Bluetooth port is left out, because as two ports it would be sent its own notes. On a Pi set up before this, switch Bluetooth on once with `sudo rfkill unblock bluetooth` (it stays on after a restart).
 
 ### 7. Responsive session workspace
 The dark interface adapts to phone, tablet and desktop widths. Controls have touch

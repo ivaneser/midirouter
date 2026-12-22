@@ -1,17 +1,18 @@
 /* === Bluetooth MIDI: search, connect and forget (in the Devices section) === */
 
 const POLL_MS = 2000;
+const OPEN_KEY = 'bluetooth-open';
 
 /** What the block says about the search, in one line. */
 export function bluetoothHint(status) {
     if (status.scanning) return 'Searching… Start Bluetooth pairing on the instrument now, and close its phone app: it talks to one device at a time.';
     if (!status.devices.some(device => device.midi)) return 'No Bluetooth instruments yet. Press Find, then start Bluetooth pairing on the instrument.';
-    return 'A paired instrument connects by itself when it is on and near. Bluetooth carries MIDI only: its sound still needs a cable.';
+    return 'To connect a known instrument again, start Bluetooth pairing on it and press Connect. Bluetooth carries MIDI only: its sound still needs a cable.';
 }
 
 export function deviceState(device, busy) {
     if (busy === device.id) return 'Working…';
-    if (!device.connected) return device.paired ? 'Paired, not connected' : 'Found';
+    if (!device.connected) return device.known ? 'Known, not connected' : 'Found';
     if (device.cable) return 'Connected, waiting: the cable is used while it is plugged in';
     return device.inUse ? 'Connected' : 'Connected, opening its MIDI port…';
 }
@@ -22,11 +23,19 @@ export function setupBluetooth({ send, doc = document }) {
     const find = doc.getElementById('bluetooth-find');
     const hint = doc.getElementById('bluetooth-hint');
     const list = doc.getElementById('bluetooth-list');
-    const section = box.closest('details');
+    const connected = doc.getElementById('bluetooth-connected');
+    const section = box.parentElement.closest('details');
     const ask = () => { if (section.open && !doc.hidden) send({ type: 'bluetooth-get' }); };
+    // Folded or not is kept in this browser.
+    try { box.open = localStorage.getItem(OPEN_KEY) === '1'; } catch { /* private browsing */ }
+    box.addEventListener('toggle', () => { try { localStorage.setItem(OPEN_KEY, box.open ? '1' : '0'); } catch { /* private browsing */ } });
     section.addEventListener('toggle', ask);
     setInterval(ask, POLL_MS);
-    find.addEventListener('click', () => send({ type: 'bluetooth-scan' }));
+    find.addEventListener('click', event => {
+        event.preventDefault();   // in the title a click would also fold the block
+        box.open = true;
+        send({ type: 'bluetooth-scan' });
+    });
 
     let shown = '';
     function show(status) {
@@ -37,6 +46,7 @@ export function setupBluetooth({ send, doc = document }) {
         if (box.hidden) return;
         find.disabled = status.scanning || Boolean(status.busy) || status.blocked;
         find.textContent = status.scanning ? 'Searching…' : 'Find';
+        connected.textContent = status.devices.filter(device => device.connected).map(device => `● ${device.name}`).join(', ');
         const code = Object.assign(doc.createElement('code'), { textContent: 'sudo rfkill unblock bluetooth' });
         hint.classList.toggle('error', Boolean(status.blocked || status.error));
         if (status.blocked) hint.replaceChildren('Bluetooth is switched off on the Pi. Run this there once: ', code);
@@ -53,8 +63,8 @@ export function setupBluetooth({ send, doc = document }) {
             };
             row.append(name, state, device.connected
                 ? button('Disconnect', 'bluetooth-disconnect', 'Disconnect until you connect it again')
-                : button('Connect', 'bluetooth-connect', device.paired ? 'Connect it now' : 'Pair and connect it'));
-            if (device.paired) row.append(button('Forget', 'bluetooth-forget', 'Remove the pairing'));
+                : button('Connect', 'bluetooth-connect', 'Connect it now'));
+            if (device.known) row.append(button('Forget', 'bluetooth-forget', 'Forget this instrument'));
             return row;
         };
         const others = status.devices.filter(device => !device.midi);

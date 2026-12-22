@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#101418">
     <meta name="color-scheme" content="dark">
     <title>MIDI Router · Session</title>
-    <link rel="stylesheet" href="/css/style.css?v=142">
+    <link rel="stylesheet" href="/css/style.css?v=143">
 </head>
 <body>
     <div id="app">
@@ -169,11 +169,11 @@
                 <div class="port-section">
                     <div class="device-list" id="device-list"></div>
                 </div>
-                <div id="bluetooth" class="bluetooth" hidden>
-                    <div class="bluetooth-title"><h4>Bluetooth MIDI</h4><button type="button" id="bluetooth-find" class="device-config-button" title="Search for Bluetooth MIDI instruments for half a minute">Find</button></div>
+                <details id="bluetooth" class="bluetooth" hidden>
+                    <summary class="bluetooth-title"><h4>Bluetooth MIDI</h4><span id="bluetooth-connected" class="bluetooth-state" title="Connected now"></span><button type="button" id="bluetooth-find" class="device-config-button" title="Search for Bluetooth MIDI instruments for half a minute">Find</button></summary>
                     <p id="bluetooth-hint" class="tab-hint" role="status"></p>
                     <div id="bluetooth-list" class="bluetooth-list"></div>
-                </div>
+                </details>
             </div>
         </details>
 
@@ -346,6 +346,6 @@
         <span data-stat="disk" title="Disk used"></span>
     </footer>
 
-    <script type="module" src="/js/app.js?v=154"></script>
+    <script type="module" src="/js/app.js?v=156"></script>
 </body>
 </html>

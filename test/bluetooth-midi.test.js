@@ -51,12 +51,12 @@ test('only MIDI instruments are listed', async () => {
     assert.equal(blocked, false);
 });
 
-test('connecting a new instrument ends the search, pairs, trusts and connects it', async () => {
+test('connecting a new instrument ends the search, connects it without pairing and remembers it', async () => {
     const f = fake();
     await f.bluetooth.startScan();
     assert.equal((await f.bluetooth.status()).scanning, true);
     await f.bluetooth.connect('AA');
-    assert.deepEqual(f.calls, ['stop search', 'Pair', 'set Trusted', 'Connect']);
+    assert.deepEqual(f.calls, ['stop search', 'Connect', 'set Trusted']);
     const status = await f.bluetooth.status(['Test Synth:Test Synth Bluetooth 128:0']);
     assert.equal(status.busy, null);
     assert.equal(status.scanning, false);
@@ -69,12 +69,13 @@ test('a paired instrument is not paired again; disconnect and forget reach BlueZ
     await f.bluetooth.connect('AA');
     await f.bluetooth.disconnect('AA');
     await f.bluetooth.forget('AA');
-    assert.deepEqual(f.calls, ['set Trusted', 'Connect', 'Disconnect', 'RemoveDevice']);
+    assert.deepEqual(f.calls, ['Connect', 'set Trusted', 'Disconnect', 'RemoveDevice']);
 });
 
 test('a refused pairing is told, and the instrument is free for another try', async () => {
-    const f = fake({ fail: { Pair: 'Call failed: org.bluez.Error.AuthenticationFailed' } });
+    const f = fake({ fail: { Connect: 'Call failed: le-connection-abort-by-local', Pair: 'Call failed: Authentication Failed' } });
     await f.bluetooth.connect('AA');
+    assert.deepEqual(f.calls, ['Connect', 'Pair']);
     const status = await f.bluetooth.status();
     assert.match(status.error, /refused the pairing/);
     assert.equal(status.busy, null);
@@ -125,7 +126,7 @@ test('the page tells what each instrument is doing', async () => {
     const f = fake({ device: { Paired: true, Connected: true } });
     const waiting = await f.bluetooth.status(['Test Synth:Test Synth MIDI 1 24:0']);
     assert.match(deviceState(waiting.devices[0], null), /cable is used/);
-    assert.equal(deviceState({ id: 'AA', paired: true }, null), 'Paired, not connected');
+    assert.equal(deviceState({ id: 'AA', known: true }, null), 'Known, not connected');
     assert.equal(deviceState({ id: 'AA' }, 'AA'), 'Working…');
     assert.match(bluetoothHint({ scanning: true, devices: [] }), /Searching/);
 });
