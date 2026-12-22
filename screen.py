@@ -233,15 +233,6 @@ class Screen:
         save_turn(self.turn, self.path)
 
 
-# The panel's voltages, frame rate and contrast curves: with the controller's own defaults black is a washed-out blue.
-PANEL_SETUP = (
-    (0xB2, "0C 0C 00 33 33"), (0xB7, "35"), (0xBB, "19"), (0xC0, "2C"), (0xC2, "01"), (0xC3, "12"), (0xC4, "20"),
-    (0xC6, "0F"), (0xD0, "A4 A1"),
-    (0xE0, "D0 04 0D 11 13 2B 3F 54 4C 18 0D 0B 1F 23"),
-    (0xE1, "D0 04 0C 11 13 2C 3F 44 51 2F 1F 1F 20 23"),
-)
-
-
 class Panel:
     def __init__(self, lgpio, chip):
         import spidev
@@ -258,9 +249,8 @@ class Panel:
         time.sleep(0.12)
         self.command(0x3A, b"\x55")         # 16 bits a pixel
         self.command(0x36, b"\xC0")         # row and column order, RGB
-        for code, values in PANEL_SETUP:
-            self.command(code, bytes.fromhex(values))
         self.command(0x21)                  # inverted: an IPS panel
+        # Its voltages and gamma stay at their defaults: values made for other panels of this size leave only stripes.
         self.command(0x13)
         self.command(0x29)                  # display on
 
