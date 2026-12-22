@@ -26,9 +26,12 @@ IPC Controls (via stdin)
 
 import argparse
 import fcntl
+import functools
 import os
 import math
 from array import array
+from operator import mul
+import select
 import signal
 import subprocess
 import sys
@@ -40,7 +43,7 @@ import urllib.request
 # ---------------------------------------------------------------------------
 # Audio constants
 # ---------------------------------------------------------------------------
-SAMPLE_RATE = 44100
+SAMPLE_RATE = 44100       # until the live input is monitored: then the output runs at the input's own rate
 CLICK_FREQ  = 1000       # normal click (off-beats)
 ACCENT_FREQ = 2000       # accent click (first beat of bar -- higher pitch)
 CLICK_DUR   = 0.05
@@ -53,17 +56,30 @@ OUT_CHANNELS  = 2                         # stereo output: the clicks play on bo
 PERIOD_FRAMES = 512                       # aplay period (frames)
 BUFFER_FRAMES = 4096                      # ~93 ms ALSA buffer (constant latency)
 CHUNK_FRAMES  = 512                       # feeder write size (~11.6 ms)
-PIPE_BYTES    = 8192                      # small pipe => writes block at real time (2048 stereo frames, as before in mono)
+SAMPLE_BYTES  = 4                         # S32_LE: holds the 24 bits of an audio interface as they are
+FRAME_BYTES   = OUT_CHANNELS * SAMPLE_BYTES
+FULL_SCALE    = 0x7FFFFFFF
+PIPE_BYTES    = 2048 * FRAME_BYTES        # small pipe => writes block at real time (2048 stereo frames)
 F_SETPIPE_SZ  = 1031                    # Linux fcntl constant
 MAX_ACTIVE_CLICKS = 8
-# Monitoring: the router's live audio input (GET /audio/live: the noise-filtered stream, 44.1 kHz S16_LE, stereo) is mixed into the
-# output. The capture device and the output run on different clocks, so a small cushion is kept:
-# playback starts once MONITOR_PRIME_MS is buffered, and when more than MONITOR_MAX_MS piles up the
-# oldest audio is dropped (a rare tiny skip instead of a growing delay).
+# Monitoring: the live audio input is mixed into the output. It is read straight from the sound card, at the card's
+# own rate and with all its bits, next to the router's capture (ALSA dsnoop; the router's /audio/status says where).
+# With the noise filter on, or when that does not work, it is the router's stream (GET /audio/live, S16_LE).
+# The output runs at the rate of what it plays, so nothing is resampled here. The input and the output have clocks
+# of their own, so a small cushion is kept: playback starts once MONITOR_PRIME_MS is buffered, and it is held there
+# by playing a chunk one frame shorter or longer now and then (at most MAX_SLIP frames a chunk on average, 0.03 %).
+# Only after a stall, with more than MONITOR_MAX_MS piled up, is the oldest audio dropped.
 MONITOR_URL = os.environ.get("MIDIR_AUDIO_URL", "http://127.0.0.1:3000/audio/live")
+STATUS_URL = MONITOR_URL.split("?")[0].rsplit("/", 1)[0] + "/status"
 MONITOR_PRIME_MS = 60
 MONITOR_MAX_MS = 250
 MONITOR_KEEP_MS = 100
+MAX_SLIP = 0.15
+SLIP_GAIN = 0.00025       # frames of correction per chunk for each frame the cushion is off
+CUSHION_SMOOTHING = 1 / 256   # audio arrives in bursts: the size of the cushion is averaged over about 3 s
+SETTLE_CHUNKS = 1024      # about 12 s
+TAPS = 16                 # of the interpolation in a chunk that is made shorter or longer
+DIRECT_RETRY_S = 30       # after the card could not be read directly
 # The live input plays exactly as it arrives (gain 1). The UI knob can boost a quiet input; only then a soft
 # knee keeps it from clipping: linear up to MONITOR_KNEE of full scale, smoothly rounded above it.
 MONITOR_GAIN = 1.0
@@ -72,9 +88,31 @@ MONITOR_KNEE = 0.6
 # pipe backlog. Estimated from the sizes above; tune with MIDIR_CLICK_LATENCY_MS.
 CLICK_LATENCY_MS = float(os.environ.get(
     "MIDIR_CLICK_LATENCY_MS",
-    (BUFFER_FRAMES + PIPE_BYTES // (2 * OUT_CHANNELS)) * 1000.0 / SAMPLE_RATE))
+    (BUFFER_FRAMES + PIPE_BYTES // FRAME_BYTES) * 1000.0 / SAMPLE_RATE))
 # Tuned by ear from the UI: negative = click earlier, positive = later.
 CLICK_OFFSET_MS = 0.0
+
+
+@functools.lru_cache(maxsize=None)
+def _slip_table(frames: int, used: int):
+    """For playing `used` input frames as `frames`: (first input frame, its TAPS weights) for each output frame.
+
+    Windowed sinc; the first output frame is an input frame exactly, and so is the one after the last.
+    """
+    half = TAPS // 2
+    table = []
+    for i in range(frames):
+        whole, part = divmod(i * used, frames)
+        x = [k - part / frames for k in range(1 - half, half + 1)]
+        w = [(1.0 if v == 0 else math.sin(math.pi * v) / (math.pi * v)) * (0.42 + 0.5 * math.cos(math.pi * v / half)
+             + 0.08 * math.cos(2 * math.pi * v / half) if abs(v) < half else 0.0) for v in x]
+        total = sum(w)
+        table.append((whole, [v / total for v in w]))
+    return table
+
+
+def _clamp(value: int) -> int:
+    return -FULL_SCALE - 1 if value < -FULL_SCALE - 1 else FULL_SCALE if value > FULL_SCALE else value
 
 
 def _default_alsa_device():
@@ -101,6 +139,15 @@ class Metronome:
     _monitor_primed = False
     _monitor_thread = None
     _monitor_gain = MONITOR_GAIN
+    rate = SAMPLE_RATE
+    _monitor_past = bytes((TAPS // 2 - 1) * FRAME_BYTES)   # the frames played last
+    _cushion = 0.0        # averaged size of the cushion, in frames
+    _slip = 0.0           # correction that is due, in frames
+    slips = 0
+    _pulls = 0            # chunks since the cushion was built up
+    _target = 0.0
+    _source = None        # ("direct", device, rate, channels) or ("stream",)
+    _direct_failed = -1e9
 
     def __init__(self, bpm: float, beats_per_bar: int = 4,
                  accent_beat: int = 1, volume: float = VOLUME,
@@ -142,10 +189,10 @@ class Metronome:
 
     # -- sample generation -------------------------------------------------
     def _click_waveform(self, amplitude: float, freq: int = CLICK_FREQ) -> bytes:
-        n = int(CLICK_DUR * SAMPLE_RATE)
+        n = int(CLICK_DUR * self.rate)
         data = bytearray(n * 2)
         for i in range(n):
-            t = i / SAMPLE_RATE
+            t = i / self.rate
             env = amplitude * math.exp(-t / 0.008) * math.sin(2 * math.pi * freq * t)
             val = int(math.copysign(min(abs(env), 1.0), env) * 32767)
             data[i * 2]     = val & 0xFF
@@ -154,10 +201,12 @@ class Metronome:
 
     # -- audio feeder (runs in its own thread) ----------------------------
     def _open_stream(self) -> subprocess.Popen:
+        # plughw: a card that takes only 16 bits (the jack) gets them.
+        device = f"plug{self.alsa_device}" if self.alsa_device.startswith("hw:") else self.alsa_device
         cmd = ["aplay", "-M",
-               "-D", self.alsa_device,
-               "-r", str(SAMPLE_RATE),
-               "-f", "S16_LE",
+               "-D", device,
+               "-r", str(self.rate),
+               "-f", "S32_LE",
                "-c", str(OUT_CHANNELS),
                "-t", "raw",
                f"--period-size={PERIOD_FRAMES}",
@@ -180,12 +229,13 @@ class Metronome:
         (which makes near-simultaneous queueing audible as pairs).
         """
         with self._lock:
-            out = array('h', bytes(CHUNK_FRAMES * 2 * OUT_CHANNELS))   # interleaved
+            out = array('i', bytes(CHUNK_FRAMES * FRAME_BYTES))   # interleaved
+            clicks = bool(self._active)
             ref_time = self._last_write_done
             still = []
             for clip in self._active:
                 samples, pos, queued_at = clip
-                off = int((queued_at - ref_time) * SAMPLE_RATE) if pos == 0 else 0
+                off = int((queued_at - ref_time) * self.rate) if pos == 0 else 0
                 if off < 0:
                     off = 0               # queued during/after this chunk's write began
                 elif off >= CHUNK_FRAMES:   # not in this chunk; try the next one
@@ -193,15 +243,17 @@ class Metronome:
                     continue
                 n = min(CHUNK_FRAMES - off, len(samples) - pos)
                 for i in range(n):
-                    value = samples[pos + i]
+                    value = samples[pos + i] << 16   # clicks are 16-bit
                     j = (off + i) * OUT_CHANNELS
                     for channel in range(OUT_CHANNELS):   # a click is centered: the same on both sides
-                        out[j + channel] = max(-32768, min(32767, out[j + channel] + value))
+                        out[j + channel] = _clamp(out[j + channel] + value)
                 clip[1] = pos + n
                 if clip[1] < len(samples):
                     still.append(clip)
             self._active = still
         if self._monitor:
+            if not clicks and self._monitor_gain == 1.0:
+                return self._monitor_pull(CHUNK_FRAMES)   # the input alone, as it is: not a bit is changed
             self._mix_monitor(out)
         return out.tobytes()
 
@@ -209,6 +261,7 @@ class Metronome:
         """Keeps aplay fed while playing. Blocking writes pace it to real time."""
         print("[metronome] Audio feeder started", flush=True)
         proc = None
+        proc_rate = None
         while self._running:
             with self._lock:
                 playing = self._playing or self._monitor
@@ -223,8 +276,12 @@ class Metronome:
                 self._wake.wait(0.2)
                 self._wake.clear()
                 continue
+            if proc is not None and proc_rate != self.rate:   # the input has another rate
+                self._close_proc(proc)
+                proc = None
             if proc is None or proc.poll() is not None:
                 try:
+                    proc_rate = self.rate
                     proc = self._open_stream()
                 except FileNotFoundError:
                     print("[metronome] Error: 'aplay' not found. Install alsa-utils.",
@@ -260,6 +317,21 @@ class Metronome:
         except subprocess.TimeoutExpired:
             proc.terminate()
 
+    def _latency_ms(self) -> float:
+        # The buffers hold a fixed number of frames, so their time depends on the rate.
+        return CLICK_LATENCY_MS if "MIDIR_CLICK_LATENCY_MS" in os.environ else CLICK_LATENCY_MS * SAMPLE_RATE / self.rate
+
+    def _set_rate(self, rate: int):
+        """Run the output at `rate`, the rate of the input: the feeder reopens its stream."""
+        if rate == self.rate:
+            return
+        with self._lock, self._monitor_lock:
+            self.rate = rate
+            self._monitor_buf.clear()
+            self._monitor_primed = False
+        self.set_volume(self.volume)   # the clicks, made for the new rate
+        print(f"[metronome] Output at {rate} Hz", flush=True)
+
     # -- scheduled clicks (predicted beats) ----------------------------
     def schedule_click(self, is_accent: bool, delay_ms: float):
         """Play one click delay_ms from now, compensated for audio latency.
@@ -267,7 +339,7 @@ class Metronome:
         The router predicts the next beat from the external MIDI clock and asks for
         the click ahead of time; the latency here makes it sound on that beat.
         """
-        lead_s = (delay_ms - CLICK_LATENCY_MS - CLICK_OFFSET_MS) / 1000.0
+        lead_s = (delay_ms - self._latency_ms() - CLICK_OFFSET_MS) / 1000.0
         if lead_s <= 0.0:
             self._emit_click(is_accent)
             return
@@ -312,115 +384,195 @@ class Metronome:
             print("[metronome] MONITOR off", flush=True)
         self._wake.set()
 
-    _resample_pos = 0.0
-    _resample_prev = None
-
-    def _resample(self, data: bytes, rate: int) -> bytes:
-        """Stereo S16_LE at `rate` -> SAMPLE_RATE by linear interpolation; the position carries over between chunks."""
-        samples = array('h')
-        samples.frombytes(data)
-        count = len(samples) // 2
-        if count == 0:
-            return b""
-        prev = self._resample_prev or (samples[0], samples[1])
-        left = [prev[0]] + samples[0::2].tolist()
-        right = [prev[1]] + samples[1::2].tolist()
-        step = rate / SAMPLE_RATE
-        pos = self._resample_pos
-        out = array('h')
-        append = out.append
-        while pos < count:
-            i = int(pos)
-            f = pos - i
-            append(int(left[i] + (left[i + 1] - left[i]) * f))
-            append(int(right[i] + (right[i + 1] - right[i]) * f))
-            pos += step
-        self._resample_pos = pos - count
-        self._resample_prev = (left[-1], right[-1])
-        return out.tobytes()
-
-    def _monitor_push(self, data: bytes, channels: int = 2, rate: int = SAMPLE_RATE):
-        """Add captured audio (S16_LE, `channels` interleaved; mono is centered; any `rate`). Keeps the cushion bounded."""
+    def _monitor_push(self, data: bytes, channels: int = 2, width: int = SAMPLE_BYTES):
+        """Add captured audio (S16_LE or S32_LE by `width`, `channels` interleaved; mono is centered). Keeps the cushion bounded."""
+        if width == 2:
+            wide = bytearray(len(data) * 2)
+            wide[2::4] = data[0::2]
+            wide[3::4] = data[1::2]
+            data = wide
         if channels == 1:
-            mono = array('h')
+            mono = array('i')
             mono.frombytes(data)
-            stereo = array('h', bytes(len(mono) * 4))
+            stereo = array('i', bytes(len(mono) * FRAME_BYTES))
             stereo[0::2] = mono
             stereo[1::2] = mono
             data = stereo.tobytes()
-        if rate != SAMPLE_RATE:
-            data = self._resample(data, rate)
         with self._monitor_lock:
             self._monitor_buf += data
-            limit = int(SAMPLE_RATE * MONITOR_MAX_MS / 1000) * 4
+            limit = int(self.rate * MONITOR_MAX_MS / 1000) * FRAME_BYTES
             if len(self._monitor_buf) > limit:
-                keep = int(SAMPLE_RATE * MONITOR_KEEP_MS / 1000) * 4
+                keep = int(self.rate * MONITOR_KEEP_MS / 1000) * FRAME_BYTES
                 del self._monitor_buf[:len(self._monitor_buf) - keep]
+                self._cushion = keep / FRAME_BYTES
+                print("[metronome] MONITOR: fell behind, skipped ahead", flush=True)
 
     def _monitor_pull(self, frames: int) -> bytes:
         """The next `frames` stereo frames of monitored audio, padded with silence when it ran short."""
-        need = frames * 4
+        need = frames * FRAME_BYTES
         with self._monitor_lock:
+            target = int(self.rate * MONITOR_PRIME_MS / 1000)
+            buffered = len(self._monitor_buf) // FRAME_BYTES
             if not self._monitor_primed:
-                if len(self._monitor_buf) < int(SAMPLE_RATE * MONITOR_PRIME_MS / 1000) * 4:
+                if buffered < target:
                     return bytes(need)
                 self._monitor_primed = True
-            chunk = bytes(self._monitor_buf[:need])
-            del self._monitor_buf[:need]
+                self._cushion, self._slip = float(buffered), 0.0
+                self._pulls = 0
+            self._cushion += (buffered - self._cushion) * CUSHION_SMOOTHING
+            self._pulls += 1
+            if self._pulls <= SETTLE_CHUNKS:
+                # What the cushion is on average is what is held from then on (within reason).
+                self._target = max(target * 0.75, min(target * 1.5, self._cushion))
+            else:
+                self._slip += max(-MAX_SLIP, min(MAX_SLIP, (self._cushion - self._target) * SLIP_GAIN))
+            step = int(self._slip)
+            past = self._monitor_past
+            if step and buffered >= frames + step + TAPS // 2:
+                self._slip -= step
+                self.slips += 1
+                used = (frames + step) * FRAME_BYTES
+                chunk = self._play_as(frames, frames + step, past + self._monitor_buf[:used + TAPS // 2 * FRAME_BYTES])
+            else:
+                used = need
+                chunk = bytes(self._monitor_buf[:need])
+            self._monitor_past = (past + self._monitor_buf[:used])[-len(past):]
+            del self._monitor_buf[:used]
             if len(chunk) < need:
                 self._monitor_primed = False   # ran dry: build the cushion up again
+                self._monitor_past = bytes(len(past))
                 chunk += bytes(need - len(chunk))
             return chunk
 
     @staticmethod
+    def _play_as(frames: int, used: int, data: bytes) -> bytes:
+        """`used` input frames as `frames` (one more or less). `data`: TAPS/2-1 frames before them, they, TAPS/2 after."""
+        samples = array('i')
+        samples.frombytes(data)
+        out = array('i', bytes(frames * FRAME_BYTES))
+        table = _slip_table(frames, used)
+        for channel in range(OUT_CHANNELS):
+            x = samples[channel::OUT_CHANNELS].tolist()
+            out[channel::OUT_CHANNELS] = array('i', [_clamp(round(sum(map(mul, w, x[i:i + TAPS])))) for i, w in table])
+        return out.tobytes()
+
+    @staticmethod
     def _soft_clip(value: float) -> int:
         """Linear below the knee, then a smooth curve that never passes full scale."""
-        knee = MONITOR_KNEE * 32767.0
+        knee = MONITOR_KNEE * FULL_SCALE
         magnitude = abs(value)
         if magnitude > knee:
-            room = 32767.0 - knee
+            room = FULL_SCALE - knee
             magnitude = knee + room * math.tanh((magnitude - knee) / room)
         return int(math.copysign(magnitude, value))
 
     def _mix_monitor(self, out: "array"):
         """Add the monitored audio to the interleaved stereo chunk `out`."""
-        samples = array('h')
+        samples = array('i')
         samples.frombytes(self._monitor_pull(len(out) // OUT_CHANNELS))
         gain = self._monitor_gain
         # At or below unity the audio is passed on untouched (only scaled down when turned down); the soft
         # knee comes in only when it is boosted.
+        if gain > 1.0:
+            samples = [self._soft_clip(v * gain) if v else 0 for v in samples]
+        elif gain < 1.0:
+            samples = [int(v * gain) for v in samples]
         for i, v in enumerate(samples):
             if v:
-                level = v * gain
-                total = out[i] + (self._soft_clip(level) if gain > 1.0 else int(level))
-                out[i] = -32768 if total < -32768 else 32767 if total > 32767 else total
+                out[i] = _clamp(out[i] + v)
+
+    def _find_source(self):
+        """Where the live audio is now: ("direct", ALSA device, rate, channels), ("stream",) or None (no router)."""
+        try:
+            with urllib.request.urlopen(STATUS_URL, timeout=5) as response:
+                direct = json.load(response).get("direct")
+        except Exception:
+            return None
+        if direct and time.monotonic() - self._direct_failed > DIRECT_RETRY_S and direct.get("channels") in (1, 2):
+            return ("direct", str(direct["device"]), int(direct["rate"]), direct["channels"])
+        return ("stream",)
+
+    def _following(self, source) -> bool:
+        return self._monitor and not self._monitor_stop.is_set() and self._source == source
+
+    def _watch_source(self):
+        """Another input or the noise filter chosen on the page: the reader below then changes over."""
+        while self._monitor and not self._monitor_stop.wait(2):
+            self._source = self._find_source() or self._source
 
     def _monitor_loop(self):
-        """Follow the router's live audio while monitoring; reconnect when it is not there yet."""
+        """Follow the live audio while monitoring; reconnect when it is not there yet."""
+        threading.Thread(target=self._watch_source, daemon=True).start()
         while self._monitor and not self._monitor_stop.is_set():
+            source = self._source = self._find_source()
+            wait = 2
             try:
-                with urllib.request.urlopen(MONITOR_URL, timeout=5) as response:
-                    rate = int(response.headers.get("X-Sample-Rate", SAMPLE_RATE))
-                    channels = int(response.headers.get("X-Channels", 1))
-                    if not 8000 <= rate <= 192000 or channels not in (1, 2):
-                        print(f"[metronome] MONITOR: stream is {rate} Hz / {channels} ch, expected mono or stereo", flush=True)
-                        self._monitor_stop.wait(5)
-                        continue
-                    frame_bytes = 2 * channels
-                    pending = b""
-                    self._resample_pos, self._resample_prev = 0.0, None
-                    while self._monitor and not self._monitor_stop.is_set():
-                        data = response.read(4096)
-                        if not data:
-                            break
-                        data = pending + data
-                        usable = len(data) - len(data) % frame_bytes   # whole frames only
-                        pending = data[usable:]
-                        if usable:
-                            self._monitor_push(data[:usable], channels, rate)
+                if source and source[0] == "direct":
+                    if not self._read_direct(source):
+                        self._direct_failed = time.monotonic()
+                        wait = 0
+                elif source:
+                    self._read_stream(source)
+                if source and self._source != source:
+                    wait = 0
             except Exception as exc:   # router restarting, no audio device yet, ...
                 print(f"[metronome] MONITOR: {exc}", flush=True)
-            self._monitor_stop.wait(2)
+            self._monitor_stop.wait(wait)
+
+    def _read_direct(self, source) -> bool:
+        """Play the sound card's own audio until something changes. False: nothing came from it."""
+        _, device, rate, channels = source
+        proc = subprocess.Popen(["arecord", "-q", "-t", "raw", "-f", "S32_LE", "-r", str(rate), "-c", str(channels), "-D", device,
+                                 "--period-size=512", "--buffer-size=8192"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        heard = False
+        try:
+            frame_bytes = SAMPLE_BYTES * channels
+            pending = b""
+            while self._following(source):
+                if not select.select([proc.stdout], [], [], 2)[0]:
+                    break
+                data = os.read(proc.stdout.fileno(), 16384)
+                if not data:
+                    break
+                if not heard:
+                    heard = True
+                    self._set_rate(rate)
+                    print(f"[metronome] MONITOR: direct from the sound card, {rate} Hz", flush=True)
+                data = pending + data
+                usable = len(data) - len(data) % frame_bytes   # whole frames only
+                pending = data[usable:]
+                self._monitor_push(data[:usable], channels)
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+            proc.stdout.close()
+        return heard or not self._following(source)
+
+    def _read_stream(self, source):
+        """Play the router's stream (16-bit) until something changes."""
+        with urllib.request.urlopen(MONITOR_URL, timeout=5) as response:
+            rate = int(response.headers.get("X-Sample-Rate", SAMPLE_RATE))
+            channels = int(response.headers.get("X-Channels", 1))
+            if not 8000 <= rate <= 192000 or channels not in (1, 2):
+                print(f"[metronome] MONITOR: stream is {rate} Hz / {channels} ch, expected mono or stereo", flush=True)
+                self._monitor_stop.wait(5)
+                return
+            self._set_rate(rate)
+            frame_bytes = 2 * channels
+            pending = b""
+            while self._following(source):
+                data = response.read(4096)
+                if not data:
+                    break
+                data = pending + data
+                usable = len(data) - len(data) % frame_bytes   # whole frames only
+                pending = data[usable:]
+                if usable:
+                    self._monitor_push(data[:usable], channels, 2)
 
     # -- control API -------------------------------------------------------
     def start(self):
@@ -487,6 +639,10 @@ class Metronome:
                 "device": self.alsa_device,
                 "monitor": self._monitor,
                 "monitor_gain": self._monitor_gain,
+                "rate": self.rate,
+                "source": self._source[0] if self._source else None,
+                "cushion_ms": round(self._cushion * 1000 / self.rate, 1),
+                "slips": self.slips,
             }
 
     def _emit_click(self, is_accent: bool):

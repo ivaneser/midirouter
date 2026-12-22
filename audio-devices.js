@@ -48,6 +48,40 @@ export function captureDeviceFor(choice, cards) {
     return `plughw:CARD=${card.id},DEV=${card.capture[0]}`;
 }
 
+// The rate and format a USB card records in by itself, from /proc/asound: { format, rate, channels }, or null when it
+// is not known. 48 kHz when the card has it (what listeners get), else 44.1 kHz; the most bits it has.
+const FORMAT_BITS = { S16_LE: 16, S24_3LE: 24, S24_LE: 24, S32_LE: 32 };
+export function nativeCapture(cardId, device = 0, root = process.env.MIDIROUTER_ASOUND || '/proc/asound') {
+    let text;
+    try { text = readFileSync(`${root}/${cardId}/stream${device}`, 'utf8'); } catch { return null; }
+    const found = [];
+    for (const block of (text.split(/^Capture:/m)[1] ?? '').split(/^\s+Altset /m).slice(1)) {
+        const format = block.match(/Format: (\w+)/)?.[1];
+        const channels = Number(block.match(/Channels: (\d+)/)?.[1]);
+        const rates = block.match(/Rates: ([^\n]*)/)?.[1] ?? '';
+        const [from, to] = /continuous/i.test(rates) ? (rates.match(/\d+/g) ?? []).map(Number) : [];
+        const rate = [48000, 44100].find(r => (from ? r >= from && r <= to : rates.split(/\D+/).includes(String(r))));
+        if (FORMAT_BITS[format] && rate && (channels === 1 || channels === 2)) found.push({ format, rate, channels });
+    }
+    found.sort((a, b) => b.rate - a.rate || b.channels - a.channels || FORMAT_BITS[b.format] - FORMAT_BITS[a.format]);
+    return found[0] ?? null;
+}
+
+// A capture device that several programs can read at once (ALSA dsnoop), with the card left at its own rate and
+// format: the router records from it, and the output reads the same audio with nothing converted on the way.
+export function sharedCapture(device, native = nativeCapture) {
+    const [, card, number] = String(device ?? '').match(/^plughw:CARD=([\w-]+),DEV=(\d+)$/) ?? [];
+    const own = card && native(card, Number(number));
+    if (!own) return null;
+    const key = 5900000 + [...card].reduce((sum, c) => (sum * 31 + c.charCodeAt(0)) % 90000, Number(number));
+    return {
+        device: `plug:{SLAVE={type dsnoop ipc_key ${key} ipc_key_add_uid true slave { pcm { type hw card ${card} device ${number} } `
+            + `format ${own.format} rate ${own.rate} channels ${own.channels} period_size 1024 buffer_size 16384 }}}`,
+        rate: own.rate,
+        channels: own.channels,
+    };
+}
+
 // The ALSA device that plays on a chosen card, or null. The jack is opened directly (hw:) as before, the
 // rest through plughw, which converts to the formats and rates the card takes.
 export function playbackDeviceFor(choice, cards) {

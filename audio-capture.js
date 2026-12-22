@@ -2,7 +2,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
 import { NoiseFilter } from './audio-clean.js';
-import { listAudioCards, captureDeviceFor, isCardChoice } from './audio-devices.js';
+import { listAudioCards, captureDeviceFor, isCardChoice, sharedCapture } from './audio-devices.js';
 
 // ALSA periods of about 43 ms with eight of them in the buffer (350 ms): the capture rides out a busy Pi without an
 // overrun (a click in every listener), and listening does not need the capture to be quick.
@@ -38,6 +38,7 @@ export class AudioCapture extends EventEmitter {
         isInstrument = hasMidiPort,
         input = 'auto',   // 'auto' or 'card:<id>': a card chosen on the page, an instrument such as the SEQTRAK included
         listCards = listAudioCards,
+        share = sharedCapture,   // (device) => { device, rate, channels }, or null: open it alone
         retryMs = 3000,
         stallMs = 3000,
     } = {}) {
@@ -45,6 +46,9 @@ export class AudioCapture extends EventEmitter {
         this.configuredDevice = device || null;
         this.input = isCardChoice(input) ? input : 'auto';
         this.listCards = listCards;
+        this.share = share;
+        this.shared = null;           // the shared form of the open device
+        this.shareFailed = null;      // a device that did not open shared: it is opened alone
         this.sampleRate = sampleRate;
         this.filterLevel = ['off', 'light', 'strong'].includes(filter) ? filter : 'light';
         this.cleanFilter = null;      // the one filter, alive while someone listens to the cleaned stream
@@ -86,7 +90,9 @@ export class AudioCapture extends EventEmitter {
     }
 
     status() {
-        return { state: this.state, input: this.input, device: this.device, sampleRate: this.sampleRate, channels: this.channels, filter: this.filterLevel, error: this.error, listeners: this.listeners_ };
+        return { state: this.state, input: this.input, device: this.device, sampleRate: this.sampleRate, channels: this.channels, filter: this.filterLevel, error: this.error, listeners: this.listeners_,
+            // Where the untouched audio of the card can be read next to this capture (what metronome.py plays).
+            direct: this.state === 'live' && this.filterLevel === 'off' ? this.shared : null };
     }
 
     // The most recent `seconds` of audio as little-endian 16-bit PCM, channels interleaved (less when not that much was captured).
@@ -158,16 +164,19 @@ export class AudioCapture extends EventEmitter {
         if (!device) {
             this.state = 'no-device';
             this.device = null;
+            this.shared = null;
+            this.shareFailed = null;
             this.error = this.input !== 'auto' ? `${this.input.slice(5)} is not connected` : 'no USB audio interface found';
             this._retry();
             return;
         }
         this.device = device;
+        this.shared = device === this.shareFailed ? null : this.share(device);
         this.state = 'waiting';
         this.carry = null;
         let proc;
         try {
-            proc = this.spawnProcess('arecord', ['-t', 'raw', '-f', 'S16_LE', '-r', String(this.sampleRate), '-c', String(this.channels), '-D', device, `--period-size=${PERIOD_FRAMES}`, `--buffer-size=${PERIOD_FRAMES * 8}`], { stdio: ['ignore', 'pipe', 'pipe'] });
+            proc = this.spawnProcess('arecord', ['-t', 'raw', '-f', 'S16_LE', '-r', String(this.sampleRate), '-c', String(this.channels), '-D', this.shared?.device ?? device, `--period-size=${PERIOD_FRAMES}`, `--buffer-size=${PERIOD_FRAMES * 8}`], { stdio: ['ignore', 'pipe', 'pipe'] });
         } catch (error) {
             this.state = 'no-device';
             this.error = error.message;
@@ -189,6 +198,7 @@ export class AudioCapture extends EventEmitter {
         proc.on('close', () => {
             if (this.proc !== proc) return;
             this.proc = null;
+            if (this.shared && this.state !== 'live') this.shareFailed = this.device;   // no audio came: alone, next time
             this.state = 'waiting';
             this.error = stderr.trim().split('\n').pop() || 'capture stopped';
             this.emit('status', this.status());

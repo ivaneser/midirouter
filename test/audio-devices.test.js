@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { listAudioCards, captureDeviceFor, playbackDeviceFor, describeCards, isCardChoice } from '../audio-devices.js';
+import { listAudioCards, captureDeviceFor, playbackDeviceFor, describeCards, isCardChoice, nativeCapture, sharedCapture } from '../audio-devices.js';
 import { AudioCapture } from '../audio-capture.js';
 import { AudioSettings } from '../audio-settings.js';
 import { MetronomeController } from '../metronome-controller.js';
@@ -120,4 +120,65 @@ test('the metronome plays on a chosen card, and on the default output while it i
     assert.equal(await metro.setOutput('bogus'), false);
     assert.equal(await metro.setOutput('auto'), true);
     assert.equal(metro.device, metro._defaultDevice);
+});
+
+const STREAM = `Yamaha Corporation SEQTRAK at usb-1, full speed : USB Audio
+
+Playback:
+  Interface 1
+    Altset 1
+    Format: S16_LE
+    Channels: 2
+    Rates: 48000
+
+Capture:
+  Status: Running
+    Interface = 2
+    Altset = 1
+  Interface 2
+    Altset 1
+    Format: S24_3LE
+    Channels: 2
+    Rates: 44100
+`;
+test('a card is shared at its own rate and format; one that will not share is opened alone', async t => {
+    const root = mkdtempSync(join(tmpdir(), 'asound-'));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    mkdirSync(join(root, 'SEQTRAK'));
+    writeFileSync(join(root, 'SEQTRAK', 'stream0'), STREAM);
+    assert.deepEqual(nativeCapture('SEQTRAK', 0, root), { format: 'S24_3LE', rate: 44100, channels: 2 });
+    assert.equal(nativeCapture('CODEC', 0, root), null);
+    const both = STREAM.replace(/Rates: 44100\n$/, 'Rates: 44100, 48000\n    Altset 2\n    Format: S16_LE\n    Channels: 2\n    Rates: 44100, 48000\n');
+    writeFileSync(join(root, 'SEQTRAK', 'stream0'), both);
+    assert.deepEqual(nativeCapture('SEQTRAK', 0, root), { format: 'S24_3LE', rate: 48000, channels: 2 });
+
+    const own = () => ({ format: 'S24_3LE', rate: 44100, channels: 2 });
+    const shared = sharedCapture('plughw:CARD=SEQTRAK,DEV=0', own);
+    assert.match(shared.device, /type dsnoop .*card SEQTRAK device 0 .*format S24_3LE rate 44100 channels 2/);
+    assert.equal(sharedCapture('default', own), null);
+    assert.equal(sharedCapture('plughw:CARD=X,DEV=0', () => null), null);
+
+    const procs = [], opened = [];
+    const audio = new AudioCapture({
+        input: 'card:S', listCards: () => [{ id: 'S', capture: [0] }], share: d => sharedCapture(d, own), retryMs: 1, filter: 'off',
+        spawnProcess: (_, args) => {
+            const p = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), kill() {} });
+            procs.push(p); opened.push(args[args.indexOf('-D') + 1]);
+            return p;
+        },
+    });
+    t.after(() => audio.stop());
+    audio.start();
+    assert.match(opened[0], /dsnoop/);
+    assert.equal(audio.status().direct, null, 'not before audio comes');
+    procs[0].stdout.emit('data', Buffer.alloc(8));
+    assert.equal(audio.status().direct.rate, 44100);
+    audio.setFilterLevel('light');
+    assert.equal(audio.status().direct, null, 'filtered audio comes from the router');
+    procs[0].emit('close');
+    await new Promise(r => setTimeout(r, 15));
+    assert.match(opened[1], /dsnoop/, 'it had worked: shared again');
+    procs[1].emit('close');
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(opened[2], 'plughw:CARD=S,DEV=0');
 });

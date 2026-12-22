@@ -19,7 +19,7 @@ ${code}
     assert.equal(result.status, 0, result.stderr);
     return JSON.parse(result.stdout.trim().split('\n').pop());
 }
-const tone = n => `array('h', [1000] * ${n * 2}).tobytes()`;   // n stereo frames (left and right 1000)
+const tone = n => `array('i', [1000] * ${n * 2}).tobytes()`;   // n stereo frames (left and right 1000)
 
 test('the controller sends the monitor gain and remembers it for a restart', () => {
     const written = [];
@@ -54,7 +54,7 @@ met._monitor_stop.set()   # no router here: stop the reader thread
 met._monitor_gain = 1.0
 met._monitor_push(${tone(4410)})
 met._monitor_primed = True
-chunk = array('h'); chunk.frombytes(met._next_chunk())
+chunk = array('i'); chunk.frombytes(met._next_chunk())
 print(json.dumps({"n": len(chunk), "first": chunk[0], "last": chunk[-1]}))
 `);
     assert.equal(out.n, 1024, '512 stereo frames');
@@ -67,12 +67,12 @@ test('the output stays silent until a small cushion is buffered, and rebuilds it
 met._monitor = True
 met._monitor_gain = 1.0
 met._monitor_push(${tone(100)})                       # 100 samples: less than the 60 ms cushion
-silent = array('h'); silent.frombytes(met._monitor_pull(512))
+silent = array('i'); silent.frombytes(met._monitor_pull(512))
 met._monitor_push(${tone(4410)})                      # 100 ms
-heard = array('h'); heard.frombytes(met._monitor_pull(512))
+heard = array('i'); heard.frombytes(met._monitor_pull(512))
 met._monitor_buf.clear()
 met._monitor_push(${tone(300)})                       # ran dry: 300 samples then silence
-tail = array('h'); tail.frombytes(met._monitor_pull(512))
+tail = array('i'); tail.frombytes(met._monitor_pull(512))
 print(json.dumps({"silent": max(abs(x) for x in silent), "heard": heard[0], "padded_zero": tail[800],
                   "primed_again": met._monitor_primed}))
 `);
@@ -85,17 +85,17 @@ print(json.dumps({"silent": max(abs(x) for x in silent), "heard": heard[0], "pad
 test('a backlog is trimmed to a short cushion instead of growing the delay', { skip: !python }, () => {
     const out = py(`
 met._monitor_push(${tone(44100)})                     # one second piled up
-print(json.dumps({"ms": len(met._monitor_buf) / 4 / m.SAMPLE_RATE * 1000}))
+print(json.dumps({"ms": len(met._monitor_buf) / 8 / m.SAMPLE_RATE * 1000}))
 `);
     assert.ok(out.ms <= 110 && out.ms >= 90, `kept ${out.ms} ms`);
 });
 
 test('mixing saturates instead of wrapping around', { skip: !python }, () => {
     const out = py(`
-a = array('h', [30000] * 4); met._monitor_push(array('h', [30000] * 4).tobytes() * 100)
+a = array('i', [30000 << 16] * 4); met._monitor_push(array('i', [30000 << 16] * 4).tobytes() * 100)
 met._monitor = True; met._monitor_primed = True; met._monitor_gain = 1.0
 met._mix_monitor(a)
-print(json.dumps({"v": a[0]}))
+print(json.dumps({"v": a[0] >> 16}))
 `);
     assert.equal(out.v, 32767);
 });
@@ -105,7 +105,7 @@ test('the clicks still work with monitoring off, and monitoring keeps the stream
 a = met._next_chunk()
 met.set_monitor(True); met._monitor_stop.set()
 met.stop()   # the metronome stops, monitoring does not
-print(json.dumps({"silent_when_off": a == bytes(2048), "monitor_after_stop": met._monitor, "status": met.status()["monitor"]}))
+print(json.dumps({"silent_when_off": a == bytes(4096), "monitor_after_stop": met._monitor, "status": met.status()["monitor"]}))
 `);
     assert.equal(out.silent_when_off, true);
     assert.equal(out.monitor_after_stop, true);
@@ -115,20 +115,20 @@ print(json.dumps({"silent_when_off": a == bytes(2048), "monitor_after_stop": met
 test('the live input plays exactly as it arrives by default, even when it is loud', { skip: !python }, () => {
     const out = py(`
 met._monitor = True; met._monitor_primed = True
-met._monitor_push(array('h', [1000, -2500, 30000, -32768, 32767, 5]).tobytes() * 200)
-a = array('h', [0] * 6); met._mix_monitor(a)
+met._monitor_push(array('i', [1000, -2500, 2000000000, -2147483648, 2147483647, 5]).tobytes() * 200)
+a = array('i', [0] * 6); met._mix_monitor(a)
 print(json.dumps({"gain": met._monitor_gain, "out": list(a)}))
 `);
     assert.equal(out.gain, 1);
-    assert.deepEqual(out.out, [1000, -2500, 30000, -32768, 32767, 5], 'no boost, no limiter, no change');
+    assert.deepEqual(out.out, [1000, -2500, 2000000000, -2147483648, 2147483647, 5], 'no boost, no limiter, no change');
 });
 
 test('turned down it scales the audio, turned up it boosts it with the soft knee', { skip: !python }, () => {
     const out = py(`
 def run(gain):
     mm = m.Metronome(120, alsa_device='null'); mm._monitor = True; mm._monitor_primed = True; mm._monitor_gain = gain
-    mm._monitor_push(array('h', [1000, 30000]).tobytes() * 200)
-    a = array('h', [0, 0]); mm._mix_monitor(a); return list(a)
+    mm._monitor_push(array('i', [1000 << 16, 30000 << 16]).tobytes() * 200)
+    a = array('i', [0, 0]); mm._mix_monitor(a); return [v >> 16 for v in a]
 print(json.dumps({"half": run(0.5), "x2": run(2.0)}))
 `);
     assert.deepEqual(out.half, [500, 15000]);
@@ -149,12 +149,12 @@ print(json.dumps({"volume": m.VOLUME, "click_peak": max(abs(x) for x in c) / 327
 test('the soft knee keeps loud boosted audio from clipping, and leaves quiet audio linear', { skip: !python }, () => {
     const out = py(`
 f = m.Metronome._soft_clip
-print(json.dumps({"quiet": f(10000), "at_knee": f(0.6 * 32767), "loud": f(200000), "loud_neg": f(-200000),
-                  "monotonic": all(f(x) <= f(x + 500) for x in range(0, 40000, 500))}))
+print(json.dumps({"quiet": f(10000), "at_knee": f(0.6 * m.FULL_SCALE) / m.FULL_SCALE, "loud": f(6.0 * m.FULL_SCALE) / m.FULL_SCALE, "loud_neg": f(-6.0 * m.FULL_SCALE) / m.FULL_SCALE,
+                  "monotonic": all(f(x) <= f(x + (1 << 25)) for x in range(0, 1 << 32, 1 << 25))}))
 `);
     assert.equal(out.quiet, 10000);
-    assert.ok(Math.abs(out.at_knee - 0.6 * 32767) < 2);
-    assert.ok(out.loud <= 32767 && out.loud > 30000, `loud ${out.loud}`);
+    assert.ok(Math.abs(out.at_knee - 0.6) < 1e-6);
+    assert.ok(out.loud <= 1 && out.loud > 0.95, `loud ${out.loud}`);
     assert.equal(out.loud_neg, -out.loud);
     assert.equal(out.monotonic, true);
 });
@@ -174,8 +174,8 @@ print(json.dumps({"gain": met._monitor_gain}))
 test('the left and right of the live audio stay on their own sides', { skip: !python }, () => {
     const out = py(`
 met._monitor = True; met._monitor_primed = True
-met._monitor_push(array('h', [1000, -3000]).tobytes() * 600)      # left 1000, right -3000
-c = array('h'); c.frombytes(met._next_chunk())
+met._monitor_push(array('i', [1000, -3000]).tobytes() * 600)      # left 1000, right -3000
+c = array('i'); c.frombytes(met._next_chunk())
 print(json.dumps({"left": c[0], "right": c[1], "left_last": c[-2], "right_last": c[-1]}))
 `);
     assert.deepEqual([out.left, out.right, out.left_last, out.right_last], [1000, -3000, 1000, -3000]);
@@ -183,9 +183,9 @@ print(json.dumps({"left": c[0], "right": c[1], "left_last": c[-2], "right_last":
 
 test('a mono stream is centered: the same on both sides', { skip: !python }, () => {
     const out = py(`
-met._monitor_push(array('h', [100, 200, 300]).tobytes(), 1)
+met._monitor_push(array('i', [100, 200, 300]).tobytes(), 1)
 met._monitor_primed = True
-a = array('h'); a.frombytes(met._monitor_pull(3))
+a = array('i'); a.frombytes(met._monitor_pull(3))
 print(json.dumps(list(a)))
 `);
     assert.deepEqual(out, [100, 100, 200, 200, 300, 300]);
@@ -195,8 +195,8 @@ test('a click is centered: the same on both sides', { skip: !python }, () => {
     const out = py(`
 import time
 met._playing = True; met._last_write_done = time.monotonic(); met._emit_click(False)
-c = array('h'); c.frombytes(met._next_chunk())
-print(json.dumps({"n": len(c), "same": all(c[i] == c[i + 1] for i in range(0, len(c), 2)), "heard": max(abs(x) for x in c) > 1000}))
+c = array('i'); c.frombytes(met._next_chunk())
+print(json.dumps({"n": len(c), "same": all(c[i] == c[i + 1] for i in range(0, len(c), 2)), "heard": max(abs(x) for x in c) > 1000 << 16}))
 `);
     assert.equal(out.n, 1024);
     assert.equal(out.same, true);
@@ -205,22 +205,84 @@ print(json.dumps({"n": len(c), "same": all(c[i] == c[i + 1] for i in range(0, le
 
 test('the output stream is stereo and keeps the old buffering time, so click calibration still holds', { skip: !python }, () => {
     const out = py(`
-print(json.dumps({"channels": m.OUT_CHANNELS, "pipe_frames": m.PIPE_BYTES // (2 * m.OUT_CHANNELS), "latency": m.CLICK_LATENCY_MS}))
+print(json.dumps({"channels": m.OUT_CHANNELS, "pipe_frames": m.PIPE_BYTES // m.FRAME_BYTES, "latency": m.CLICK_LATENCY_MS}))
 `);
     assert.equal(out.channels, 2);
     assert.equal(out.pipe_frames, 2048, 'the same 2048 frames of backlog as in mono');
     assert.ok(Math.abs(out.latency - (4096 + 2048) * 1000 / 44100) < 0.01, `latency ${out.latency}`);
 });
 
-test('a 48 kHz stream is resampled to the output rate, with no gaps between chunks', { skip: !python }, () => {
-    const result = py(`
-data = array('h', [1000] * 9600).tobytes()      # 4800 stereo frames at 48 kHz = 100 ms
-for i in range(0, len(data), 2400):             # fed in uneven pieces
-    met._monitor_push(data[i:i + 2400], 2, 48000)
-frames = len(met._monitor_buf) // 4
-samples = array('h'); samples.frombytes(bytes(met._monitor_buf))
-print(json.dumps({ 'frames': frames, 'flat': all(v == 1000 for v in samples) }))
+test('at gain 1 the card\'s own 24 bits reach the output bit for bit', { skip: !python }, () => {
+    const out = py(`
+import random
+random.seed(1)
+data = array('i', [random.randrange(-1 << 23, 1 << 23) << 8 for _ in range(2 * 4096)]).tobytes()
+met._monitor = True
+met._monitor_push(data)
+print(json.dumps({"same": b"".join(met._next_chunk() for _ in range(8)) == data, "slips": met.slips}))
 `);
-    assert.ok(Math.abs(result.frames - 4410) <= 3, `100 ms is about 4410 frames at 44.1 kHz, got ${result.frames}`);
-    assert.equal(result.flat, true, 'a constant level stays constant');
+    assert.deepEqual(out, { same: true, slips: 0 });
+});
+
+test('16-bit audio from the router keeps its value, at the top of the 32 bits', { skip: !python }, () => {
+    assert.deepEqual(py(`
+met._monitor_push(array('h', [1, -2, 32767, -32768]).tobytes(), 2, 2)
+a = array('i'); a.frombytes(bytes(met._monitor_buf)); print(json.dumps([v / 65536 for v in a]))
+`), [1, -2, 32767, -32768]);
+});
+
+test('the output takes the rate of the input: the clicks keep their pitch, length and moment', { skip: !python }, () => {
+    const out = py(`
+before = len(met._normal_click)
+met._set_rate(48000)
+print(json.dumps({"rate": met.rate, "ratio": len(met._normal_click) / before, "latency": met._latency_ms()}))
+`);
+    assert.equal(out.rate, 48000);
+    assert.ok(Math.abs(out.ratio - 48000 / 44100) < 0.001);
+    assert.ok(Math.abs(out.latency - 6144 / 48) < 0.01);
+});
+
+// An input clock that is off by `ppm`, arriving in bursts of 1024 frames; a 5 kHz tone, five minutes.
+test('clocks that differ are followed without a gap, a skip or an audible error', { skip: !python }, () => {
+    const out = py(`
+import math
+m.print = lambda *a, **k: None
+def run(ppm, seconds=300):
+    met = m.Metronome(120, alsa_device='null'); met._monitor = True
+    burst = bytes(1024 * 8); got = 0.0; fills = []; dry = 0; started = False
+    for n in range(int(seconds * 44100 / 512)):
+        got += 512 * (1 + ppm / 1e6)
+        while got >= 1024: got -= 1024; met._monitor_push(burst)
+        met._monitor_pull(512)
+        if started and not met._monitor_primed: dry += 1
+        started = started or met._monitor_primed
+        if n * 512 > 44100 * 60: fills.append(met._cushion * 1000 / 44100)
+    return {"dry": dry, "min": min(fills), "max": max(fills), "slips": met.slips}
+tone = lambda n: round(0.5 * m.FULL_SCALE * math.sin(2 * math.pi * 5000 * n / 44100))
+past = m.TAPS // 2 - 1
+def error(used):
+    data = array('i', [tone(n) for n in range(-past, used + m.TAPS // 2) for _ in (0, 1)]).tobytes()
+    a = array('i'); a.frombytes(met._play_as(512, used, data))
+    e = sum((a[2 * i] - 0.5 * m.FULL_SCALE * math.sin(2 * math.pi * 5000 * i * used / 512 / 44100)) ** 2 for i in range(512))
+    return 10 * math.log10(e / 512 / (0.5 * m.FULL_SCALE) ** 2 * 2)
+print(json.dumps({"runs": [run(p) for p in (-150, 0, 150)], "db": [error(511), error(513)]}))
+`);
+    for (const r of out.runs) {
+        assert.equal(r.dry, 0);
+        assert.ok(r.min > 30 && r.max < 90, JSON.stringify(r));
+    }
+    assert.ok(out.runs[1].slips < 80, `hardly any with equal clocks: ${out.runs[1].slips}`);
+    assert.ok(out.db.every(db => db < -70), `error ${out.db} dB`);
+});
+
+test('the card is read directly when the router says where, else the router\'s stream is used', { skip: !python }, () => {
+    const out = py(`
+import io
+def answer(direct): m.urllib.request.urlopen = lambda url, timeout: io.BytesIO(json.dumps({"direct": direct}).encode())
+answer({"device": "plug:x", "rate": 44100, "channels": 2}); a = met._find_source()
+met._direct_failed = m.time.monotonic(); b = met._find_source()
+met._direct_failed = -1e9; answer(None); c = met._find_source()
+print(json.dumps([a, b, c, m.STATUS_URL]))
+`);
+    assert.deepEqual(out, [['direct', 'plug:x', 44100, 2], ['stream'], ['stream'], 'http://127.0.0.1:3000/audio/status']);
 });
