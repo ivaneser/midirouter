@@ -1029,14 +1029,18 @@ export class DAWUI {
             b.addEventListener('click', onClick);
             return b;
         };
-        // An arrow out of a tray (export) or into it (import); the words are its tooltip and its accessible name.
-        const ARROWS = { export: 'M12 15V4M7 9l5-5 5 5', import: 'M12 4v11M7 10l5 5 5-5' };
+        // The instrument drawn on the right (a box with knobs and pads); export is an arrow going into it, import one
+        // coming out of it. The words are its tooltip and its accessible name.
+        const ARROWS = { export: 'M1.5 10h10M8 6.5l3.5 3.5L8 13.5', import: 'M12.5 10h-10M6 6.5L2.5 10 6 13.5' };
+        const GEAR = '<rect x="15.5" y="3" width="15" height="14" rx="2"/>'
+            + '<g fill="currentColor" stroke="none"><circle cx="19.5" cy="7.2" r="1.5"/><circle cx="24" cy="7.2" r="1.5"/><circle cx="27.5" cy="7.2" r=".9"/>'
+            + '<rect x="18" y="11.5" width="2.4" height="2.4" rx=".4"/><rect x="21.6" y="11.5" width="2.4" height="2.4" rx=".4"/><rect x="25.2" y="11.5" width="2.4" height="2.4" rx=".4"/></g>';
         // Its tooltip is drawn by the page (data-tip), at once: the browser's own (title) waits about a second.
         const iconButton = (kind, label, title, className, onClick, caption) => {
             const b = button('', '', `${className} btn-icon`, onClick);
             b.setAttribute('aria-label', label);
             b.dataset.tip = title;
-            b.innerHTML = `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${ARROWS[kind]}"/><path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>`;
+            b.innerHTML = `<svg viewBox="0 0 32 20" width="34" height="21" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${ARROWS[kind]}"/>${GEAR}</svg>`;
             if (caption) b.append(Object.assign(document.createElement('span'), { textContent: caption }));
             return b;
         };
