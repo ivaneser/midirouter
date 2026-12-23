@@ -9,7 +9,7 @@ import { attachMidiKnob } from './midi-knob.js?v=26';
 import { MidiKeyboard } from './midi-keyboard.js?v=58';
 import { SectionOrder } from './section-order.js?v=1';
 import { setupBluetooth } from './bluetooth.js?v=4';
-import { setupMcp } from './mcp.js?v=1';
+import { setupMcp } from './mcp.js?v=2';
 
 // Auto-detect WebSocket URL from current page location
 (function autoDetectWsUrl() {
@@ -55,7 +55,7 @@ const configEditor = new ConfigEditor({
 
 // Draggable page sections; the router keeps their order between restarts.
 const bluetooth = setupBluetooth({ send: message => { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message)); } });
-const mcpSection = setupMcp({ send: message => { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message)); } });
+const mcpSection = setupMcp({ send: message => { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message)); }, restarting: reconnectLater });
 const sectionOrder = new SectionOrder(document.getElementById('app'), order => send({ type: 'set-ui-layout', order }));
 
 // Global references for other modules
@@ -69,6 +69,8 @@ window.app = {
 };
 
 // === WebSocket ===
+
+let lastMessage = 0;   // when the router was heard last
 
 function connect() {
     const url = getWsUrl();
@@ -89,6 +91,7 @@ function connect() {
         
         // Request devices after connecting
         send({ type: 'get-devices' });
+        mcpSection.connected();
         // Request configuration
         send({ type: 'get-config' });
         // Request DAW state (clips, grid) — must be AFTER WS connection
@@ -101,6 +104,7 @@ function connect() {
     ws.onclose = () => {
         midiKeyboard.releaseAll();
         showConnection('offline');
+        mcpSection.disconnected();
         log('Disconnected');
         window.app.ws = null;
     };
@@ -111,6 +115,7 @@ function connect() {
     };
 
     ws.onmessage = (event) => {
+        lastMessage = Date.now();
         try {
             const msg = JSON.parse(event.data);
             handleMessage(msg);
@@ -120,7 +125,27 @@ function connect() {
     };
 }
 
+/** The Pi's Wi-Fi is about to restart: the connection dies without a word, so it is made anew until it works. */
+let reconnecting = null;
+function reconnectLater() {
+    clearInterval(reconnecting);
+    const until = Date.now() + 5 * 60_000;
+    let tried = Date.now();
+    reconnecting = setInterval(() => {
+        const now = Date.now();
+        if (now > until) { clearInterval(reconnecting); return; }
+        // The router is heard every 3 seconds at least; an attempt gets 9 seconds.
+        if (now - Math.max(tried, lastMessage) < 9000) return;
+        tried = now;
+        if (ws) { ws.onopen = ws.onclose = ws.onerror = ws.onmessage = null; ws.close(); }
+        midiKeyboard.releaseAll();
+        mcpSection.disconnected();
+        connect();
+    }, 1000);
+}
+
 connectBtn.addEventListener('click', () => {
+    clearInterval(reconnecting);   // from here on it is as the user wants it
     if (ws && ws.readyState === WebSocket.OPEN) {
         midiKeyboard.releaseAll();
         ws.close();

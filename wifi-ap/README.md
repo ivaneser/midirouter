@@ -53,6 +53,8 @@ sudo ./home-wifi.sh set      # asks for the name and the password, and tries it 
 sudo ./home-wifi.sh keep     # it works: keep it. Without this the Pi goes back by itself
 sudo ./home-wifi.sh status
 sudo ./home-wifi.sh off      # only the access point again
+sudo ./home-wifi.sh ap-off   # only the home Wi-Fi, no access point (tried for 5 minutes too); ap-on: both again
+sudo ./home-wifi.sh retry    # look for the home Wi-Fi again now
 ```
 
 The page does the same in its MCP section after `sudo ./setup-wifi-permissions.sh` was run once (in the main folder).
@@ -61,6 +63,9 @@ The page does the same in its MCP section after `sudo ./setup-wifi-permissions.s
   5 GHz, channel 36, 40, 44 or 48 (set it in the home router if it picks another), with WPA2 or WPA2/WPA3 mixed.
 - It is looked for once, when the access point starts (about 8 seconds). Not around, or anything goes wrong: only the
   access point, on channel 36. Later the Pi looks on that one channel only, so that the access point is not interrupted.
+- Without the access point any channel does. The page is then at the Pi's address on the home network, or at
+  `http://midirouter.local:3000`. The access point comes back by itself when the home Wi-Fi is not found at the start or
+  is gone for 2 minutes.
 - Clients of the access point still reach only the Pi, not the home network or the internet.
 - Everyone on the home network can open the page and the MCP server. A token (the page's MCP section, or
   `MIDIROUTER_MCP_TOKEN`) protects `/mcp`, not the page.

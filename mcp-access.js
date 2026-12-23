@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
+import { dirname, join } from 'node:path';
 
 const AP_ADDRESS = '10.0.0.1';
 
@@ -113,11 +114,18 @@ export const WIFI_HELPER = '/usr/local/lib/midirouter/home-wifi.sh';   // the co
 
 export class HomeWifi {
     constructor({ run = spawn, helper = WIFI_HELPER, stateFile = '/run/midirouter-home-state', trialFile = '/run/midirouter-home-trial.conf',
-        keptFile = '/etc/midirouter/home-wifi.conf' } = {}) {
-        Object.assign(this, { spawn: run, helper, stateFile, trialFile, keptFile, busy: false });
+        keptFile = '/etc/midirouter/home-wifi.conf', source = join(import.meta.dirname, 'wifi-ap') } = {}) {
+        Object.assign(this, { spawn: run, helper, stateFile, trialFile, keptFile, source, busy: false, given: '' });
     }
 
-    /** { ready, mode: off | trial | kept, state: looking | joined | failed | null, ssid, channel, message }; ready: the page may change it. */
+    /** Whether root's copy is there and is the one of this version. */
+    ready() {
+        try {
+            return ['home-wifi.sh', 'home-lib.sh'].every(name => readFileSync(join(dirname(this.helper), name)).equals(readFileSync(join(this.source, name))));
+        } catch { return false; }
+    }
+
+    /** { ready, mode: off | trial | kept, state: looking | joined | failed | null, ap: whether the access point is wanted too, ssid, channel, message }; ready: the page may change it. */
     status() {
         const values = {};
         try {
@@ -128,16 +136,16 @@ export class HomeWifi {
         } catch { /* nothing set, or not a Pi */ }
         const mode = existsSync(this.trialFile) ? 'trial' : existsSync(this.keptFile) ? 'kept' : 'off';
         return {
-            ready: existsSync(this.helper), mode, state: mode === 'off' ? null : values.state ?? 'looking',
-            ssid: Buffer.from(values.ssid ?? '', 'hex').toString('utf8'), channel: Number(values.channel) || null, message: values.message ?? '',
+            ready: this.ready(), mode, state: mode === 'off' ? null : values.state ?? 'looking', ap: values.ap !== 'off',
+            ssid: mode === 'off' ? '' : Buffer.from(values.ssid ?? '', 'hex').toString('utf8') || this.given, channel: Number(values.channel) || null, message: values.message ?? '',
         };
     }
 
-    /** action: set ({ ssid, password }), keep or off. The password goes through stdin: a command line can be read by others. */
-    run(action, { ssid, password } = {}) {
+    /** action: set ({ ssid, password, ap }), keep, off, ap-off, ap-on or retry. The password goes through stdin: a command line can be read by others. */
+    run(action, { ssid, password, ap = true } = {}) {
         return new Promise((resolve, reject) => {
-            if (!['set', 'keep', 'off'].includes(action)) throw new Error('Unknown action');
-            if (!existsSync(this.helper)) throw new Error('Not set up on the Pi yet');
+            if (!['set', 'keep', 'off', 'ap-off', 'ap-on', 'retry'].includes(action)) throw new Error('Unknown action');
+            if (!this.ready()) throw new Error('Not set up on the Pi yet');
             if (this.busy) throw new Error('Still working on the last change');
             if (action === 'set') {
                 if (typeof ssid !== 'string' || typeof password !== 'string' || /[\0\r\n]/.test(ssid + password)) throw new Error('Give the name and the password');
@@ -146,6 +154,7 @@ export class HomeWifi {
                 if (!/^[\x20-\x7e]{8,63}$/.test(password)) throw new Error('The password must have 8 to 63 letters, digits or signs');
             }
             this.busy = true;
+            if (action === 'set') this.given = ssid;   // shown until the scripts tell
             const proc = this.spawn('sudo', ['-n', this.helper, action], { stdio: ['pipe', 'ignore', 'pipe'], timeout: 20000 });
             let errors = '';
             const done = error => { this.busy = false; if (error) reject(error); else resolve(); };
@@ -153,7 +162,7 @@ export class HomeWifi {
             proc.on('error', done);
             proc.on('close', code => done(code === 0 ? null : new Error(errors.trim().split('\n').pop() || 'The change failed')));
             proc.stdin.on('error', () => {});
-            proc.stdin.end(action === 'set' ? `${ssid}\n${password}\n` : '');
+            proc.stdin.end(action === 'set' ? `${ssid}\n${password}\n${ap === false ? 'n' : 'y'}\n` : '');
         });
     }
 }

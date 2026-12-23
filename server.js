@@ -1152,7 +1152,7 @@ function startServer() {
                         mcpAccess.setToken(message.on === true);
                         router._broadcast(mcpStatusMessage());
                         break;
-                    case 'mcp-wifi': {   // set (with ssid and password), keep or off
+                    case 'mcp-wifi': {   // set (with ssid, password, ap), keep, off, ap-off, ap-on or retry
                         // The answer names what went wrong, never the password.
                         const answer = result => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'mcp-wifi-result', ...result })); };
                         homeWifi.run(message.action, message).then(() => answer({ ok: true, action: message.action }), error => answer({ ok: false, error: error.message }))

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run as root (sudo ./setup-wifi-permissions.sh [user]); lets the web page set the Pi's home Wi-Fi.
-# The user gets exactly three commands of a copy that only root can change. Run it again after an update of home-wifi.sh.
+# The user gets exactly these commands of a copy that only root can change. Run it again after an update of home-wifi.sh.
 set -euo pipefail
 
 if [ "$(id -u)" -ne 0 ]; then
@@ -21,7 +21,9 @@ install -o root -g root -m 0644 "$SOURCE/home-lib.sh" "$LIB/home-lib.sh"
 
 RULE_FILE=$(mktemp)
 trap 'rm -f -- "$RULE_FILE"' EXIT
-printf '%s ALL=(root) NOPASSWD: %s set, %s keep, %s off\n' "$SERVICE_USER" "$LIB/home-wifi.sh" "$LIB/home-wifi.sh" "$LIB/home-wifi.sh" > "$RULE_FILE"
+COMMANDS=""
+for action in set keep off ap-off ap-on retry; do COMMANDS="${COMMANDS:+$COMMANDS, }$LIB/home-wifi.sh $action"; done
+printf '%s ALL=(root) NOPASSWD: %s\n' "$SERVICE_USER" "$COMMANDS" > "$RULE_FILE"
 visudo -cf "$RULE_FILE"
 install -d -o root -g root -m 0755 /etc/sudoers.d
 install -o root -g root -m 0440 "$RULE_FILE" /etc/sudoers.d/midirouter-wifi

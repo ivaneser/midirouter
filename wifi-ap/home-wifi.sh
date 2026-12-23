@@ -5,9 +5,13 @@
 #   sudo ./home-wifi.sh set      asks for the network's name and password, then tries it for 5 minutes
 #   sudo ./home-wifi.sh keep     it works: keep it (without this the Pi goes back by itself)
 #   sudo ./home-wifi.sh off      forget the home network: only the access point, as before
+#   sudo ./home-wifi.sh ap-off   only the home network, without the access point; tried for 5 minutes as well
+#   sudo ./home-wifi.sh ap-on    both again
+#   sudo ./home-wifi.sh retry    look for the home network again now
 #   sudo ./home-wifi.sh status   what is on now
 #
-# The home network must have 5 GHz on channel 36, 40, 44 or 48, and WPA2 (or WPA2/WPA3 mixed).
+# The home network needs WPA2 (or WPA2/WPA3 mixed) and, next to the access point, 5 GHz on channel 36, 40, 44 or 48.
+# Without the access point any channel does. It still starts by itself when the home network is not there.
 
 set -e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -19,28 +23,55 @@ SERVICE=midirouter-ap.service
 [ "$EUID" -eq 0 ] || { echo "Run it with sudo." >&2; exit 1; }
 
 # In the background: the restart takes the connection of a terminal over the access point with it.
-restart_later() { systemd-run --quiet --collect --on-active=2 systemctl restart "${SERVICE}"; }
+restart_later() { rm -f "${HOME_STATE}"; systemd-run --quiet --collect --on-active=2 systemctl restart "${SERVICE}"; }
+start_trial() {
+    end_trial
+    rm -f "${HOME_STATE}"   # what was found before
+    systemd-run --quiet --collect --unit="${TRIAL}" --on-active="${TRIAL_SECONDS}" "${SCRIPT_DIR}/home-wifi.sh" end-trial
+    restart_later
+}
 end_trial() { systemctl stop "${TRIAL}.timer" 2>/dev/null || true; }
 
 case "${1:-}" in
     set)
         read -r -p "Name of the home Wi-Fi: " ssid
         read -r -s -p "Password: " password; echo
+        read -r -p "Keep the access point on as well? (Y/n): " ap || true
         [ -n "${ssid}" ] || { echo "No name given." >&2; exit 1; }
         if [ "${#password}" -lt 8 ] || [ "${#password}" -gt 63 ]; then echo "The password must have 8 to 63 characters." >&2; exit 1; fi
         # The key made from the password is kept, not the password; the name in hex, so that any character is fine.
         psk="$(printf '%s\n' "${password}" | wpa_passphrase "${ssid}" | sed -n 's/^[[:space:]]*psk=\([0-9a-f]\{64\}\)$/\1/p')"
         [ -n "${psk}" ] || { echo "This name or password cannot be used." >&2; exit 1; }
         hex="$(printf '%s' "${ssid}" | od -An -v -tx1 | tr -d ' \n')"
-        ( umask 077; printf 'network={\n    ssid=%s\n    scan_ssid=1\n    key_mgmt=WPA-PSK WPA-PSK-SHA256\n    ieee80211w=1\n    psk=%s\n    freq_list=%s\n}\n' \
-            "${hex}" "${psk}" "${HOME_FREQS}" > "${HOME_TRIAL_CONF}" )
-        end_trial
-        rm -f "${HOME_STATE}"   # what was found before
-        systemd-run --quiet --collect --unit="${TRIAL}" --on-active="${TRIAL_SECONDS}" "${SCRIPT_DIR}/home-wifi.sh" end-trial
-        restart_later
-        echo "Trying it: the access point restarts now and is back in about half a minute."
+        ( umask 077
+          printf 'network={\n    ssid=%s\n    scan_ssid=1\n    key_mgmt=WPA-PSK WPA-PSK-SHA256\n    ieee80211w=1\n    psk=%s\n}\n' "${hex}" "${psk}" > "${HOME_TRIAL_CONF}"
+          [[ ! "${ap}" =~ ^[Nn] ]] || echo '#ap=off' >> "${HOME_TRIAL_CONF}" )
+        start_trial
+        echo "Trying it: the Wi-Fi restarts now and is back in about half a minute."
         echo "When both work, keep it within 5 minutes:   sudo ${SCRIPT_DIR}/home-wifi.sh keep"
         echo "Otherwise, or when the Pi is switched off, it goes back to how it was."
+        ;;
+    ap-off)
+        conf="${HOME_CONF}"; [ -f "${HOME_TRIAL_CONF}" ] && conf="${HOME_TRIAL_CONF}"
+        [ -f "${conf}" ] || { echo "Set a home Wi-Fi first." >&2; exit 1; }
+        ( umask 077; { grep -vx '#ap=off' "${conf}"; echo '#ap=off'; } > "${HOME_TRIAL_CONF}.new" )
+        mv "${HOME_TRIAL_CONF}.new" "${HOME_TRIAL_CONF}"
+        start_trial
+        echo "Trying it without the access point. When the Pi is reached over the home network, keep it within 5 minutes:"
+        echo "    sudo ${SCRIPT_DIR}/home-wifi.sh keep"
+        ;;
+    ap-on)
+        for conf in "${HOME_CONF}" "${HOME_TRIAL_CONF}"; do
+            [ -f "${conf}" ] || continue
+            ( umask 077; grep -vx '#ap=off' "${conf}" > "${conf}.new" )
+            mv "${conf}.new" "${conf}"
+        done
+        restart_later
+        echo "The access point comes back in about half a minute."
+        ;;
+    retry)
+        restart_later
+        echo "Looking for the home Wi-Fi again."
         ;;
     keep)
         [ -f "${HOME_TRIAL_CONF}" ] || { echo "Nothing is on trial (its time may be over). Start again with: set" >&2; exit 1; }
@@ -70,5 +101,5 @@ case "${1:-}" in
         ip -4 -br addr show dev "${HOME_AP_INTERFACE}" 2>/dev/null || true
         journalctl -u "${SERVICE}" -b --no-pager -o cat 2>/dev/null | grep '^\[HOME\]' | tail -4 || true
         ;;
-    *) sed -n '3,11p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 1 ;;
+    *) sed -n '3,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

@@ -26,7 +26,7 @@ fi
 
 # ---- Stop hostapd ----
 echo "[AP] Stopping hostapd..."
-HOSTAPD_PID=$(cat /run/midirouter-hostapd.pid 2>/dev/null || pidof hostapd)
+HOSTAPD_PID=$(cat /run/midirouter-hostapd.pid 2>/dev/null || pidof hostapd || true)   # none when only the home Wi-Fi is on
 if [ -n "$HOSTAPD_PID" ]; then
     kill "$HOSTAPD_PID" 2>/dev/null || true
     sleep 1
@@ -40,7 +40,7 @@ fi
 
 # ---- Stop dnsmasq ----
 echo "[AP] Stopping dnsmasq..."
-DNSMASQ_PID=$(cat /run/midirouter-dnsmasq.pid 2>/dev/null || pidof dnsmasq)
+DNSMASQ_PID=$(cat /run/midirouter-dnsmasq.pid 2>/dev/null || pidof dnsmasq || true)
 if [ -n "$DNSMASQ_PID" ]; then
     kill "$DNSMASQ_PID" 2>/dev/null || true
     sleep 1

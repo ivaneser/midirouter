@@ -69,6 +69,18 @@ leave_home
 HOME_JOINED=0
 if join_home "$(sed -n 's/^country_code=//p' "${HOSTAPD_CONF}")"; then
     HOME_JOINED=1
+    if [ "${HOME_AP}" = off ]; then
+        # Only the home network. What an access point before this left behind would send visitors to the wrong place.
+        echo 0 > /proc/sys/net/ipv4/ip_forward
+        for dev in "${HOME_INTERFACE}" "${HOME_AP_INTERFACE}"; do
+            while iptables -t nat -D PREROUTING -i "${dev}" -s 10.0.0.0/24 -j MIDIRouter 2>/dev/null; do :; done
+            while iptables -t filter -D INPUT -i "${dev}" -s 10.0.0.0/24 -j MIDIRouter 2>/dev/null; do :; done
+        done
+        rm -f /run/midirouter-ap-interface /run/midirouter-hostapd.pid /run/midirouter-dnsmasq.pid
+        home_state joined
+        watch_home </dev/null &
+        exit 0
+    fi
     AP_INTERFACE="${HOME_AP_INTERFACE}"
     AP_HOSTAPD_CONF=/run/midirouter-hostapd-home.conf
     ( umask 077; sed -e "s/^interface=.*/interface=${AP_INTERFACE}/" -e "s/^channel=.*/channel=${HOME_CHANNEL}/" \

@@ -8,7 +8,7 @@ import { join } from 'node:path';
 const source = join(import.meta.dirname, '..', 'wifi-ap');
 
 // The scripts run in a folder of their own, with stand-ins for every program that touches the network.
-function setup(t, { home = true, state = 'COMPLETED', freq = 5220, address = '192.168.1.77/24', dhcp = 0, addInterface = 0, apFails = false } = {}) {
+function setup(t, { home = true, ap = 'on', state = 'COMPLETED', freq = 5220, address = '192.168.1.77/24', dhcp = 0, addInterface = 0, apFails = false } = {}) {
     const root = mkdtempSync(join(tmpdir(), 'wifi-'));
     t.after(() => rmSync(root, { recursive: true }));
     for (const dir of ['bin', 'run', 'ap/etc', 'etc', 'var']) mkdirSync(join(root, dir), { recursive: true });
@@ -18,7 +18,7 @@ function setup(t, { home = true, state = 'COMPLETED', freq = 5220, address = '19
     const bodies = [];
     const stub = (name, body = '') => { bodies.push(`${name}) ${body}\n;;`); symlinkSync(program, join(root, 'bin', name)); };
     for (const name of ['systemctl', 'pkill', 'nmcli', 'dnsmasq', 'chown', 'id', 'sleep']) stub(name);
-    stub('pidof', 'echo 1');
+    stub('pidof', ap === 'off' ? 'exit 1' : 'echo 1');
     stub('iwconfig', 'echo \'ESSID:"midirouter"\'');
     stub('iptables', 'case "$*" in *" -D "*) exit 1;; esac');
     stub('ip', `case "$*" in *"addr show"*) echo "2: wlan0 inet ${address} brd";; "link show"*) echo UP;; esac`);
@@ -39,10 +39,10 @@ function setup(t, { home = true, state = 'COMPLETED', freq = 5220, address = '19
     }
     mkdirSync(join(root, 'var/net/ipv4'), { recursive: true });
     mkdirSync(join(root, 'var/lib/misc'), { recursive: true });
-    if (home) writeFileSync(join(root, 'etc/home-wifi.conf'), 'network={\n    ssid=686f6d65\n}\n');
+    if (home) writeFileSync(join(root, 'etc/home-wifi.conf'), `network={\n    ssid=686f6d65\n    freq_list=5180\n}\n${ap === 'off' ? '#ap=off\n' : ''}`);
     const run = (script, args = [], input = '') => {
         writeFileSync(log, '');
-        const result = spawnSync('bash', [join(root, 'ap', script), ...args], { input, encoding: 'utf8', env: { ...process.env, PATH: `${join(root, 'bin')}:${process.env.PATH}` } });
+        const result = spawnSync('bash', [join(root, 'ap', script), ...args], { input, encoding: 'utf8', env: { ...process.env, HOME_WATCH_SECONDS: '0', PATH: `${join(root, 'bin')}:${process.env.PATH}` } });
         return { ...result, log: readFileSync(log, 'utf8') };
     };
     const read = name => readFileSync(join(root, 'run', name), 'utf8');
@@ -75,8 +75,8 @@ test('the home network is joined first, and the access point goes next to it on 
     assert.doesNotMatch(log, /-A PREROUTING -i wlan0/);
     assert.doesNotMatch(log, /addr add 10\.0\.0\.1\/24 dev wlan0|wlan0 set type __ap/);
     for (const dev of ['wlan0', 'uap0']) assert.match(log, new RegExp(`-I FORWARD 1 -i ${dev} -j DROP`));
-    assert.equal(read('midirouter-home-state'), 'state=joined\nssid=686f6d65\nchannel=44\nmessage=\n');
-    assert.match(read('midirouter-wpa.conf'), /freq_list=5180 5200 5220 5240\nnetwork=\{/);
+    assert.equal(read('midirouter-home-state'), 'state=joined\nap=on\nssid=686f6d65\nchannel=44\nmessage=\n');
+    assert.match(read('midirouter-wpa.conf'), /freq_list=5180 5200 5220 5240\nnetwork=\{\n    freq_list=5180 5200 5220 5240\n/);
 
     const stopped = run('stop-ap.sh');
     assert.equal(stopped.status, 0, stopped.stderr);
@@ -100,7 +100,7 @@ for (const [what, options, message] of [
         const { status, stdout, stderr, log } = run('start-ap.sh');
         assert.equal(status, 0, stderr);
         assert.match(stdout + stderr, message);
-        assert.match(read('midirouter-home-state'), /^state=failed\nssid=686f6d65\nchannel=\d*\nmessage=\w.+\n$/);
+        assert.match(read('midirouter-home-state'), /^state=failed\nap=on\nssid=686f6d65\nchannel=\d*\nmessage=\w.+\n$/);
         assert.match(log, /^hostapd \S*ap\/etc\/hostapd\.conf -B/m);
         assert.match(log, /addr add 10\.0\.0\.1\/24 dev wlan0/);
         assert.match(log, /iw dev uap0 del/);
@@ -138,4 +138,49 @@ test('home-wifi.sh: a trial that goes back by itself, kept on request, and the p
     assert.equal(readFileSync(kept, 'utf8'), text, 'the end of a trial leaves the one that was kept');
     assert.equal(run('home-wifi.sh', ['off']).status, 0);
     assert.equal(existsSync(kept), false);
+});
+
+test('only the home network: any channel, no access point, and stopping it works too', t => {
+    const { root, run, read } = setup(t, { ap: 'off', freq: 2437, state: 'COMPLETED' });
+    // The watch ends when the home network is gone: here right after the start.
+    const cli = join(root, 'stub');
+    writeFileSync(cli, readFileSync(cli, 'utf8').replace(/wpa_cli\) .*/, `wpa_cli) n=$(cat "${root}/n" 2>/dev/null || echo 0); echo $((n+1)) > "${root}/n"; [ $n -lt 4 ] && s=COMPLETED || s=SCANNING; case "$*" in *status*) printf 'freq=2437\\nwpa_state=%s\\n' $s;; esac`));
+    const { status, stdout, stderr, log } = run('start-ap.sh');
+    assert.equal(status, 0, stderr);
+    assert.match(stdout, /Joined on channel 6, address 192\.168\.1\.77; no access point/);
+    assert.match(read('midirouter-home-state'), /^state=joined\nap=off\n/);
+    assert.doesNotMatch(read('midirouter-wpa.conf'), /freq_list/);
+    assert.doesNotMatch(log, /^hostapd|^dnsmasq|interface add|10\.0\.0\.1/m);
+    assert.match(stdout, /The home Wi-Fi is gone/);
+    assert.match(log, /systemctl --no-block restart midirouter-ap\.service/);
+    const stopped = run('stop-ap.sh');
+    assert.equal(stopped.status, 0, stopped.stderr);
+    assert.match(stopped.log, /dhcpcd -x wlan0/);
+});
+
+test('only the home network, and it is not there: the access point starts all the same', t => {
+    const { run, read } = setup(t, { ap: 'off', state: 'SCANNING' });
+    const { status, stderr, log } = run('start-ap.sh');
+    assert.equal(status, 1, 'pidof finds nothing in this test');
+    assert.match(log, /addr add 10\.0\.0\.1\/24 dev wlan0/);
+    assert.match(log, /^dnsmasq/m);
+    assert.match(read('midirouter-home-state'), /^state=failed\nap=off\n.*\n.*\nmessage=Not found, or/, stderr);
+});
+
+test('home-wifi.sh ap-off is a trial of its own; ap-on takes it back at once', t => {
+    const { root, run } = setup(t);
+    const trial = join(root, 'run/midirouter-home-trial.conf');
+    const kept = join(root, 'etc/home-wifi.conf');
+    const before = readFileSync(kept, 'utf8');
+    const off = run('home-wifi.sh', ['ap-off']);
+    assert.equal(off.status, 0, off.stderr);
+    assert.match(off.log, /--on-active=300 \S*home-wifi\.sh end-trial/);
+    assert.equal(readFileSync(trial, 'utf8'), `${before}#ap=off\n`);
+    assert.equal(readFileSync(kept, 'utf8'), before, 'unless kept it goes back to both');
+    assert.equal(run('home-wifi.sh', ['keep']).status, 0);
+    assert.equal(readFileSync(kept, 'utf8'), `${before}#ap=off\n`);
+    assert.equal(run('home-wifi.sh', ['ap-on']).status, 0);
+    assert.equal(readFileSync(kept, 'utf8'), before);
+    assert.equal(run('home-wifi.sh', ['set'], 'Home\nlong enough\nn\n').status, 0);
+    assert.match(readFileSync(trial, 'utf8'), /\n#ap=off\n$/);
 });

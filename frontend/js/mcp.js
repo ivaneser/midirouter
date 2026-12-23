@@ -4,21 +4,22 @@ const POLL_MS = 3000;
 const KINDS = { home: 'over the home Wi-Fi', cable: 'over the cable', zerotier: 'over ZeroTier, from anywhere', other: 'another network', hotspot: "only on the Pi's own Wi-Fi" };
 
 /** The line about the home Wi-Fi: { text, error }. */
-export function wifiText({ ready, mode, state, ssid, channel, message }) {
+export function wifiText({ ready, mode, state, ssid, channel, message, ap = true }) {
     const name = ssid ? `“${ssid}”` : 'the home Wi-Fi';
-    if (mode === 'off') return { text: ready ? "Not connected. The Pi's own Wi-Fi stays on when you connect one. It needs 5 GHz, channel 36, 40, 44 or 48." : 'Not connected.', error: false };
-    if (state === 'failed') return { text: `Not connected to ${name}: ${message}.`, error: true };
-    if (state !== 'joined') return { text: `Connecting to ${name}… The Pi's own Wi-Fi restarts meanwhile.`, error: false };
-    return { text: `Connected to ${name}, channel ${channel}.${mode === 'trial' ? ' On trial: press Keep within 5 minutes, or the Pi goes back by itself.' : ''}`, error: false };
+    if (mode === 'off') return { text: ready ? "Not connected. Next to the Pi's own Wi-Fi it needs 5 GHz, channel 36, 40, 44 or 48; without it any channel does." : 'Not connected.', error: false };
+    if (state === 'failed') return { text: `Not connected to ${name}: ${message}.${ap ? '' : " The Pi's own Wi-Fi is on instead."}`, error: true };
+    if (state !== 'joined') return { text: `Connecting to ${name}… The Pi's own Wi-Fi ${ap ? 'restarts meanwhile' : 'goes off'}.`, error: false };
+    return { text: `Connected to ${name}, channel ${channel}.${ap ? '' : " The Pi's own Wi-Fi is off."}${mode === 'trial' ? ' On trial: press Keep within 5 minutes, or the Pi goes back by itself.' : ''}`, error: false };
 }
 
 /** What the page shows for the token without revealing it. */
 export const tokenText = (token, revealed) => (!token ? 'None: anyone on the network can use it' : revealed ? token : '••••••••••••');
 
-/** `send(message)` sends to the router. Returns { show(status), result(answer) } for its messages. */
-export function setupMcp({ send, doc = document }) {
+/** `send(message)` sends to the router. Returns { show(status), result(answer) } for its messages,
+ *  connected() and disconnected(). `restarting()` is called when the Pi's Wi-Fi is about to restart. */
+export function setupMcp({ send, restarting = () => {}, doc = document }) {
     const el = id => doc.getElementById(id);
-    const section = el('mcp-addresses').closest('details');
+    const section = el('mcp-addresses').closest('.mcp-details');
     const port = el('mcp-port');
     const name = el('mcp-wifi-name');
     const password = el('mcp-wifi-password');
@@ -33,10 +34,17 @@ export function setupMcp({ send, doc = document }) {
     el('mcp-wifi-form').addEventListener('submit', event => {
         event.preventDefault();
         problem = '';
-        send({ type: 'mcp-wifi', action: 'set', ssid: name.value, password: password.value });
+        send({ type: 'mcp-wifi', action: 'set', ssid: name.value, password: password.value, ap: el('mcp-wifi-both').checked });
         password.value = '';
     });
     el('mcp-wifi-keep').addEventListener('click', () => send({ type: 'mcp-wifi', action: 'keep' }));
+    el('mcp-wifi-retry').addEventListener('click', () => send({ type: 'mcp-wifi', action: 'retry' }));
+    el('mcp-wifi-ap').addEventListener('click', () => {
+        if (!last.wifi.ap) { send({ type: 'mcp-wifi', action: 'ap-on' }); return; }
+        const address = last.addresses.find(({ kind }) => kind === 'home');
+        const page = address ? `http://${new URL(address.url).hostname}:${last.pagePort}` : 'http://midirouter.local:3000';
+        if (confirm(`Turn off the Pi's own Wi-Fi?\n\nJoin the home Wi-Fi with this device, open ${page} and press Keep there within 5 minutes. Otherwise the Pi's own Wi-Fi comes back.`)) send({ type: 'mcp-wifi', action: 'ap-off' });
+    });
     el('mcp-wifi-off').addEventListener('click', () => {
         if (confirm("Forget the home Wi-Fi? The Pi's own Wi-Fi restarts, and the Pi leaves the home network.")) send({ type: 'mcp-wifi', action: 'off' });
     });
@@ -107,6 +115,7 @@ export function setupMcp({ send, doc = document }) {
         portState.textContent = status.error || (status.port !== status.pagePort ? `Port ${status.pagePort} works too` : '');
 
         const { wifi } = status;
+        el('mcp-wifi-network').textContent = wifi.ssid ? `: ${wifi.ssid}` : '';
         const line = problem ? { text: problem, error: true } : wifiText(wifi);
         const state = el('mcp-wifi-state');
         state.classList.toggle('error', line.error);
@@ -114,13 +123,26 @@ export function setupMcp({ send, doc = document }) {
         if (!wifi.ready) state.append(' To set it here, run this on the Pi once: ', Object.assign(doc.createElement('code'), { textContent: 'sudo ~/myprojects/midirouter/setup-wifi-permissions.sh' }));
         el('mcp-wifi-form').hidden = !wifi.ready || (wifi.mode !== 'off' && wifi.state !== 'failed');
         el('mcp-wifi-buttons').hidden = !wifi.ready || wifi.mode === 'off';
+        el('mcp-wifi-retry').hidden = wifi.state !== 'failed';
+        el('mcp-wifi-ap').hidden = wifi.state !== 'joined' && wifi.ap;
+        el('mcp-wifi-ap').textContent = wifi.ap ? "Turn off own Wi-Fi" : "Turn on own Wi-Fi";
+        el('mcp-wifi-ap').title = wifi.ap ? 'Leave the Pi on the home Wi-Fi only' : "The Pi's own Wi-Fi next to the home Wi-Fi";
         el('mcp-wifi-keep').hidden = !(wifi.mode === 'trial' && wifi.state === 'joined');
     }
 
-    function result({ ok, error }) {
+    function result({ ok, error, action }) {
         problem = ok ? '' : `Not done: ${error}`;
+        if (ok && action !== 'keep') restarting();
         if (last) show(last);
         ask();
     }
-    return { show, result };
+    // What was shown may be out of date by now.
+    function disconnected() {
+        shown = '';
+        const state = el('mcp-wifi-state');
+        state.classList.add('error');
+        state.textContent = "No connection to the Pi. After a change of its Wi-Fi it takes about half a minute; join its network or the home Wi-Fi with this device.";
+        el('mcp-wifi-form').hidden = el('mcp-wifi-buttons').hidden = true;
+    }
+    return { show, result, connected: ask, disconnected };
 }
