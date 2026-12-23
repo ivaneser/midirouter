@@ -22,6 +22,7 @@ import { AudioSettings, PACKING_FRAMES } from './audio-settings.js';
 import { listAudioCards, describeCards, isJackCard } from './audio-devices.js';
 import { OutputVolume } from './output-volume.js';
 import { restDacs } from './dac-rest.js';
+import { HomeWifi, McpAccess, mcpAddresses } from './mcp-access.js';
 import { serveWebRtcOffer } from './audio-webrtc.js';
 import { createUpstream } from './mcp-upstream.js';
 import { BluetoothMidi } from './bluetooth-midi.js';
@@ -664,7 +665,7 @@ const mcp = createMcpServer({
     later: (ms, fn) => setTimeout(fn, ms),
 });
 
-// MCP over Streamable HTTP. Set MIDIROUTER_MCP_TOKEN to require "Authorization: Bearer <token>".
+// MCP over Streamable HTTP. A token (made on the page, or MIDIROUTER_MCP_TOKEN) requires "Authorization: Bearer <token>".
 function handleMcpRequest(req, res) {
     const send = (status, body) => {
         res.writeHead(status, body === undefined ? {} : { 'Content-Type': 'application/json' });
@@ -677,8 +678,7 @@ function handleMcpRequest(req, res) {
         try { host = new URL(origin).host; } catch (_) {}
         if (host !== req.headers.host) return send(403, { error: 'Cross-origin requests are not allowed' });
     }
-    const token = process.env.MIDIROUTER_MCP_TOKEN;
-    if (token && req.headers.authorization !== `Bearer ${token}`) return send(401, { error: 'Unauthorized' });
+    if (!mcpAccess.allows(req.headers.authorization)) return send(401, { error: 'Unauthorized' });
     let raw = '';
     req.on('data', chunk => {
         raw += chunk;
@@ -692,7 +692,16 @@ function handleMcpRequest(req, res) {
     });
 }
 
+// The page's MCP section: where the MCP server is reached, a port of its own, and the home Wi-Fi of the Pi.
+const homeWifi = new HomeWifi();
+const mcpAccess = new McpAccess({ path: join(import.meta.dirname, 'mcp-settings.json'), pagePort: PORT, handle: handleMcpRequest, fixedToken: process.env.MIDIROUTER_MCP_TOKEN });
+const mcpStatusMessage = () => ({
+    type: 'mcp-status', port: mcpAccess.port ?? PORT, pagePort: PORT, error: mcpAccess.error,
+    token: mcpAccess.token, tokenFixed: Boolean(mcpAccess.fixedToken), addresses: mcpAddresses(mcpAccess.port ?? PORT), wifi: homeWifi.status(),
+});
+
 function startServer() {
+    mcpAccess.start();
     // HTTP server for the frontend — no caching of JS/CSS
     const server = createServer((req, res) => {
         const captivePortalRedirect = getCaptivePortalRedirect({
@@ -1133,6 +1142,24 @@ function startServer() {
                         bluetooth.forget(String(message.id));
                         break;
 
+                    case 'mcp-get':
+                        ws.send(JSON.stringify(mcpStatusMessage()));
+                        break;
+                    case 'mcp-port':
+                        mcpAccess.setPort(message.port).then(() => router._broadcast(mcpStatusMessage()));
+                        break;
+                    case 'mcp-token':
+                        mcpAccess.setToken(message.on === true);
+                        router._broadcast(mcpStatusMessage());
+                        break;
+                    case 'mcp-wifi': {   // set (with ssid and password), keep or off
+                        // The answer names what went wrong, never the password.
+                        const answer = result => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'mcp-wifi-result', ...result })); };
+                        homeWifi.run(message.action, message).then(() => answer({ ok: true, action: message.action }), error => answer({ ok: false, error: error.message }))
+                            .then(() => router._broadcast(mcpStatusMessage()));
+                        break;
+                    }
+
                     case 'audio-monitor':
                         // Play the live audio input on the Pi's headphone output (with the metronome).
                         router.worker.postMessage({ type: 'daw_audio_monitor', on: message.on === true });
@@ -1440,6 +1467,7 @@ function startServer() {
         audioCapture.stop();
         listenServer?.closeAllConnections();   // its audio streams are long-lived
         listenServer?.close();
+        mcpAccess.stop();
 
         // Wait for clients to close, then fall back to a bounded force-exit.
         try {

@@ -7,7 +7,8 @@ port as the UI (3000). An LLM client connects only here.
 claude mcp add --transport http midirouter http://<pi>:3000/mcp
 ```
 
-Optional hardening: `MIDIROUTER_MCP_TOKEN=secret` requires `Authorization: Bearer secret`.
+Optional hardening: a token, made in the page's MCP section (which also shows the address and sets a port of its own) or given as
+`MIDIROUTER_MCP_TOKEN=secret`, requires `Authorization: Bearer secret`.
 Requests with a foreign `Origin` header are rejected.
 
 ## Tools owned by midirouter

@@ -9,6 +9,7 @@ import { attachMidiKnob } from './midi-knob.js?v=26';
 import { MidiKeyboard } from './midi-keyboard.js?v=58';
 import { SectionOrder } from './section-order.js?v=1';
 import { setupBluetooth } from './bluetooth.js?v=4';
+import { setupMcp } from './mcp.js?v=1';
 
 // Auto-detect WebSocket URL from current page location
 (function autoDetectWsUrl() {
@@ -54,6 +55,7 @@ const configEditor = new ConfigEditor({
 
 // Draggable page sections; the router keeps their order between restarts.
 const bluetooth = setupBluetooth({ send: message => { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message)); } });
+const mcpSection = setupMcp({ send: message => { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message)); } });
 const sectionOrder = new SectionOrder(document.getElementById('app'), order => send({ type: 'set-ui-layout', order }));
 
 // Global references for other modules
@@ -351,6 +353,12 @@ function handleMessage(msg) {
             break;
         case 'bluetooth':
             bluetooth.show(msg);
+            break;
+        case 'mcp-status':
+            mcpSection.show(msg);
+            break;
+        case 'mcp-wifi-result':
+            mcpSection.result(msg);
             break;
         case 'ui-layout':
             sectionOrder.apply(msg.order);

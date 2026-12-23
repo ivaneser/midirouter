@@ -1,7 +1,7 @@
 // Lets the page sections be reordered by dragging their grip; the order is kept by the router.
 const SECTIONS = {
     'daw-details': 'session', 'piano-roll-section': 'piano-roll', 'midi-keyboard-section': 'keyboard',
-    'clock-details': 'clock', 'devices-details': 'devices', 'audio-details': 'audio', 'config-details': 'config',
+    'clock-details': 'clock', 'devices-details': 'devices', 'audio-details': 'audio', 'config-details': 'config', 'mcp-details': 'mcp',
     'help-details': 'help', 'debug-panel': 'logs',
 };
 

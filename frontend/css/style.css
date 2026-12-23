@@ -178,6 +178,22 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .bluetooth-title h4 { margin: 0; }
 .bluetooth .tab-hint { margin: 8px 0; }
 .bluetooth .tab-hint.error { color: #ff9aa6; }
+/* MCP: addresses, port and home Wi-Fi. */
+.mcp-list { display: grid; gap: 8px; margin: 8px 0 14px; }
+.mcp-label { flex: 0 0 58px; color: var(--muted); font-size: .8125rem; }
+.mcp-row code { min-width: 0; overflow-wrap: anywhere; user-select: all; }
+.mcp-address, .mcp-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: .8125rem; }
+.mcp-address { padding: 8px 14px; border: 1px solid var(--line); border-radius: 10px; }
+.mcp-address span { flex: 1 1 150px; color: var(--muted); }
+.mcp-address code { flex: 2 1 230px; min-width: 0; overflow-wrap: anywhere; user-select: all; }
+.mcp-row { margin-bottom: 14px; }
+.mcp-row input { width: auto; min-width: 0; min-height: 36px; padding: 4px 10px; }
+.mcp-row input[type="number"] { width: 96px; }
+.mcp-row input[type="text"], .mcp-row input[type="password"] { flex: 1 1 160px; }
+.mcp-row[hidden] { display: none; }
+.mcp-title { margin: 18px 0 6px; padding-top: 14px; border-top: 1px solid var(--line); }
+.mcp-details .tab-hint { margin: 0 0 10px; }
+.mcp-details .error { color: #ff9aa6; }
 .bluetooth-list { display: grid; gap: 8px; }
 .bluetooth-device { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; font-size: .8125rem; }
 .bluetooth-state { flex: 1 1 140px; color: var(--muted); }

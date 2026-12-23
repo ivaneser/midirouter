@@ -20,6 +20,8 @@ WEB_PORT=3000
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOSTAPD_CONF="${SCRIPT_DIR}/etc/hostapd.conf"
 DNSMASQ_CONF="${SCRIPT_DIR}/etc/dnsmasq.conf"
+AP_HOSTAPD_CONF="${HOSTAPD_CONF}"
+. "${SCRIPT_DIR}/home-lib.sh"
 
 echo "[AP] Starting midirouter WiFi Access Point..."
 echo "  SSID: ${SSID}"
@@ -52,7 +54,9 @@ systemctl disable --now wpa_supplicant.service 2>/dev/null || true
 
 # Kill any leftover hostapd/dnsmasq/wpa_supplicant processes for this interface
 pkill -f "hostapd ${HOSTAPD_CONF}" 2>/dev/null || true
+pkill -f "hostapd /run/midirouter-hostapd" 2>/dev/null || true
 pkill -f "dnsmasq --conf-file=${DNSMASQ_CONF}" 2>/dev/null || true
+pkill -f "dnsmasq --conf-file=/run/midirouter-dnsmasq.conf" 2>/dev/null || true
 pkill -f "wpa_supplicant" 2>/dev/null || true
 
 # ---- Tell NetworkManager to ignore the AP interface ----
@@ -60,6 +64,18 @@ pkill -f "wpa_supplicant" 2>/dev/null || true
 echo "[AP] Telling NetworkManager to ignore ${AP_INTERFACE}..."
 nmcli device set "${AP_INTERFACE}" managed no 2>/dev/null || true
 
+# ---- The home Wi-Fi, when one is set (home-wifi.sh) and around: the access point goes next to it, on its channel ----
+leave_home
+HOME_JOINED=0
+if join_home "$(sed -n 's/^country_code=//p' "${HOSTAPD_CONF}")"; then
+    HOME_JOINED=1
+    AP_INTERFACE="${HOME_AP_INTERFACE}"
+    AP_HOSTAPD_CONF=/run/midirouter-hostapd-home.conf
+    ( umask 077; sed -e "s/^interface=.*/interface=${AP_INTERFACE}/" -e "s/^channel=.*/channel=${HOME_CHANNEL}/" \
+        "${HOSTAPD_CONF}" > "${AP_HOSTAPD_CONF}" )
+fi
+
+setup_ap() {
 # ---- Bring down the AP interface and reconfigure it ----
 echo "[AP] Configuring ${AP_INTERFACE} with static IP..."
 ip link set down "${AP_INTERFACE}" 2>/dev/null || true
@@ -90,10 +106,16 @@ echo "[AP] Setting up iptables rules..."
 # IP forwarding stays off, and any leftover NAT rule from older runs is removed.
 echo 0 > /proc/sys/net/ipv4/ip_forward
 iptables -t nat -D POSTROUTING -s 10.0.0.0/24 -o eth0 -j MASQUERADE 2>/dev/null || true
-iptables -D FORWARD -i wlan0 -j DROP 2>/dev/null || true
-iptables -D FORWARD -o wlan0 -j DROP 2>/dev/null || true
-iptables -I FORWARD 1 -i wlan0 -j DROP
-iptables -I FORWARD 1 -o wlan0 -j DROP
+local dev
+for dev in "${HOME_INTERFACE}" "${HOME_AP_INTERFACE}"; do   # also between the access point and the home network
+    iptables -D FORWARD -i "${dev}" -j DROP 2>/dev/null || true
+    iptables -D FORWARD -o "${dev}" -j DROP 2>/dev/null || true
+    iptables -I FORWARD 1 -i "${dev}" -j DROP
+    iptables -I FORWARD 1 -o "${dev}" -j DROP
+    # The jumps of an earlier start: the access point may have been on the other interface.
+    while iptables -t nat -D PREROUTING -i "${dev}" -s 10.0.0.0/24 -j MIDIRouter 2>/dev/null; do :; done
+    while iptables -t filter -D INPUT -i "${dev}" -s 10.0.0.0/24 -j MIDIRouter 2>/dev/null; do :; done
+done
 
 # Flush existing rules for our chains
 iptables -t nat -F MIDIRouter 2>/dev/null || true
@@ -112,7 +134,7 @@ iptables -t nat -A MIDIRouter -p tcp -d 10.0.0.1 --dport 22 -j RETURN 2>/dev/nul
 iptables -t nat -A MIDIRouter -p tcp -j REDIRECT --to-port ${WEB_PORT} 2>/dev/null || true
 
 # Apply the captive portal redirect to traffic from AP clients
-iptables -t nat -A PREROUTING -i wlan0 -s 10.0.0.0/24 -j MIDIRouter 2>/dev/null || true
+iptables -t nat -A PREROUTING -i "${AP_INTERFACE}" -s 10.0.0.0/24 -j MIDIRouter 2>/dev/null || true
 
 # Allow DHCP requests (UDP 67) so dnsmasq can still hand out IPs.
 # DNS (port 53) and web traffic (port 3000) are handled by the redirect above,
@@ -125,8 +147,11 @@ iptables -t filter -C INPUT -i "${AP_INTERFACE}" -s 10.0.0.0/24 -j MIDIRouter 2>
     iptables -t filter -I INPUT 1 -i "${AP_INTERFACE}" -s 10.0.0.0/24 -j MIDIRouter 2>/dev/null || true
 
 echo "[AP] iptables rules configured."
+}
+setup_ap
 
 # ---- Start dnsmasq (DHCP + DNS) ----
+start_dnsmasq() {
 echo "[AP] Starting dnsmasq..."
 # Ensure the dnsmasq user exists
 if ! id dnsmasq &>/dev/null; then
@@ -144,7 +169,9 @@ chmod 644 /var/lib/misc/dnsmasq.leases 2>/dev/null || true
 DNSMASQ_USER="dnsmasq"
 DNSMASQ_GROUP="nogroup"
 
-dnsmasq --conf-file="${DNSMASQ_CONF}" \
+# On the interface of the access point only: never on the home network.
+sed "s/^interface=.*/interface=${AP_INTERFACE}/" "${DNSMASQ_CONF}" > /run/midirouter-dnsmasq.conf
+dnsmasq --conf-file=/run/midirouter-dnsmasq.conf \
         --user="${DNSMASQ_USER}" \
         --group="${DNSMASQ_GROUP}" \
         --pid-file=/run/midirouter-dnsmasq.pid \
@@ -155,6 +182,8 @@ if ! pidof dnsmasq &> /dev/null; then
     exit 1
 fi
 echo "[AP] dnsmasq started (PID: $(pidof dnsmasq))"
+}
+start_dnsmasq
 
 # ---- Start hostapd ----
 echo "[AP] Starting hostapd..."
@@ -164,7 +193,27 @@ start_hostapd() {
         -P /run/midirouter-hostapd.pid
 }
 
-if ! start_hostapd "${HOSTAPD_CONF}"; then
+if [ "${HOME_JOINED}" = 1 ]; then
+    if start_hostapd "${AP_HOSTAPD_CONF}" && home_and_ap_work; then
+        echo "[HOME] The access point and the home Wi-Fi work together"
+        home_state joined
+    else
+        # The access point matters more: without it the page cannot be reached away from home.
+        echo "[HOME] WARNING: the two do not work together here; only the access point" >&2
+        pkill -f "hostapd ${AP_HOSTAPD_CONF}" 2>/dev/null || true
+        pkill -f "dnsmasq --conf-file=/run/midirouter-dnsmasq.conf" 2>/dev/null || true
+        sleep 1
+        leave_home
+        HOME_JOINED=0
+        HOME_CHANNEL=""
+        home_state failed "The home Wi-Fi and the access point did not work together"
+        AP_INTERFACE="${HOME_INTERFACE}"
+        setup_ap
+        start_dnsmasq
+    fi
+fi
+
+if [ "${HOME_JOINED}" = 0 ] && ! start_hostapd "${HOSTAPD_CONF}"; then
     # Better a 2.4 GHz access point than none: the same settings without what only 5 GHz has.
     echo "[AP] WARNING: could not start on the configured band; trying 2.4 GHz channel 6" >&2
     FALLBACK_CONF=/run/midirouter-hostapd-24.conf
@@ -197,5 +246,6 @@ echo "============================================================"
 echo ""
 
 # Save PID files for cleanup
+echo "${AP_INTERFACE}" > /run/midirouter-ap-interface
 echo "$(pidof hostapd)" > /run/midirouter-hostapd.pid
 echo "$(pidof dnsmasq)" > /run/midirouter-dnsmasq.pid

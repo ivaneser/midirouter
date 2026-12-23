@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#101418">
     <meta name="color-scheme" content="dark">
     <title>MIDI Router · Session</title>
-    <link rel="stylesheet" href="/css/style.css?v=144">
+    <link rel="stylesheet" href="/css/style.css?v=145">
 </head>
 <body>
     <div id="app">
@@ -270,6 +270,49 @@
             </div>
         </details>
 
+        <!-- MCP: how an LLM reaches the Pi, and the Pi's home Wi-Fi -->
+        <details class="collapsible-panel mcp-details">
+            <summary class="collapsible-header">
+                <span class="arrow">▶</span>
+                MCP
+            </summary>
+            <div class="config-panel-content">
+                <p class="tab-hint">What to enter in an MCP client (Claude Code or another LLM program) so that it reaches this router.</p>
+                <div class="mcp-row">
+                    <span class="mcp-label">Address</span>
+                    <code id="mcp-address"></code>
+                    <button type="button" id="mcp-address-copy" class="device-config-button">Copy</button>
+                    <span id="mcp-address-kind" class="bluetooth-state"></span>
+                </div>
+                <form id="mcp-port-form" class="mcp-row">
+                    <label class="mcp-label" for="mcp-port" title="The port of the MCP server. The page's own port always works too.">Port</label>
+                        <input id="mcp-port" type="number" min="1024" max="65535" step="1" inputmode="numeric" required>
+                    <button type="submit" class="device-config-button">Set</button>
+                    <span id="mcp-port-state" class="bluetooth-state" role="status"></span>
+                </form>
+                <div class="mcp-row">
+                    <span class="mcp-label" title="Sent by the client as: Authorization: Bearer (token)">Token</span>
+                    <code id="mcp-token"></code>
+                    <button type="button" id="mcp-token-show" class="device-config-button">Show</button>
+                    <button type="button" id="mcp-token-copy" class="device-config-button">Copy</button>
+                    <button type="button" id="mcp-token-new" class="device-config-button" title="Make a new token; clients without it are refused">New token</button>
+                    <button type="button" id="mcp-token-off" class="device-config-button" title="No token needed any more">Remove</button>
+                </div>
+                <details id="mcp-others" class="devices-absent"><summary></summary><div id="mcp-addresses" class="mcp-list"></div></details>
+                <h4 class="mcp-title">Home Wi-Fi</h4>
+                <p id="mcp-wifi-state" class="tab-hint" role="status"></p>
+                <div id="mcp-wifi-buttons" class="mcp-row">
+                    <button type="button" id="mcp-wifi-keep" class="device-config-button btn-primary" title="It works: the Pi joins this network at every start when it is around">Keep</button>
+                    <button type="button" id="mcp-wifi-off" class="device-config-button" title="Forget the home Wi-Fi: the Pi has only its own network">Forget</button>
+                </div>
+                <form id="mcp-wifi-form" class="mcp-row" autocomplete="off">
+                    <input id="mcp-wifi-name" type="text" maxlength="32" placeholder="Network name" aria-label="Name of the home Wi-Fi" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+                    <input id="mcp-wifi-password" type="password" minlength="8" maxlength="63" placeholder="Password" aria-label="Password of the home Wi-Fi" autocomplete="off" required>
+                    <button type="submit" id="mcp-wifi-connect" class="device-config-button">Connect</button>
+                </form>
+            </div>
+        </details>
+
         <!-- Help (collapsible, collapsed by default) -->
         <details class="collapsible-panel help-details">
             <summary class="collapsible-header help-header">
@@ -332,6 +375,11 @@
                     <li>Custom routes: Routing → <strong>+ Add Route</strong>. Devices lists every connected port.</li>
                     <li><strong>Bluetooth MIDI</strong> — Devices → <strong>Find</strong>, start pairing on the instrument, then <strong>Connect</strong>. It carries MIDI, not sound. While the same instrument is plugged in by cable, the cable is used.</li>
                 </ul>
+
+                <h4>🤖 MCP and home Wi-Fi</h4>
+                <ul>
+                    <li><strong>MCP</strong> shows the address, port and token for an LLM program: the cable's address when the Pi is on a cable, else that of the home Wi-Fi. <strong>New token</strong> lets in only programs that send it; this page stays open to everyone on the network. <strong>Connect</strong> joins the Pi to your home Wi-Fi while its own network stays on. That needs 5 GHz, channel 36, 40, 44 or 48. The Pi's network restarts for about half a minute; then press <strong>Keep</strong> within 5 minutes, or the Pi goes back by itself.</li>
+                </ul>
             </div>
         </details>
 
@@ -349,6 +397,6 @@
         <span data-stat="disk" title="Disk used"></span>
     </footer>
 
-    <script type="module" src="/js/app.js?v=158"></script>
+    <script type="module" src="/js/app.js?v=159"></script>
 </body>
 </html>

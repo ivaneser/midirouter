@@ -35,7 +35,7 @@ test('HTTP requests from outside the AP subnet are not redirected', () => {
 
 test('AP setup redirects all client TCP traffic to the web UI port', () => {
     assert.match(startAp, /iptables -t nat -A MIDIRouter -p tcp -j REDIRECT --to-port \$\{WEB_PORT\}/);
-    assert.match(startAp, /iptables -t nat -A PREROUTING -i wlan0 -s 10\.0\.0\.0\/24 -j MIDIRouter/);
+    assert.match(startAp, /iptables -t nat -A PREROUTING -i "\$\{AP_INTERFACE\}" -s 10\.0\.0\.0\/24 -j MIDIRouter/);
 });
 
 test('AP client allow rules are attached to filter INPUT, not invalid PREROUTING', () => {
@@ -56,6 +56,6 @@ test('the access point is on 5 GHz without a radar check, with 2.4 GHz as the fa
     assert.match(config, /^hw_mode=a$/m);
     assert.match(config, /^channel=(36|40|44|48)$/m);
     assert.match(config, /^country_code=[A-Z]{2}$/m);
-    assert.match(startAp, /if ! start_hostapd "\$\{HOSTAPD_CONF\}"; then/);
+    assert.match(startAp, /&& ! start_hostapd "\$\{HOSTAPD_CONF\}"; then/);
     assert.match(startAp, /hw_mode=g.*channel=6/s);
 });

@@ -9,11 +9,12 @@
 
 set -e
 
-AP_INTERFACE="wlan0"
+AP_INTERFACE="$(cat /run/midirouter-ap-interface 2>/dev/null || echo wlan0)"
 SSID="midirouter"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOSTAPD_CONF="${SCRIPT_DIR}/etc/hostapd.conf"
+. "${SCRIPT_DIR}/home-lib.sh"
 
 echo "[AP] Stopping midirouter WiFi Access Point..."
 
@@ -32,6 +33,7 @@ if [ -n "$HOSTAPD_PID" ]; then
     # Force kill if still running
     if pidof hostapd &> /dev/null; then
         pkill -9 -f "hostapd ${HOSTAPD_CONF}" 2>/dev/null || true
+        pkill -9 -f "hostapd /run/midirouter-hostapd" 2>/dev/null || true
         sleep 1
     fi
 fi
@@ -54,8 +56,11 @@ iptables -t filter -D INPUT -i "${AP_INTERFACE}" -s 10.0.0.0/24 -j MIDIRouter 2>
 iptables -t filter -F MIDIRouter 2>/dev/null || true
 iptables -t filter -X MIDIRouter 2>/dev/null || true
 iptables -t nat -D POSTROUTING -s 10.0.0.0/24 -o eth0 -j MASQUERADE 2>/dev/null || true
-iptables -D FORWARD -i wlan0 -j DROP 2>/dev/null || true
-iptables -D FORWARD -o wlan0 -j DROP 2>/dev/null || true
+for dev in "${HOME_INTERFACE}" "${HOME_AP_INTERFACE}"; do
+    iptables -D FORWARD -i "${dev}" -j DROP 2>/dev/null || true
+    iptables -D FORWARD -o "${dev}" -j DROP 2>/dev/null || true
+    while iptables -t nat -D PREROUTING -i "${dev}" -s 10.0.0.0/24 -j MIDIRouter 2>/dev/null; do :; done
+done
 iptables -t nat -F MIDIRouter 2>/dev/null || true
 iptables -t nat -X MIDIRouter 2>/dev/null || true
 
@@ -66,6 +71,11 @@ echo 0 > /proc/sys/net/ipv4/ip_forward 2>/dev/null || true
 echo "[AP] Bringing down ${AP_INTERFACE}..."
 ip link set down "${AP_INTERFACE}" 2>/dev/null || true
 ip addr flush dev "${AP_INTERFACE}" 2>/dev/null || true
+
+# ---- Leave the home Wi-Fi ----
+leave_home
+rm -f "${HOME_STATE}" /run/midirouter-ap-interface /run/midirouter-hostapd-home.conf /run/midirouter-dnsmasq.conf
+AP_INTERFACE="${HOME_INTERFACE}"
 
 # Clean up PID files
 rm -f /run/midirouter-hostapd.pid

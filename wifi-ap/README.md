@@ -43,6 +43,29 @@ sudo ./stop-ap.sh
 
 This stops the AP and restores the WiFi interface to managed mode so it can reconnect to your existing network.
 
+## Home Wi-Fi at the Same Time
+
+The Pi can join your home Wi-Fi while its own access point stays on, so that the web page and the MCP server
+(`http://<address of the Pi>:3000/mcp`) are reachable from the home network too, and the Pi has internet:
+
+```bash
+sudo ./home-wifi.sh set      # asks for the name and the password, and tries it for 5 minutes
+sudo ./home-wifi.sh keep     # it works: keep it. Without this the Pi goes back by itself
+sudo ./home-wifi.sh status
+sudo ./home-wifi.sh off      # only the access point again
+```
+
+The page does the same in its MCP section after `sudo ./setup-wifi-permissions.sh` was run once (in the main folder).
+
+- The Wi-Fi chip does both on one channel only: the access point moves to the channel of the home network. That must be
+  5 GHz, channel 36, 40, 44 or 48 (set it in the home router if it picks another), with WPA2 or WPA2/WPA3 mixed.
+- It is looked for once, when the access point starts (about 8 seconds). Not around, or anything goes wrong: only the
+  access point, on channel 36. Later the Pi looks on that one channel only, so that the access point is not interrupted.
+- Clients of the access point still reach only the Pi, not the home network or the internet.
+- Everyone on the home network can open the page and the MCP server. A token (the page's MCP section, or
+  `MIDIROUTER_MCP_TOKEN`) protects `/mcp`, not the page.
+- The key made from the password is kept in `/etc/midirouter/home-wifi.conf`, readable by root only.
+
 ## How It Works
 
 ### Architecture
