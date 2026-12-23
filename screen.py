@@ -29,6 +29,7 @@ DC, BACKLIGHT, BUTTONS = 25, 22, (23, 24)
 SWAP = os.environ.get("MIDIROUTER_SCREEN_BUTTONS") == "swap"
 LONG = 0.7   # seconds: a button held this long turns the picture
 SETTINGS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "screen-settings.json")
+RESET_SECONDS = 60   # the panel is set up again this often: a dip of the supply can leave it pale, and it cannot be read back
 ABSENT = 3   # exit code: no screen fitted
 ROW_OFFSET = 80   # the panel shows 240 of the controller's 320 rows
 FONT_DIR = os.environ.get("MIDIROUTER_SCREEN_FONTS", "/usr/share/fonts/truetype/dejavu")
@@ -239,6 +240,7 @@ class Screen:
         self.panel, self.base, self.path = panel, base, path
         self.turn = load_turn(path)
         self.state = None
+        self.reset_at = time.monotonic() + RESET_SECONDS
         self.peaks = {key: Peak() for key in PEAK_KEYS}
         self.lock = threading.Lock()
 
@@ -246,7 +248,11 @@ class Screen:
         with self.lock:
             now = time.monotonic()
             state = {**state, "peaks": {key: peak.add(state.get(key), now) for key, peak in self.peaks.items()}}
-            if state != self.state:
+            reset = now >= self.reset_at and state.get("volume") is None   # no blink while the volume is being set
+            if reset:
+                self.panel.setup()
+                self.reset_at = now + RESET_SECONDS
+            if reset or state != self.state:
                 self.state = state
                 self._draw()
 
@@ -275,6 +281,11 @@ class Panel:
         self.spi.open(0, 0)
         self.spi.mode = 0
         self.spi.max_speed_hz = 24000000
+        self.setup()
+
+    def setup(self):
+        """Resets the panel and sets it up; dark until the next picture (about 0.3 s)."""
+        self.gpio.gpio_write(self.chip, BACKLIGHT, 0)
         self.command(0x01)                  # software reset
         time.sleep(0.15)
         self.command(0x11)                  # leave sleep

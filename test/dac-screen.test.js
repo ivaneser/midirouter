@@ -239,3 +239,37 @@ print(seen)`;
     const out = execFileSync('python3', ['-c', code, join(import.meta.dirname, '..'), join(temp(t), 'screen.json')], { encoding: 'utf8' }).trim().split('\n');
     assert.deepEqual(out, ['[20, 90, 90, 90, 90, 40, 10]', "[{'cpu': 50, 'tempC': 48}, {'cpu': 50, 'tempC': 48}]"]);
 });
+
+test('screen.py: the panel is set up again every minute, also when nothing changed, but not while the volume shows', t => {
+    const code = `
+import sys
+sys.path.insert(0, sys.argv[1]); sys.dont_write_bytecode = True
+import screen
+log, now = [], [0]
+screen.time.monotonic = lambda: now[0]
+class Picture:
+    def rotate(self, angle): return self
+class Stub:
+    def setup(self): log.append(f"setup {now[0]}")
+    def show(self, image): log.append(f"show {now[0]}")
+screen.render = lambda state: Picture()
+s = screen.Screen(Stub(), path=sys.argv[2])
+for at, state in ((0, {}), (30, {}), (59, {"volume": 40}), (61, {"volume": 50}), (62, {}), (64, {}), (121, {}), (122, {})):
+    now[0] = at; s.show(state)
+print(log)
+# The whole reset on a panel: dark first, light again only after the picture
+out = []
+class Gpio:
+    def gpio_write(self, chip, pin, value):
+        if pin == screen.BACKLIGHT: out.append("light" if value else "dark")
+p = screen.Panel.__new__(screen.Panel)
+p.gpio, p.chip = Gpio(), 0
+p.command = lambda code, data=None: out.append(hex(code))
+screen.time.sleep = lambda seconds: None
+screen.to_rgb565 = lambda image: b""
+p.setup(); p.show(None)
+print(out)`;
+    const out = execFileSync('python3', ['-c', code, join(import.meta.dirname, '..'), join(temp(t), 'screen.json')], { encoding: 'utf8' }).trim().split('\n');
+    assert.deepEqual(out, ["['show 0', 'show 59', 'show 61', 'setup 62', 'show 62', 'setup 122', 'show 122']",
+        "['dark', '0x1', '0x11', '0x3a', '0x36', '0x21', '0x13', '0x29', '0x2a', '0x2b', '0x2c', 'light']"]);
+});
