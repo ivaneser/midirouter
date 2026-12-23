@@ -55,6 +55,7 @@ sudo ./home-wifi.sh status
 sudo ./home-wifi.sh off      # only the access point again
 sudo ./home-wifi.sh ap-off   # only the home Wi-Fi, no access point (tried for 5 minutes too); ap-on: both again
 sudo ./home-wifi.sh retry    # look for the home Wi-Fi again now
+sudo ./home-wifi.sh name     # another name for the access point itself (empty: midirouter); the password stays
 ```
 
 The page does the same in its MCP section after `sudo ./setup-wifi-permissions.sh` was run once (in the main folder).
@@ -127,6 +128,9 @@ This means:
 ## Customization
 
 ### Change SSID or Password
+
+The name alone: `sudo ./home-wifi.sh name`, or Own Wi-Fi in the page's MCP section. It is kept in
+`/etc/midirouter/ap-name` and goes before the `ssid=` below.
 
 Edit `etc/hostapd.conf`:
 ```conf

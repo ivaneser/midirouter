@@ -184,3 +184,38 @@ test('home-wifi.sh ap-off is a trial of its own; ap-on takes it back at once', t
     assert.equal(run('home-wifi.sh', ['set'], 'Home\nlong enough\nn\n').status, 0);
     assert.match(readFileSync(trial, 'utf8'), /\n#ap=off\n$/);
 });
+
+test('the access point has the name that was set, next to the home network and alone; an empty one takes it back', t => {
+    const { root, run, read } = setup(t);
+    const file = join(root, 'etc/ap-name');
+    const hex = Buffer.from('Сцена 1').toString('hex');
+    const set = run('home-wifi.sh', ['name'], 'Сцена 1\n');
+    assert.equal(set.status, 0, set.stderr);
+    assert.equal(readFileSync(file, 'utf8'), `${hex}\n`);
+    assert.match(set.log, /systemd-run .*restart midirouter-ap\.service/);
+    const both = run('start-ap.sh');
+    assert.equal(both.status, 0, both.stderr);
+    assert.match(both.stdout, /SSID: Сцена 1/);
+    const config = read('midirouter-hostapd-home.conf');
+    assert.match(config, new RegExp(`^ssid2=${hex}\\nutf8_ssid=1$`, 'm'));
+    assert.doesNotMatch(config, /^ssid=/m);
+    assert.match(config, /^interface=uap0$/m);
+    assert.match(config, /^channel=44$/m);
+    rmSync(join(root, 'etc/home-wifi.conf'));
+    const alone = run('start-ap.sh');
+    assert.equal(alone.status, 0, alone.stderr);
+    assert.deepEqual(alone.log.match(/^hostapd \S+/gm), [`hostapd ${root}/run/midirouter-hostapd-named.conf`]);
+    assert.notEqual(run('home-wifi.sh', ['name'], `${'x'.repeat(33)}\n`).status, 0);
+    assert.equal(run('home-wifi.sh', ['name'], '\n').status, 0);
+    assert.equal(existsSync(file), false);
+});
+
+test('a name hostapd refuses: the access point starts with the usual one', t => {
+    const { root, run } = setup(t, { home: false });
+    writeFileSync(join(root, 'etc/ap-name'), '61\n');
+    const stub = join(root, 'stub');
+    writeFileSync(stub, readFileSync(stub, 'utf8').replace('hostapd) ', 'hostapd) case "$*" in *named*) exit 1;; esac\n'));
+    const { status, stderr, log } = run('start-ap.sh');
+    assert.equal(status, 0, stderr);
+    assert.match(log.match(/^hostapd \S+/gm).at(-1), /ap\/etc\/hostapd\.conf$/);
+});

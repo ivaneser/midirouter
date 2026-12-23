@@ -64,7 +64,7 @@ test('the home Wi-Fi: the password goes through stdin only, and what cannot work
         calls.proc = proc;
         return proc;
     };
-    const wifi = new HomeWifi({ run, helper, stateFile: join(dir, 'state'), source, trialFile: join(dir, 'trial'), keptFile: join(dir, 'kept') });
+    const wifi = new HomeWifi({ run, helper, stateFile: join(dir, 'state'), source, nameFile: join(dir, 'ap-name'), trialFile: join(dir, 'trial'), keptFile: join(dir, 'kept') });
     for (const bad of [{ ssid: '', password: 'long enough' }, { ssid: 'x'.repeat(33), password: 'long enough' }, { ssid: 'a', password: 'short' }, { ssid: 'a\nb', password: 'long enough' }, { ssid: 'a' }])
         await assert.rejects(wifi.run('set', bad));
     await assert.rejects(wifi.run('end-trial'), /Unknown/);
@@ -79,7 +79,7 @@ test('the home Wi-Fi: the password goes through stdin only, and what cannot work
     calls.proc.emit('close', 1);
     await assert.rejects(keep, /password is required/);
 
-    assert.deepEqual(wifi.status(), { ready: true, mode: 'off', state: null, ap: true, ssid: '', channel: null, message: '' });
+    assert.deepEqual(wifi.status(), { ready: true, mode: 'off', state: null, ap: true, ssid: '', channel: null, message: '', apName: 'midirouter' });
     writeFileSync(join(dir, 'trial'), '');
     assert.match(wifiText(wifi.status()).text, /^Connecting to “Дом”/);
     writeFileSync(join(dir, 'state'), `state=joined\nssid=${Buffer.from('Дом').toString('hex')}\nchannel=44\nmessage=\n`);
@@ -87,6 +87,9 @@ test('the home Wi-Fi: the password goes through stdin only, and what cannot work
     rmSync(join(dir, 'trial'));
     writeFileSync(join(dir, 'kept'), '');
     assert.equal(wifiText(wifi.status()).text, 'Connected to “Дом”, channel 44.');
+    writeFileSync(join(dir, 'ap-name'), `${Buffer.from('Сцена').toString('hex')}\n`);
+    assert.equal(wifi.status().apName, 'Сцена');
+    for (const ssid of ['Ы'.repeat(17), ' a', 'a\nb', undefined]) await assert.rejects(wifi.run('name', { ssid }), /at most 32/);
     writeFileSync(join(dir, 'state'), 'state=joined\nap=off\nssid=61\nchannel=6\nmessage=\n');
     assert.equal(wifiText(wifi.status()).text, "Connected to “a”, channel 6. The Pi's own Wi-Fi is off.");
     writeFileSync(join(source, 'home-lib.sh'), 'newer');

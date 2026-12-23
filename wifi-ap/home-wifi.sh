@@ -8,6 +8,7 @@
 #   sudo ./home-wifi.sh ap-off   only the home network, without the access point; tried for 5 minutes as well
 #   sudo ./home-wifi.sh ap-on    both again
 #   sudo ./home-wifi.sh retry    look for the home network again now
+#   sudo ./home-wifi.sh name     asks for the name of the access point itself (empty: midirouter); its password stays
 #   sudo ./home-wifi.sh status   what is on now
 #
 # The home network needs WPA2 (or WPA2/WPA3 mixed) and, next to the access point, 5 GHz on channel 36, 40, 44 or 48.
@@ -73,6 +74,25 @@ case "${1:-}" in
         restart_later
         echo "Looking for the home Wi-Fi again."
         ;;
+    name)
+        read -r -p "Name of the access point (empty: midirouter): " name || true
+        hex="$(printf '%s' "${name}" | od -An -v -tx1 | tr -d ' \n')"
+        [ "${#hex}" -le 64 ] || { echo "The name must have at most 32 characters (fewer when they are not Latin)." >&2; exit 1; }
+        if [ -n "${hex}" ] && [ "${name}" != midirouter ]; then
+            mkdir -p "$(dirname "${AP_NAME_CONF}")"
+            printf '%s\n' "${hex}" > "${AP_NAME_CONF}.new"
+            chmod 644 "${AP_NAME_CONF}.new"   # the page shows it
+            mv "${AP_NAME_CONF}.new" "${AP_NAME_CONF}"
+        else
+            rm -f "${AP_NAME_CONF}"
+        fi
+        if grep -qx 'state=joined' "${HOME_STATE}" 2>/dev/null && grep -qx 'ap=off' "${HOME_STATE}"; then
+            echo "The access point is off; it has this name when it starts again."
+        else
+            restart_later
+            echo "The access point restarts with this name in about half a minute; the password is the same."
+        fi
+        ;;
     keep)
         [ -f "${HOME_TRIAL_CONF}" ] || { echo "Nothing is on trial (its time may be over). Start again with: set" >&2; exit 1; }
         end_trial
@@ -101,5 +121,5 @@ case "${1:-}" in
         ip -4 -br addr show dev "${HOME_AP_INTERFACE}" 2>/dev/null || true
         journalctl -u "${SERVICE}" -b --no-pager -o cat 2>/dev/null | grep '^\[HOME\]' | tail -4 || true
         ;;
-    *) sed -n '3,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 1 ;;
+    *) sed -n '3,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

@@ -112,10 +112,12 @@ export class McpAccess {
 
 export const WIFI_HELPER = '/usr/local/lib/midirouter/home-wifi.sh';   // the copy that belongs to root
 
+const AP_NAME = 'midirouter';   // as in wifi-ap/etc/hostapd.conf
+
 export class HomeWifi {
     constructor({ run = spawn, helper = WIFI_HELPER, stateFile = '/run/midirouter-home-state', trialFile = '/run/midirouter-home-trial.conf',
-        keptFile = '/etc/midirouter/home-wifi.conf', source = join(import.meta.dirname, 'wifi-ap') } = {}) {
-        Object.assign(this, { spawn: run, helper, stateFile, trialFile, keptFile, source, busy: false, given: '' });
+        keptFile = '/etc/midirouter/home-wifi.conf', nameFile = '/etc/midirouter/ap-name', source = join(import.meta.dirname, 'wifi-ap') } = {}) {
+        Object.assign(this, { spawn: run, helper, stateFile, trialFile, keptFile, nameFile, source, busy: false, given: '' });
     }
 
     /** Whether root's copy is there and is the one of this version. */
@@ -125,7 +127,14 @@ export class HomeWifi {
         } catch { return false; }
     }
 
-    /** { ready, mode: off | trial | kept, state: looking | joined | failed | null, ap: whether the access point is wanted too, ssid, channel, message }; ready: the page may change it. */
+    /** The name of the Pi's own Wi-Fi. */
+    apName() {
+        let hex = '';
+        try { hex = readFileSync(this.nameFile, 'utf8').trim(); } catch { /* the usual one */ }
+        return /^([0-9a-f]{2}){1,32}$/.test(hex) ? Buffer.from(hex, 'hex').toString('utf8') : AP_NAME;
+    }
+
+    /** { ready, mode: off | trial | kept, state: looking | joined | failed | null, ap: whether the access point is wanted too, ssid, channel, message, apName }; ready: the page may change it. */
     status() {
         const values = {};
         try {
@@ -137,14 +146,14 @@ export class HomeWifi {
         const mode = existsSync(this.trialFile) ? 'trial' : existsSync(this.keptFile) ? 'kept' : 'off';
         return {
             ready: this.ready(), mode, state: mode === 'off' ? null : values.state ?? 'looking', ap: values.ap !== 'off',
-            ssid: mode === 'off' ? '' : Buffer.from(values.ssid ?? '', 'hex').toString('utf8') || this.given, channel: Number(values.channel) || null, message: values.message ?? '',
+            ssid: mode === 'off' ? '' : Buffer.from(values.ssid ?? '', 'hex').toString('utf8') || this.given, channel: Number(values.channel) || null, message: values.message ?? '', apName: this.apName(),
         };
     }
 
-    /** action: set ({ ssid, password, ap }), keep, off, ap-off, ap-on or retry. The password goes through stdin: a command line can be read by others. */
+    /** action: set ({ ssid, password, ap }), keep, off, ap-off, ap-on, retry or name ({ ssid }, empty for the usual one). The password goes through stdin: a command line can be read by others. */
     run(action, { ssid, password, ap = true } = {}) {
         return new Promise((resolve, reject) => {
-            if (!['set', 'keep', 'off', 'ap-off', 'ap-on', 'retry'].includes(action)) throw new Error('Unknown action');
+            if (!['set', 'keep', 'off', 'ap-off', 'ap-on', 'retry', 'name'].includes(action)) throw new Error('Unknown action');
             if (!this.ready()) throw new Error('Not set up on the Pi yet');
             if (this.busy) throw new Error('Still working on the last change');
             if (action === 'set') {
@@ -152,6 +161,9 @@ export class HomeWifi {
                 const length = Buffer.byteLength(ssid);
                 if (length < 1 || length > 32) throw new Error('The name must have 1 to 32 characters');
                 if (!/^[\x20-\x7e]{8,63}$/.test(password)) throw new Error('The password must have 8 to 63 letters, digits or signs');
+            }
+            if (action === 'name' && (typeof ssid !== 'string' || /[\x00-\x1f\x7f]/.test(ssid) || ssid !== ssid.trim() || Buffer.byteLength(ssid) > 32)) {
+                throw new Error('The name must have at most 32 characters (16 when they are not Latin) and no space at its ends');
             }
             this.busy = true;
             if (action === 'set') this.given = ssid;   // shown until the scripts tell
@@ -162,7 +174,7 @@ export class HomeWifi {
             proc.on('error', done);
             proc.on('close', code => done(code === 0 ? null : new Error(errors.trim().split('\n').pop() || 'The change failed')));
             proc.stdin.on('error', () => {});
-            proc.stdin.end(action === 'set' ? `${ssid}\n${password}\n${ap === false ? 'n' : 'y'}\n` : '');
+            proc.stdin.end(action === 'set' ? `${ssid}\n${password}\n${ap === false ? 'n' : 'y'}\n` : action === 'name' ? `${ssid}\n` : '');
         });
     }
 }

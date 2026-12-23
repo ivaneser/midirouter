@@ -37,6 +37,21 @@ export function setupMcp({ send, restarting = () => {}, doc = document }) {
         send({ type: 'mcp-wifi', action: 'set', ssid: name.value, password: password.value, ap: el('mcp-wifi-both').checked });
         password.value = '';
     });
+    const apName = el('mcp-ap-name');
+    let editing = false;   // typed, not sent yet: the status must not write over it
+    apName.addEventListener('input', () => { editing = true; });
+    el('mcp-ap-form').addEventListener('submit', event => {
+        event.preventDefault();
+        const ssid = apName.value.trim();
+        const now = last.wifi.apName;
+        if ((ssid || 'midirouter') !== now) {
+            if (!confirm(`Rename the Pi's own Wi-Fi from “${now}” to “${ssid || 'midirouter'}”?\n\nIt restarts. Devices on it have to join the new name; the password stays the same.`)) return;
+            problem = '';
+            send({ type: 'mcp-wifi', action: 'name', ssid });
+        }
+        editing = false;
+        apName.blur();
+    });
     el('mcp-wifi-keep').addEventListener('click', () => send({ type: 'mcp-wifi', action: 'keep' }));
     el('mcp-wifi-retry').addEventListener('click', () => send({ type: 'mcp-wifi', action: 'retry' }));
     el('mcp-wifi-ap').addEventListener('click', () => {
@@ -116,6 +131,9 @@ export function setupMcp({ send, restarting = () => {}, doc = document }) {
 
         const { wifi } = status;
         el('mcp-wifi-network').textContent = wifi.ssid ? `: ${wifi.ssid}` : '';
+        el('mcp-ap-network').textContent = `: ${wifi.apName}${wifi.ap || wifi.state !== 'joined' ? '' : ' (off)'}`;
+        el('mcp-ap-form').hidden = !wifi.ready;
+        if (!editing) apName.value = wifi.apName;
         const line = problem ? { text: problem, error: true } : wifiText(wifi);
         const state = el('mcp-wifi-state');
         state.classList.toggle('error', line.error);
@@ -142,7 +160,7 @@ export function setupMcp({ send, restarting = () => {}, doc = document }) {
         const state = el('mcp-wifi-state');
         state.classList.add('error');
         state.textContent = "No connection to the Pi. After a change of its Wi-Fi it takes about half a minute; join its network or the home Wi-Fi with this device.";
-        el('mcp-wifi-form').hidden = el('mcp-wifi-buttons').hidden = true;
+        el('mcp-wifi-form').hidden = el('mcp-wifi-buttons').hidden = el('mcp-ap-form').hidden = true;
     }
     return { show, result, connected: ask, disconnected };
 }

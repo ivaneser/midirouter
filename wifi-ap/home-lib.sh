@@ -19,6 +19,7 @@ HOME_FIND_SECONDS="${HOME_FIND_SECONDS:-8}"                # not found by then: 
 HOME_JOIN_SECONDS="${HOME_JOIN_SECONDS:-20}"
 HOME_FIND_ANY_SECONDS="${HOME_FIND_ANY_SECONDS:-15}"       # all channels take longer
 HOME_LOST_SECONDS="${HOME_LOST_SECONDS:-120}"
+AP_NAME_CONF="${AP_NAME_CONF:-/etc/midirouter/ap-name}"   # the access point's own name in hex, when it is not the usual one
 HOME_AP=on
 
 home_cli() { wpa_cli -p "${HOME_CTRL}" -i "${HOME_INTERFACE}" "$@" 2>/dev/null; }
@@ -157,3 +158,6 @@ watch_home() {
         return 0
     done
 }
+
+# The access point's name in hex as set on the page; nothing when it is the usual one.
+ap_name_hex() { grep -xE '([0-9a-f]{2}){1,32}' "${AP_NAME_CONF}" 2>/dev/null | head -n 1 || true; }

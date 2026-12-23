@@ -23,6 +23,16 @@ DNSMASQ_CONF="${SCRIPT_DIR}/etc/dnsmasq.conf"
 AP_HOSTAPD_CONF="${HOSTAPD_CONF}"
 . "${SCRIPT_DIR}/home-lib.sh"
 
+# ---- A name of its own (home-wifi.sh name): the same settings with that name ----
+PLAIN_CONF="${HOSTAPD_CONF}"
+NAME_HEX="$(ap_name_hex)"
+if [ -n "${NAME_HEX}" ]; then
+    SSID="$(printf '%b' "$(printf '%s' "${NAME_HEX}" | sed 's/../\\x&/g')")"
+    HOSTAPD_CONF=/run/midirouter-hostapd-named.conf
+    ( umask 077; awk -v hex="${NAME_HEX}" '/^ssid=/ { print "ssid2=" hex; print "utf8_ssid=1"; next } { print }' "${PLAIN_CONF}" > "${HOSTAPD_CONF}" )
+    AP_HOSTAPD_CONF="${HOSTAPD_CONF}"
+fi
+
 echo "[AP] Starting midirouter WiFi Access Point..."
 echo "  SSID: ${SSID}"
 echo "  Password: ${PASSPHRASE}"
@@ -53,7 +63,7 @@ systemctl stop wpa_supplicant.service 2>/dev/null || true
 systemctl disable --now wpa_supplicant.service 2>/dev/null || true
 
 # Kill any leftover hostapd/dnsmasq/wpa_supplicant processes for this interface
-pkill -f "hostapd ${HOSTAPD_CONF}" 2>/dev/null || true
+pkill -f "hostapd ${PLAIN_CONF}" 2>/dev/null || true
 pkill -f "hostapd /run/midirouter-hostapd" 2>/dev/null || true
 pkill -f "dnsmasq --conf-file=${DNSMASQ_CONF}" 2>/dev/null || true
 pkill -f "dnsmasq --conf-file=/run/midirouter-dnsmasq.conf" 2>/dev/null || true
@@ -225,7 +235,17 @@ if [ "${HOME_JOINED}" = 1 ]; then
     fi
 fi
 
-if [ "${HOME_JOINED}" = 0 ] && ! start_hostapd "${HOSTAPD_CONF}"; then
+# A name hostapd does not take must not cost the access point.
+if [ "${HOME_JOINED}" = 0 ] && [ "${HOSTAPD_CONF}" != "${PLAIN_CONF}" ]; then
+    if start_hostapd "${HOSTAPD_CONF}"; then NAMED=1; else
+        echo "[AP] WARNING: could not start with the name set; trying the usual one" >&2
+        HOSTAPD_CONF="${PLAIN_CONF}"
+        SSID="midirouter"
+        sleep 1
+    fi
+fi
+
+if [ "${HOME_JOINED}" = 0 ] && [ -z "${NAMED:-}" ] && ! start_hostapd "${HOSTAPD_CONF}"; then
     # Better a 2.4 GHz access point than none: the same settings without what only 5 GHz has.
     echo "[AP] WARNING: could not start on the configured band; trying 2.4 GHz channel 6" >&2
     FALLBACK_CONF=/run/midirouter-hostapd-24.conf
