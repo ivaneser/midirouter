@@ -1204,17 +1204,20 @@ class MIDIRouterWorker {
         const scene = this.daw.scenes[index];
         if (!scene || this.daw._countInRunning) return;
         if (!this.daw.playing && !this._externalClockActive) { this._chooseScene(index); this._broadcastState(); return; }
-        const now = performance.now(), changes = [], fixed = end != null;
+        const now = performance.now(), changes = [], same = [], fixed = end != null;
         this._eachSceneTrack(scene, (track, trackIdx, slot) => {
             const playback = this._trackPlayTimers.get(trackIdx);
             this._cancelPendingStart(trackIdx);
             if (playback) this._unqueueClip(playback);
             track.sceneSilent = slot < 0;
-            // The same clip goes on, unless its pass is cut by the end of the scene: then it begins anew with the scene.
-            if (!playback || this.daw.clipState[trackIdx] !== slot || (fixed && !this._endsAt(playback, end))) changes.push({ track, trackIdx, slot, playback });
+            (!playback || this.daw.clipState[trackIdx] !== slot ? changes : same).push({ track, trackIdx, slot, playback });
         });
-        const playing = changes.filter(change => change.playback);
+        // Launched again while all of it plays: its clips begin together once more.
+        const again = !changes.some(({ slot, playback }) => slot >= 0 || playback);
+        const playing = (again ? same : changes).filter(change => change.playback);
         if (!fixed && playing.length) end = Math.max(...playing.map(({ playback }) => this._clipEnd(playback, now)));
+        // The same clip goes on, unless its pass is cut by the end of the scene: then it begins anew with the scene.
+        if (fixed || again) changes.push(...same.filter(({ playback }) => !this._endsAt(playback, end)));
         const ticks = this._externalClockActive ? this._externalMidiClock.tickCount : null, msPerTick = this.daw._secondsPerBeat() * 1000 / 24;
         // The moment as a time; and on the beat grid, as _startTrackPlayback wants it.
         const grid = this.daw._pressTime(now);
@@ -1235,9 +1238,10 @@ class MIDIRouterWorker {
                 if (slot >= 0 && !playback) this._selectDevicePattern(trackIdx, this._devicePattern(trackIdx, slot));
                 this._muteOnDevice(track, trackIdx, track.sceneSilent);
             }
-            this.daw.sceneSong.pos = index;
+            Object.assign(this.daw.sceneSong, { pos: index, next: null });
             this._broadcastStateLater();
         }, Math.max(0, at - Math.max(0, this.audioOffsetMs || 0) - PATTERN_LEAD_MS - now));
+        this.daw.sceneSong.next = index;
         this._runScene(index, ticks != null ? (end ?? ticks + Math.round((at - now) / msPerTick)) : at);
         this._refreshPadLeds();
         this._broadcastState();
@@ -1296,6 +1300,21 @@ class MIDIRouterWorker {
         if (tick >= end - 12) this._nextScene(run, end);
     }
 
+    // The list was changed (moved, doubled, deleted): the scene that plays is followed to its new place.
+    _changeScenes(scenes) {
+        const daw = this.daw, before = daw.scenes, song = daw.sceneSong;
+        daw.setScenes(scenes);
+        const key = scene => JSON.stringify(scene?.clips);
+        const moved = index => {
+            if (!before[index] || key(daw.scenes[index]) === key(before[index])) return index;
+            const to = daw.scenes.findIndex(scene => key(scene) === key(before[index]));
+            return to >= 0 ? to : Math.min(index, Math.max(0, daw.scenes.length - 1));   // its clips were changed, or it was deleted
+        };
+        song.pos = moved(song.pos);
+        if (song.next != null) song.next = moved(song.next);
+        for (const run of [this._sceneRun, this._sceneRun?.before]) if (run) run.index = moved(run.index);
+    }
+
     // The Song button of the scenes. On: goes on from the scene that plays, else begins with the first one. Off: the scene
     // that plays goes on until another one (or a clip) is started by hand.
     _setSceneSong(on) {
@@ -1330,6 +1349,7 @@ class MIDIRouterWorker {
             track.sceneSilent = slot < 0;
         });
         this._sceneRun = run.before;
+        this.daw.sceneSong.next = null;
     }
 
     // The tempo changed: what is left of the scene takes as many beats as before.
@@ -1372,6 +1392,7 @@ class MIDIRouterWorker {
         clearTimeout(this._sceneTimer);
         clearTimeout(this._sceneRun?.timer);
         this._sceneRun = null;
+        this.daw.sceneSong.next = null;
         this.daw.tracks.forEach((track, trackIdx) => { track.sceneSilent = false; this._muteOnDevice(track, trackIdx, false); });
     }
 
@@ -3257,9 +3278,8 @@ class MIDIRouterWorker {
                 this._broadcastState();
                 break;
             case 'daw_scenes':
-                daw.setScenes(msg.scenes);
+                this._changeScenes(msg.scenes);
                 if (!daw.scenes.length) this._setSceneSong(false);
-                if (daw.sceneSong.pos >= daw.scenes.length) daw.sceneSong.pos = 0;
                 this._broadcastState();
                 break;
             case 'daw_scene_song':

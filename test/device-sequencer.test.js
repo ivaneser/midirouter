@@ -440,6 +440,7 @@ test('the scenes of the DAW go to the instrument as patterns and come back as cl
     const { synth, daw, run } = setup(t);
     synth.mem.set('48 88 15', [2]);   // track 9 plays pattern 3
     synth.scenes[1][25] = 5;
+    synth.scenes[0][1] = 48;
     const original = structuredClone(synth.scenes);
     await assert.rejects(run('send_scenes'), /no scenes yet/);
     // Track 1 of the DAW is track 3 of the instrument, with an empty clip in between; track 2 another instrument.
@@ -450,13 +451,13 @@ test('the scenes of the DAW go to the instrument as patterns and come back as cl
     daw.setClipNotes(1, 0, [note(60, 0)], 14);
     daw.setClipNotes(2, 1, [note(60, 0)], 8);
     daw.setOnDevice(0, [1, 2]);
-    daw.setScenes([{ clips: [2, 0, 1], steps: 48, elements: 3 }, { clips: [-1, -1, 0] }, { clips: [0, 0, -1] }, { clips: [0, -1, 1] }]);
+    daw.setScenes([{ clips: [2, 0, 1], elements: 3 }, { clips: [-1, -1, 0] }, { clips: [0, 0, -1] }, { clips: [0, -1, 1] }]);
     const sent = await run('send_scenes');
     assert.deepEqual([sent.scenes, sent.project, sent.notExported], [4, 1, [3]]);
     const pattern = scene => [synth.scenes[scene][2 + 2], synth.scenes[scene][14 + 2], synth.scenes[scene][2 + 7], synth.scenes[scene][14 + 7]];
     assert.deepEqual(pattern(0), [1, 0, 1, 0], 'the third clip is the second with notes: pattern 2');
     assert.deepEqual([pattern(1)[1], pattern(1)[3]], [1, 1], 'no clip, or an empty one: muted');
-    assert.deepEqual([synth.scenes[0][1], synth.scenes[0][25], synth.scenes[1][2]], [48, 3, 1], 'length and elements; a track the DAW does not have keeps its pattern');
+    assert.deepEqual([synth.scenes[0][1], synth.scenes[0][25], synth.scenes[1][2]], [0, 3, 1], 'as long as its longest pattern; elements; a track the DAW does not have keeps its pattern');
     assert.equal(synth.selected(8), 2);
     assert.equal(synth.scene, 0);
     const before = structuredClone(daw.scenes);

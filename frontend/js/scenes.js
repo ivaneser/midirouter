@@ -1,6 +1,6 @@
 /* === Scenes: fixed combinations of clips, one for each track, started together. They belong to the session; an instrument
    with a song of scenes in its own sequencer can be given them, and they can be read from it. === */
-const MAX_SCENES = 16, BAR = 16, MAX_STEPS = 128, NO_CLIP = -1;
+const MAX_SCENES = 16, NO_CLIP = -1;
 export const SCENE_OPS = ['send_scenes', 'import_scenes', 'restore_scenes'];
 const shortName = port => String(port).split(':')[0].trim();
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -18,20 +18,19 @@ export function moveScene(scenes, from, to) {
 export const doubleScene = (scenes, index) => [...scenes.slice(0, index + 1), copyOf(scenes[index]), ...scenes.slice(index + 1)];
 export const setClip = (scene, track, slot) => ({ ...scene, clips: scene.clips.map((c, t) => (t === track ? slot : c)) });
 /** A scene of the clips that play now (chosen ones too, while the transport is stopped). */
-export const sceneOfNow = tracks => ({ clips: tracks.map(t => (t.activeSlot >= 0 && t.clips[t.activeSlot]?.notes > 0 ? t.activeSlot : NO_CLIP)), steps: 0, elements: 0 });
+export const sceneOfNow = tracks => ({ clips: tracks.map(t => (t.activeSlot >= 0 && t.clips[t.activeSlot]?.notes > 0 ? t.activeSlot : NO_CLIP)), elements: 0 });
 /** Whether the tracks play this scene now; tracks with a song of their own do not count. */
 export const isPlaying = (scene, tracks) => {
     const led = tracks.map((t, i) => [t, scene.clips[i]]).filter(([t]) => t.song?.mode !== 'play');
     const has = (t, slot) => (slot >= 0 && t.clips[slot]?.notes > 0 ? slot : NO_CLIP);
     return led.some(([t, slot]) => has(t, slot) >= 0) && led.every(([t, slot]) => has(t, slot) === (t.activeSlot >= 0 ? t.activeSlot : NO_CLIP));
 };
-export const lengthText = steps => (!steps ? 'Auto' : steps % BAR ? `${steps} steps` : steps === BAR ? '1 bar' : `${steps / BAR} bars`);
 
 /** `send(message)` sends to the router, `trackName(channel)` names a track. Returns { devices(names), update(dawState), result(answer), connected(on) }. */
 export function setupScenes({ send, trackName = () => null, doc = document }) {
     const el = id => doc.getElementById(id);
     const table = el('scenes-table'), status = el('scenes-status'), choice = el('scenes-device');
-    let names = [], device = null, backup = null, busy = '', timer = null, online = false, scenes = [], tracks = [], song = { on: false, pos: 0 }, shown = '';
+    let names = [], device = null, backup = null, busy = '', timer = null, online = false, scenes = [], tracks = [], song = { on: false, pos: 0, next: null }, shown = '';
     const make = (tag, props = {}, ...children) => { const node = Object.assign(doc.createElement(tag), props); node.append(...children); return node; };
     const say = (text, error = false) => { status.textContent = text; status.classList.toggle('error', error); };
     const change = next => { scenes = next; say(''); render(); send({ type: 'daw-scenes', scenes }); };
@@ -58,24 +57,26 @@ export function setupScenes({ send, trackName = () => null, doc = document }) {
 
     el('scenes-song').addEventListener('click', () => send({ type: 'daw-scene-song', on: !song.on }));
 
-    // ---- A scene is dragged by its number, with a finger too; the arrow keys move it as well ----
-    let drag = null;
+    // ---- A press on the number of a scene starts it; dragged by it, with a finger too, it moves, as with the arrow keys ----
+    let drag = null, dragged = false;
     const grips = () => [...table.querySelectorAll('.scene-grip')];
     const columnAt = x => {
         const at = grips().findIndex(head => x < head.getBoundingClientRect().right);
         return at < 0 ? grips().length - 1 : at;
     };
     function grip(index) {
-        const button = make('button', { type: 'button', className: 'scene-grip', textContent: String(index + 1), title: `Scene ${index + 1}: drag to move it (or the arrow keys)`, disabled: Boolean(busy) });
-        button.setAttribute('aria-label', `Scene ${index + 1}, move with the arrow keys`);
+        const button = make('button', { type: 'button', className: 'scene-grip', textContent: String(index + 1), title: `Start scene ${index + 1}: all clips change together. Drag it (or use the arrow keys) to move the scene`, disabled: Boolean(busy) });
+        button.setAttribute('aria-label', `Start scene ${index + 1}; the arrow keys move it`);
         button.addEventListener('pointerdown', event => {
             if (event.button || busy) return;
             drag = { from: index, to: index };
+            dragged = false;
             button.setPointerCapture(event.pointerId);
         });
         button.addEventListener('pointermove', event => {
             if (!drag) return;
             drag.to = columnAt(event.clientX);
+            if (drag.to !== drag.from) dragged = true;
             grips().forEach((head, i) => {
                 head.classList.toggle('dragged', i === drag.from);
                 head.classList.toggle('drop', i === drag.to && drag.to !== drag.from);
@@ -89,6 +90,10 @@ export function setupScenes({ send, trackName = () => null, doc = document }) {
         };
         button.addEventListener('pointerup', end(true));
         button.addEventListener('pointercancel', end(false));
+        button.addEventListener('click', () => {
+            if (!dragged && online) send({ type: 'daw-launch-scene', scene: index });
+            dragged = false;
+        });
         button.addEventListener('keydown', event => {
             const to = index + ({ ArrowLeft: -1, ArrowRight: 1 }[event.key] ?? 0);
             if (to === index || to < 0 || to >= scenes.length) return;
@@ -108,8 +113,8 @@ export function setupScenes({ send, trackName = () => null, doc = document }) {
         return node;
     }
     const replace = (index, scene) => change(scenes.map((s, i) => (i === index ? scene : s)));
-    const button = (text, label, onClick, disabled, className = 'scene-small') => {
-        const node = make('button', { type: 'button', className, textContent: text, title: label, disabled: Boolean(busy || disabled) });
+    const button = (text, label, onClick, disabled) => {
+        const node = make('button', { type: 'button', className: 'scene-small', textContent: text, title: label, disabled: Boolean(busy || disabled) });
         node.setAttribute('aria-label', label);
         node.addEventListener('click', onClick);
         return node;
@@ -137,29 +142,25 @@ export function setupScenes({ send, trackName = () => null, doc = document }) {
         el('scenes-song').setAttribute('aria-pressed', String(song.on));
         // In the song two scenes with the same clips are told apart by their place.
         const playing = scenes.map((scene, i) => (song.on ? i === song.pos : isPlaying(scene, tracks)));
-        const now = JSON.stringify([scenes, tracks.map((t, i) => [nameOf(t, i), t.song?.mode === 'play', t.clips.map(c => c.notes > 0)]), connected, busy, online]);
+        const now = JSON.stringify([scenes, tracks.map((t, i) => [nameOf(t, i), t.song?.mode === 'play', t.clips.map(c => c.notes > 0)]), busy, online]);
         if (now !== shown && !drag) {
             shown = now;
-            const lengths = [0, ...Array.from({ length: MAX_STEPS / BAR }, (_, i) => (i + 1) * BAR)];
             const at = el('scenes-scroll').scrollLeft;
             table.replaceChildren(
                 make('thead', {}, make('tr', {}, make('th', { scope: 'col', textContent: 'Scene' }), ...scenes.map((_, i) => make('th', { scope: 'col' }, grip(i))))),
                 make('tbody', {},
-                    row('Start', scenes.map((_, i) => button('▶', `Start scene ${i + 1}: all tracks change together`, () => send({ type: 'daw-launch-scene', scene: i }), !online, 'scene-start'))),
-                    ...tracks.map((track, t) => row(nameOf(track, t) + (track.song?.mode === 'play' ? ' ♪' : ''), scenes.map((scene, i) => {
+                    ...tracks.map((track, t) => row(nameOf(track, t), scenes.map((scene, i) => {
                         const slot = scene.clips[t] ?? NO_CLIP, empty = slot >= 0 && !(track.clips[slot]?.notes > 0);
                         const choices = [NO_CLIP, ...track.clips.flatMap((clip, s) => (clip.notes > 0 || s === slot ? [s] : []))];
                         return select(`Scene ${i + 1}, ${nameOf(track, t)}${track.song?.mode === 'play' ? ' (plays its song now)' : ''}`, choices.map(s => [s, clipName(s) + (s === slot && empty ? ' empty' : '')]), slot,
                             v => replace(i, setClip(scene, t, Number(v))), slot < 0 || empty ? 'silent' : `clip-${slot % 6 + 1}`);
                     }))),
-                    row('Length', scenes.map((scene, i) => select(`Scene ${i + 1}: how long it lasts in the song (Auto: its longest clip)`,
-                        (lengths.includes(scene.steps) ? lengths : [...lengths, scene.steps].sort((a, b) => a - b)).map(n => [n, lengthText(n)]), scene.steps, v => replace(i, { ...scene, steps: Number(v) })))),
                     row('', scenes.map((_, i) => make('div', { className: 'scene-tools' },
                         button('⧉', `Double scene ${i + 1}`, () => change(doubleScene(scenes, i)), scenes.length >= MAX_SCENES),
                         button('✕', `Delete scene ${i + 1}`, () => change(scenes.filter((__, k) => k !== i))))))));
             el('scenes-scroll').scrollLeft = at;
         }
-        table.querySelectorAll('.scene-start').forEach((node, i) => { node.classList.toggle('playing', playing[i]); node.setAttribute('aria-pressed', String(playing[i])); });
+        grips().forEach((node, i) => { node.classList.toggle('playing', playing[i]); node.classList.toggle('waiting', song.next === i && !playing[i]); node.setAttribute('aria-pressed', String(playing[i])); });
     }
 
     return {

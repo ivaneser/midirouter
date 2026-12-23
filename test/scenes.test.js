@@ -13,7 +13,7 @@ function engine(tracks = 4) {
 test('scenes are saved with the session and follow removed clips and tracks', () => {
     const daw = engine();
     daw.setScenes([{ clips: [0, 1, 2, 9], steps: 32, elements: 4 }, { clips: [2] }, { nonsense: true }]);
-    assert.deepEqual(daw.scenes, [{ clips: [0, 1, 2, -1], steps: 32, elements: 4 }, { clips: [2, -1, -1, -1], steps: 0, elements: 0 }]);
+    assert.deepEqual(daw.scenes, [{ clips: [0, 1, 2, -1], elements: 4 }, { clips: [2, -1, -1, -1], elements: 0 }]);
     daw.removeClip(2, 0);
     daw.removeClip(1, 1);
     assert.deepEqual(daw.scenes[0].clips, [0, -1, 1, -1]);
@@ -119,11 +119,12 @@ function songSetup(options) {
 }
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-test('the song of the scenes plays them one after another, round and round, each for its length; off, the last one goes on', async () => {
+test('the song of the scenes plays them one after another, round and round, each as long as its longest clip; off, the last one goes on', async () => {
     const w = songSetup();
     w._trackPlayTimers.delete(1);
     w.daw.clipState[1] = -1;
-    w.daw.setScenes([{ clips: [1, -1, -1, -1] }, { clips: [2, 0, -1, -1], steps: 32 }, { clips: [2, -1, -1, -1] }]);
+    w.daw.tracks[1].clips[0].length = 8;   // the longest clip of the second scene: two bars
+    w.daw.setScenes([{ clips: [1, -1, -1, -1] }, { clips: [2, 0, -1, -1] }, { clips: [2, -1, -1, -1] }]);
     w._setSceneSong(true);
     const first = w._trackPlayTimers.get(0).stopAtMs;
     await wait(first - performance.now() + 1130);   // scenes of 1, 2 and 1 bars, then the first again
@@ -146,7 +147,8 @@ test('the song of the scenes plays them one after another, round and round, each
 
 test('the song of the scenes waits for Play, keeps its beat through a pause and a new tempo', async () => {
     const w = songSetup({ playing: false });
-    w.daw.setScenes([{ clips: [1, -1, -1, -1], steps: 128 }, { clips: [2, -1, -1, -1] }]);
+    w.daw.setScenes([{ clips: [1, -1, -1, -1] }, { clips: [2, -1, -1, -1] }]);
+    w.daw.tracks[0].clips[1].length = 32;
     w._setSceneSong(true);
     assert.deepEqual(w.daw.clipState, [1, -1, -1, -1], 'the first scene is chosen');
     w.daw.playing = true;
@@ -178,4 +180,33 @@ test('with an external clock the ticks lead from scene to scene', () => {
     assert.deepEqual(launched, []);
     w._tickSceneSong(184);
     assert.deepEqual(launched, [[1, 196]]);
+});
+
+test('a scene started again while it plays: its clips begin together once more', () => {
+    const w = setup();
+    const [short, long] = [w._trackPlayTimers.get(0), w._trackPlayTimers.get(1)];
+    short.loopBeats = 3;   // out of step with the other one
+    w.daw.setScenes([{ clips: [0, 0, -1, -1] }]);
+    w._launchScene(0);
+    assert.equal(w.daw.sceneSong.next, 0);
+    assert.deepEqual(short.nextClip, { slot: 0 });
+    assert.ok(Math.abs(short.stopAtMs - (long.originMs + 200)) < 1, 'at the end of the longest clip');
+    assert.equal(long.stopAtMs, undefined, 'it begins anew there by itself');
+    w._endScene();
+    assert.equal(w.daw.sceneSong.next, null);
+    clearTimeout(short.stopTimer); clearTimeout(short.prepareTimer);
+});
+
+test('the scene that plays is followed when the list is changed', () => {
+    const w = setup({ playing: false });
+    const [a, b, c] = [0, 1, 2].map(slot => ({ clips: [slot, -1, -1, -1] }));
+    w.daw.setScenes([a, b, c]);
+    w.daw.sceneSong.pos = 0;
+    w._sceneRun = { index: 0 };
+    w._changeScenes([b, c, a]);
+    assert.deepEqual([w.daw.sceneSong.pos, w._sceneRun.index], [2, 2]);
+    w._changeScenes([b, c]);
+    assert.equal(w.daw.sceneSong.pos, 1, 'deleted: the nearest place');
+    w._changeScenes([]);
+    assert.equal(w.daw.sceneSong.pos, 0);
 });

@@ -201,14 +201,15 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .scenes-scroll { overflow-x: auto; margin-bottom: 10px; }
 .scenes-table { border-collapse: separate; border-spacing: 4px; font-size: .8125rem; }
 .scenes-table th[scope="row"], .scenes-table thead th:first-child { position: sticky; left: 0; z-index: 1; background: var(--panel); text-align: left; font-weight: 500; color: var(--muted); padding-right: 8px; white-space: nowrap; }
-.scenes-table select, .scene-grip, .scene-start { width: 84px; min-height: 36px; padding: 4px 6px; text-align: center; text-align-last: center; }
+.scenes-table select, .scene-grip { width: 84px; min-height: 36px; padding: 4px 6px; text-align: center; text-align-last: center; }
 .scenes-table select.silent { opacity: .45; }
 .scenes-table select.clip-2 { background: #24354a; } .scenes-table select.clip-3 { background: #2c3d2c; } .scenes-table select.clip-4 { background: #453a25; }
 .scenes-table select.clip-5 { background: #45292f; } .scenes-table select.clip-6 { background: #3a2d4a; }
-.scene-grip { touch-action: none; cursor: grab; }
+.scene-grip { touch-action: none; cursor: pointer; }
 .scene-grip.dragged { opacity: .45; cursor: grabbing; }
 .scene-grip.drop { border-color: var(--accent); background: var(--accent); color: #172412; }
-.scene-start.playing { background: var(--accent); border-color: var(--accent); color: #172412; }
+.scene-grip.waiting { border-color: var(--amber); color: var(--amber); }
+.scene-grip.playing { background: var(--accent); border-color: var(--accent); color: #172412; }
 #scenes-song.song-play { background: #314b29; border-color: #8dbd6b; color: #d8f4be; }
 .scene-tools { display: flex; gap: 4px; }
 .scene-small { min-width: 34px; min-height: 36px; padding: 4px; }

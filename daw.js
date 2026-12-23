@@ -98,10 +98,11 @@ class DAWEngine {
             this.tracks.push(this._makeTrack(c));
         }
 
-        // [{ clips: [slot or NO_CLIP for each track], steps (how long it lasts in the song of an instrument, 0: automatic), elements (kept for the instrument) }]
+        // [{ clips: [slot or NO_CLIP for each track], elements (kept for the instrument) }]
         this.scenes = [];
-        // Song of the scenes: they play one after another, round and round. pos: the scene that plays (or is chosen for Play).
-        this.sceneSong = { on: false, pos: 0 };
+        // Song of the scenes: they play one after another, round and round. pos: the scene that plays (or is chosen for Play);
+        // next: the scene that waits for the end of the clips.
+        this.sceneSong = { on: false, pos: 0, next: null };
 
         // currently playing state per track: trackIdx -> slotIdx | -1 stopped
         this.clipState = new Array(this.tracks.length).fill(-1);
@@ -712,12 +713,11 @@ class DAWEngine {
     setScenes(scenes) {
         const whole = (n, max) => (Number.isInteger(n) && n >= 0 && n <= max ? n : 0);
         this.scenes = (Array.isArray(scenes) ? scenes : []).filter(scene => Array.isArray(scene?.clips)).slice(0, MAX_SCENES)
-            .map(scene => ({ clips: this._sceneClips(scene.clips), steps: whole(scene.steps, MAX_CLIP_STEPS), elements: whole(scene.elements, 127) }));
+            .map(scene => ({ clips: this._sceneClips(scene.clips), elements: whole(scene.elements, 127) }));
     }
 
-    // How long a scene lasts: its own length, else its longest clip (a bar without any).
+    // How long a scene lasts: its longest clip (a bar without any).
     sceneBeats(scene) {
-        if (scene.steps) return scene.steps / 4;
         const lengths = scene.clips.map((slot, i) => this.tracks[i]?.clips[slot]).filter(clip => clip?.notes.length > 0).map(clip => Number(clip.length) || 0);
         return Math.max(...lengths, 0) || Math.max(1, this._metronomeBeatsPerMeasure);
     }
@@ -1662,7 +1662,7 @@ class DAWEngine {
             }
         });
         this.setScenes(data.scenes);
-        this.sceneSong = { on: false, pos: 0 };
+        this.sceneSong = { on: false, pos: 0, next: null };
 
         // Loading does not enable transport: all pads are "recorded" but not "playing".
         this.clipState.fill(-1);

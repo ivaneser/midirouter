@@ -306,7 +306,7 @@ export class DeviceSequencers {
                 if (pattern >= (track.onDevice?.length ?? PATTERNS)) throw new SequencerError(`scene ${i + 1}: clip ${slot + 1} of track ${index + 1} is not on the instrument. Export the track first`);
                 patterns[channel - 1] = pattern;
             }
-            return { steps: scene.steps, patterns, muted, solo: 0, elements: scene.elements };
+            return { steps: 0, patterns, muted, solo: 0, elements: scene.elements };
         });
         let backup;
         const { project } = await writeScenes(link, wanted, { project: now.project, was: now.scenes, keep: content => { backup = this._keep(target, content, 'scenes'); } });
@@ -320,7 +320,7 @@ export class DeviceSequencers {
         if (!scenes.length) throw new SequencerError('the project chosen on the instrument has no scenes');
         const without = new Set();   // tracks with a pattern in a scene and no clip for it
         const old = this.daw.scenes;
-        this.daw.setScenes(scenes.map((scene, i) => ({ steps: scene.steps, elements: scene.elements, clips: this.daw.tracks.map((track, index) => {
+        this.daw.setScenes(scenes.map((scene, i) => ({ elements: scene.elements, clips: this.daw.tracks.map((track, index) => {
             const part = track.channel - 1;
             if (part >= driver.limits.tracks) return old[i]?.clips[index] ?? -1;
             if (scene.muted[part] || (scene.solo && scene.solo !== part + 1)) return -1;

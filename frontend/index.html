@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#101418">
     <meta name="color-scheme" content="dark">
     <title>MIDI Router · Session</title>
-    <link rel="stylesheet" href="/css/style.css?v=149">
+    <link rel="stylesheet" href="/css/style.css?v=150">
 </head>
 <body>
     <div id="app">
@@ -85,7 +85,7 @@
                 </div>
                 <p id="scenes-status" class="tab-hint" role="status"></p>
                 <div id="scenes-scroll" class="scenes-scroll" hidden><table id="scenes-table" class="scenes-table"></table></div>
-                <p class="tab-hint">▶ starts all clips of a scene together, when the longest clip that plays ends. <strong>Song</strong> plays the scenes one after another, round and round; switch it off to change them by hand again. A track with Song on keeps to its own song. Drag a scene by its number to move it.</p>
+                <p class="tab-hint">Press the number of a scene to start all its clips together, when the longest clip that plays ends. <strong>Song</strong> plays the scenes one after another, each as long as its longest clip, round and round; switch it off to change them by hand again. A track with Song on keeps to its own song. Drag a scene by its number to move it.</p>
             </div>
         </details>
 
@@ -386,7 +386,7 @@
                 <ul>
                     <li><strong>Save</strong> — saves all clips, notes, songs, BPM and mode to <code>sessions/&lt;name&gt;.json</code>.</li>
                     <li><strong>Load</strong> — lists saved sessions to load or delete. The title at the top of the page is the name of the session last loaded or saved.</li>
-                    <li><strong>Scenes</strong> — fixed combinations of clips, one for each track (– is silent), saved with the session. <strong>+ Scene</strong> takes the clips that play now; ▶ starts all clips of a scene together. The <strong>Song</strong> button of the scenes plays them one after another by themselves, each for its Length (Auto: its longest clip); switched off, the scene that plays goes on and scenes are changed by hand again. A track with <strong>Song</strong> on keeps to its own song. <strong>Send</strong> makes the scenes the song of the project chosen on an instrument with scenes of its own (export the tracks first, stop its sequencer, then save the project there); <strong>Read</strong> takes them over from it. To hear that song on the SEQTRAK: hold ALL and press PROJECT↑ (Song mode), then Play. In Song mode it follows its scenes, except on tracks with Song on in the DAW; outside it follows the DAW.</li>
+                    <li><strong>Scenes</strong> — fixed combinations of clips, one for each track (– is silent), saved with the session. <strong>+ Scene</strong> takes the clips that play now; a press on the number of a scene starts all its clips together. The <strong>Song</strong> button of the scenes plays them one after another by themselves, each as long as its longest clip; switched off, the scene that plays goes on and scenes are changed by hand again. A track with <strong>Song</strong> on keeps to its own song. <strong>Send</strong> makes the scenes the song of the project chosen on an instrument with scenes of its own (export the tracks first, stop its sequencer, then save the project there); <strong>Read</strong> takes them over from it. To hear that song on the SEQTRAK: hold ALL and press PROJECT↑ (Song mode), then Play. In Song mode it follows its scenes, except on tracks with Song on in the DAW; outside it follows the DAW.</li>
                     <li><strong>Export / import icons</strong> next to Load (shown while an instrument with its own sequencer is connected) — write the whole session into the project chosen on the instrument, or read every pattern with notes of every track from it.</li>
                     <li>Routing presets (Routing → Save / 📂 Load) store routing only and are separate from sessions.</li>
                 </ul>
@@ -430,6 +430,6 @@
         <span data-stat="disk" title="Disk used"></span>
     </footer>
 
-    <script type="module" src="/js/app.js?v=164"></script>
+    <script type="module" src="/js/app.js?v=165"></script>
 </body>
 </html>
