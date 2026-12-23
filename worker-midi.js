@@ -1293,6 +1293,26 @@ class MIDIRouterWorker {
         this._launchScene((run.index + 1) % this.daw.scenes.length, end);
     }
 
+    // What the page shows as next: the scene queued, or the one the song goes on to (it is queued only shortly before).
+    _sceneAhead() {
+        const { on, next } = this.daw.sceneSong, count = this.daw.scenes.length;
+        if (next != null) return next;
+        return on && this._sceneRun && count ? (this._sceneRun.index + 1) % count : null;
+    }
+
+    // Shown with it: the clips of that scene, on the tracks where another clip plays now, or none.
+    _showSceneAhead(state) {
+        const index = this._sceneAhead(), queued = this.daw.sceneSong.next != null;
+        state.sceneSong = { ...state.sceneSong, next: index };
+        if (!this.daw.scenes[index]) return;
+        this._eachSceneTrack(this.daw.scenes[index], (_, trackIdx, slot) => {
+            const track = state.tracks[trackIdx], playback = this._trackPlayTimers.get(trackIdx);
+            if (queued && !playback && this._pendingClipStarts?.has(trackIdx)) track.playing = false;   // begins with the scene
+            else if (track.pendingSlot != null || (playback && !playback.rest && playback.slot === slot)) return;
+            track.pendingSlot = slot < 0 ? null : slot;
+        });
+    }
+
     _tickSceneSong(tick) {
         const run = this._sceneRun;
         if (!run?.ticks || !this.daw.sceneSong.on || tick <= run.start) return;
@@ -3579,6 +3599,7 @@ class MIDIRouterWorker {
             // Chosen while the transport is stopped: waits for Play.
             track.queued = !this.daw.playing && !this.daw.paused && this.daw.clipState[index] >= 0;
         });
+        this._showSceneAhead(state);
         state.devicePresets = this._exportDevicePresets();
         state.deviceControls = [...(this._deviceControls?.values() || [])];
         state.deviceControlsRev = this._deviceControlsRev || 0;

@@ -262,3 +262,30 @@ test('the songs of the tracks and that of the scenes never play together: Song o
     w._setSong(0, [1, 2], true);
     assert.deepEqual([w.daw.sceneSong.on, w.daw.tracks[0].song.mode, w.daw.tracks[3].song.mode], [false, 'play', 'play']);
 });
+
+test('in the song of the scenes the next scene and its clips are shown from the beginning of the one that plays', async () => {
+    const w = songSetup();
+    w.daw.tracks[3].song.mode = 'off';
+    w._trackPlayTimers.delete(1);
+    w.daw.clipState[1] = -1;
+    w.daw.setScenes([{ clips: [0, -1, 1, -1] }, { clips: [1, 2, 1, -1] }]);
+    const shown = () => { const state = w.daw.getState(); state.tracks.forEach((t, i) => { t.pendingSlot = w._trackPlayTimers.get(i)?.nextClip?.slot ?? null; }); w._showSceneAhead(state); return state; };
+    assert.equal(shown().sceneSong.next, null, 'without the song nothing follows');
+    w._launchScene(0);
+    await wait(260);
+    assert.equal(shown().sceneSong.next, null);
+    // As if the scene had just begun: the next one is not queued yet.
+    clearTimeout(w._sceneRun.timer);
+    w.daw.sceneSong.on = true;
+    const state = shown();
+    assert.equal(w.daw.sceneSong.next, null, 'only shown');
+    assert.equal(state.sceneSong.next, 1);
+    assert.deepEqual(state.tracks.map(t => t.pendingSlot), [1, 2, null, null], 'the clip that goes on is not marked');
+    w._launchScene(1);
+    const queued = shown();
+    assert.deepEqual([queued.tracks[1].pendingSlot, queued.tracks[1].playing], [2, false], 'queued on a silent track: not playing yet');
+    w._endScene();
+    assert.equal(shown().sceneSong.next, null, 'stopped');
+    w._cancelPendingStart(1);
+    for (const p of w._trackPlayTimers.values()) { clearTimeout(p.stopTimer); clearTimeout(p.prepareTimer); clearTimeout(p.patternTimer); }
+});
