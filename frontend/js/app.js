@@ -9,7 +9,7 @@ import { attachMidiKnob } from './midi-knob.js?v=26';
 import { MidiKeyboard } from './midi-keyboard.js?v=58';
 import { SectionOrder } from './section-order.js?v=5';
 import { setupBluetooth } from './bluetooth.js?v=4';
-import { setupScenes } from './scenes.js?v=3';
+import { setupScenes } from './scenes.js?v=4';
 import { setupMcp } from './mcp.js?v=5';
 
 // Auto-detect WebSocket URL from current page location

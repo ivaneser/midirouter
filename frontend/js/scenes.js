@@ -120,7 +120,7 @@ export function setupScenes({ send, trackName = () => null, doc = document }) {
                     ...tracks.map((track, t) => row(nameOf(track, t), scenes.map((scene, i) => {
                         const slot = scene.clips[t] ?? NO_CLIP, empty = slot >= 0 && !(track.clips[slot]?.notes > 0);
                         const choices = [NO_CLIP, ...track.clips.flatMap((clip, s) => (clip.notes > 0 || s === slot ? [s] : []))];
-                        return select(`Scene ${i + 1}, ${nameOf(track, t)}${track.song?.mode === 'play' ? ' (plays its song now)' : ''}`, choices.map(s => [s, clipName(s) + (s === slot && empty ? ' empty' : '')]), slot,
+                        return select(`Scene ${i + 1}, ${nameOf(track, t)}${track.song?.mode === 'play' ? ' (plays its song now)' : ''}`, choices.map(s => [s, clipName(s) + (s === slot && empty ? ' ∅' : '')]), slot,
                             v => replace(i, setClip(scene, t, Number(v))), slot < 0 || empty ? 'silent' : `clip-${slot % 6 + 1}`);
                     }))),
                     row('', scenes.map((_, i) => make('div', { className: 'scene-tools' },

@@ -196,7 +196,9 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .scenes-scroll { overflow-x: auto; margin-bottom: 10px; }
 .scenes-table { border-collapse: separate; border-spacing: 4px; font-size: .8125rem; }
 .scenes-table th[scope="row"], .scenes-table thead th:first-child { position: sticky; left: 0; z-index: 1; background: var(--panel); text-align: left; font-weight: 500; color: var(--muted); padding-right: 8px; white-space: nowrap; }
-.scenes-table select, .scene-grip { width: 84px; min-height: 36px; padding: 4px 6px; text-align: center; text-align-last: center; }
+.scenes-table select, .scene-grip, .scene-tools { width: 72px; }   /* two .scene-small and the gap between them */
+.scenes-table select, .scene-grip { display: block; min-height: 36px; padding: 4px; text-align: center; text-align-last: center; }
+.scenes-table select { appearance: none; }
 .scenes-table select.silent { opacity: .45; }
 .scenes-table select.clip-2 { background: #24354a; } .scenes-table select.clip-3 { background: #2c3d2c; } .scenes-table select.clip-4 { background: #453a25; }
 .scenes-table select.clip-5 { background: #45292f; } .scenes-table select.clip-6 { background: #3a2d4a; }
@@ -207,7 +209,7 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .scene-grip.playing { background: var(--accent); border-color: var(--accent); color: #172412; }
 #scenes-song.song-play { background: #314b29; border-color: #8dbd6b; color: #d8f4be; }
 .scene-tools { display: flex; gap: 4px; }
-.scene-small { min-width: 34px; min-height: 36px; padding: 4px; }
+.scene-small { flex: 1 1 0; min-width: 0; min-height: 36px; padding: 4px; }
 .mcp-title { margin: 18px 0 6px; padding-top: 14px; border-top: 1px solid var(--line); }
 .mcp-title span { color: var(--accent); }
 .mcp-details .tab-hint { margin: 0 0 10px; }
