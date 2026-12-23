@@ -191,6 +191,7 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .mcp-row input[type="number"] { width: 96px; }
 .mcp-row input[type="text"], .mcp-row input[type="password"] { flex: 1 1 160px; }
 .mcp-check { display: inline-flex; align-items: center; gap: 8px; flex: 1 1 100%; color: var(--muted); }
+.mcp-row #mcp-ap-name { flex: 0 1 160px; }
 .mcp-row .mcp-check input { min-height: 24px; padding: 0; }
 .mcp-row[hidden] { display: none; }
 .mcp-title { margin: 18px 0 6px; padding-top: 14px; border-top: 1px solid var(--line); }
