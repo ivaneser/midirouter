@@ -200,7 +200,7 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .scenes-table select, .scene-grip { display: block; min-height: 36px; padding: 4px; text-align: center; text-align-last: center; }
 .scenes-table select { appearance: none; }
 .scenes-table select.silent { opacity: .45; }
-.scenes-table select.clip-2 { background: #24354a; } .scenes-table select.clip-3 { background: #2c3d2c; } .scenes-table select.clip-4 { background: #453a25; }
+.scenes-table select.clip-1 { background: #1d4343; } .scenes-table select.clip-2 { background: #24354a; } .scenes-table select.clip-3 { background: #2c3d2c; } .scenes-table select.clip-4 { background: #453a25; }
 .scenes-table select.clip-5 { background: #45292f; } .scenes-table select.clip-6 { background: #3a2d4a; }
 .scene-grip { touch-action: none; cursor: pointer; }
 .scene-grip.dragged { opacity: .45; cursor: grabbing; }
