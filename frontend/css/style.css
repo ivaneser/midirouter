@@ -59,14 +59,12 @@ input[type="checkbox"] { width: 24px; min-height: 24px; accent-color: var(--acce
 summary::-webkit-details-marker { display: none; }
 .collapsible-header .arrow { font-size: 9px; color: var(--muted); transition: transform .15s; }
 .collapsible-panel[open] > summary .arrow { transform: rotate(90deg); }
-.collapsible-panel[open] > summary { border-bottom: 1px solid var(--line); }
-.daw-details > summary::after { content: "CLIP LAUNCHER"; margin-left: auto; font-size: 10px; letter-spacing: .14em; color: var(--muted); font-weight: 500; }
+.collapsible-panel[open] > summary, .section-header { border-bottom: 1px solid var(--line); }
+.section-header { cursor: default; }
+.section-header h2 { font-size: inherit; font-weight: inherit; letter-spacing: normal; }
 .daw-panel-content, .config-panel-content, .help-content { padding: 24px; min-width: 0; }
-.workspace-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
-.eyebrow { font-size: 10px; letter-spacing: .16em; font-weight: 650; color: var(--accent); margin-bottom: 5px; }
 h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 1.2; font-weight: 600; }
-.workspace-caption { color: var(--muted); font-size: .8125rem; }
-.transport-controls { display: grid; gap: 18px; margin-bottom: 26px; }
+.transport-controls { display: grid; gap: 18px; }
 .transport-buttons-group { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .transport-actions { display: flex; gap: 8px; }
 .transport-actions .btn { min-width: 80px; }
@@ -195,9 +193,6 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .mcp-row .mcp-check input { min-height: 24px; padding: 0; }
 .mcp-row[hidden] { display: none; }
 .scenes-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
-.scenes-toolbar label { display: inline-flex; align-items: center; gap: 8px; font-size: .8125rem; color: var(--muted); }
-#scenes-status:empty { display: none; }
-#scenes-status.error { color: var(--red); }
 .scenes-scroll { overflow-x: auto; margin-bottom: 10px; }
 .scenes-table { border-collapse: separate; border-spacing: 4px; font-size: .8125rem; }
 .scenes-table th[scope="row"], .scenes-table thead th:first-child { position: sticky; left: 0; z-index: 1; background: var(--panel); text-align: left; font-weight: 500; color: var(--muted); padding-right: 8px; white-space: nowrap; }
@@ -368,10 +363,7 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
     .session-picker { left: auto; right: 0; width: min(290px, calc(100vw - 48px)); }
     .collapsible-panel, .debug-panel { border-radius: 12px; margin-bottom: 10px; }
     .collapsible-header { padding: 13px 14px; min-height: 48px; }
-    .daw-details > summary::after { font-size: 8px; }
     .daw-panel-content, .config-panel-content, .help-content { padding: 16px 12px; }
-    .workspace-heading { margin-bottom: 20px; }
-    .workspace-caption { display: none; }
     .transport-buttons-group { display: grid; grid-template-columns: 1fr; gap: 10px; }
     .daw-beat-indicator { justify-content: flex-start; }
     .transport-actions { display: grid; grid-template-columns: 1fr 1fr .8fr; gap: 6px; }
@@ -380,7 +372,7 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
     .post-record select { flex: 1; max-width: 55%; }
     .transport-settings-group { grid-template-columns: 1fr 1fr; gap: 12px; padding: 12px; }
     .metronome-button { width: 100%; justify-self: stretch; }
-    .transport-controls { margin-bottom: 22px; gap: 14px; }
+    .transport-controls { gap: 14px; }
     .session-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
     .track-block { padding: 7px; gap: 7px; border-radius: 9px; }
     .session-slot { padding: 8px; min-height: 72px; }

@@ -123,6 +123,7 @@ test('the song of the scenes plays them one after another, round and round, each
     const w = songSetup();
     w._trackPlayTimers.delete(1);
     w.daw.clipState[1] = -1;
+    w.daw.tracks[3].song.mode = 'off';
     w.daw.tracks[1].clips[0].length = 8;   // the longest clip of the second scene: two bars
     w.daw.setScenes([{ clips: [1, -1, -1, -1] }, { clips: [2, 0, -1, -1] }, { clips: [2, -1, -1, -1] }]);
     w._setSceneSong(true);
@@ -209,4 +210,55 @@ test('the scene that plays is followed when the list is changed', () => {
     assert.equal(w.daw.sceneSong.pos, 1, 'deleted: the nearest place');
     w._changeScenes([]);
     assert.equal(w.daw.sceneSong.pos, 0);
+});
+
+test('the song of the scenes switches the songs of the tracks off, and they come back together when it is switched off', async () => {
+    const w = songSetup();
+    w._startRest = (trackIdx, at, pos) => w.starts.push([trackIdx, 'rest', at, pos]);
+    Object.assign(w.daw.tracks[1].song, { steps: [2, 0], mode: 'off' });   // not on: stays off
+    Object.assign(w.daw.tracks[2].song, { steps: [-1, 1], mode: 'play' });
+    w.daw.setScenes([{ clips: [1, 1, 1, 2] }]);
+    w._setSceneSong(true);
+    assert.deepEqual(w.daw.tracks.map(t => t.song.mode), ['off', 'off', 'off', 'off']);
+    assert.deepEqual(w._trackPlayTimers.get(3).nextClip, { slot: 2 }, 'the scene leads the track now');
+    await wait(430);   // the longest clip that played has two bars
+    assert.deepEqual(w.daw.clipState, [1, 1, 1, 2]);
+    w._setSceneSong(false);
+    assert.deepEqual(w.daw.tracks.map(t => t.song.mode), ['off', 'off', 'play', 'play']);
+    const [third, fourth] = [2, 3].map(i => w._trackPlayTimers.get(i));
+    assert.deepEqual([third.nextClip, fourth.nextClip], [{ slot: -1, song: true, songPos: 0 }, { slot: 0, song: true, songPos: 0 }]);
+    assert.equal(third.stopAtMs, fourth.stopAtMs);
+    assert.ok(Math.abs((fourth.stopAtMs - w._sceneRun.start) % 200) < 1 || Math.abs((fourth.stopAtMs - w._sceneRun.start) % 200 - 200) < 1, 'when the scene ends');
+    w._endScene();
+    for (const p of w._trackPlayTimers.values()) { clearTimeout(p.stopTimer); clearTimeout(p.prepareTimer); clearTimeout(p.patternTimer); }
+});
+
+test('stopped, the songs of the tracks wait for Play again', () => {
+    const w = setup({ playing: false });
+    Object.assign(w.daw.tracks[2].song, { steps: [1], mode: 'play' });
+    w.daw.setScenes([{ clips: [2, 2, 2, 2] }]);
+    w._setSceneSong(true);
+    assert.deepEqual(w.daw.clipState, [2, 2, 2, 2]);
+    w._setSceneSong(false);
+    assert.deepEqual(w.daw.tracks.map(t => t.song.mode), ['off', 'off', 'play', 'play']);
+    assert.deepEqual(w.daw.clipState, [2, 2, 1, 0], 'the first steps of their songs');
+});
+
+test('the songs of the tracks and that of the scenes never play together: Song on a track ends the one of the scenes', () => {
+    for (const [track, modes] of [[3, ['off', 'off', 'off', 'play']], [1, ['off', 'play', 'off', 'play']]]) {
+        const w = setup({ playing: false });
+        w.daw.tracks[1].song.steps = [1];
+        w.daw.setScenes([{ clips: [2, 2, 2, 2] }]);
+        w._setSceneSong(true);
+        w._songAction(track, 'toggle');
+        assert.equal(w.daw.sceneSong.on, false);
+        assert.deepEqual(w.daw.tracks.map(t => t.song.mode), modes);
+    }
+    const w = setup({ playing: false });
+    w.daw.setScenes([{ clips: [2, 2, 2, 2] }]);
+    w._setSceneSong(true);
+    w._setSong(0, [1, 2], false);
+    assert.equal(w.daw.sceneSong.on, true, 'an order that is only written changes nothing');
+    w._setSong(0, [1, 2], true);
+    assert.deepEqual([w.daw.sceneSong.on, w.daw.tracks[0].song.mode, w.daw.tracks[3].song.mode], [false, 'play', 'play']);
 });

@@ -1320,9 +1320,11 @@ class MIDIRouterWorker {
     _setSceneSong(on) {
         const song = this.daw.sceneSong;
         if (on === song.on || (on && !this.daw.scenes.length)) return;
-        song.on = on;
         clearTimeout(this._sceneRun?.timer);
-        if (!on) this._dropNextScene();
+        if (on) this._holdSongs();
+        else this._dropNextScene();
+        song.on = on;
+        if (!on) this._returnSongs();
         if (on && !this.daw.playing && !this._externalClockActive) { if (!this.daw.paused) this._chooseScene(0); }
         else if (on) {
             const run = this._sceneRun, scene = this.daw.scenes[run?.index];
@@ -1335,6 +1337,67 @@ class MIDIRouterWorker {
             } else this._launchScene(0);
         }
         this._broadcastState();
+    }
+
+    // While the scenes play their song the tracks have none of their own; those that had one get it back afterwards.
+    _holdSongs() {
+        this._songsWaiting = null;
+        this.daw.tracks.forEach((track, trackIdx) => {
+            const mode = track.song.mode;
+            if (mode === 'off') return;
+            this._leaveSong(trackIdx);
+            track.song.held = mode;
+        });
+    }
+
+    // Together from their first steps, when the scene that plays ends.
+    _returnSongs() {
+        const start = [];
+        this.daw.tracks.forEach((track, trackIdx) => {
+            const { song } = track, mode = song.held;
+            delete song.held;
+            if (!mode || song.mode !== 'off') return;
+            if (mode === 'fill') {
+                song.mode = 'fill';
+                const playback = this._trackPlayTimers.get(trackIdx);
+                if (playback) this._armLivePasses(trackIdx, playback);
+            } else if (song.steps.length) start.push(trackIdx);
+        });
+        if (this.daw.paused) { this._songsWaiting = start; for (const trackIdx of start) this.daw.tracks[trackIdx].song.mode = 'play'; }
+        else this._startSongs(start);
+    }
+
+    _startSongs(tracks) {
+        if (!tracks.length) return;
+        const running = this.daw.playing || this._externalClockActive, now = performance.now();
+        const run = this._sceneRun, clock = this._externalClockActive ? this._externalMidiClock.tickCount : now;
+        const playing = tracks.map(trackIdx => this._trackPlayTimers.get(trackIdx)).filter(playback => playback && !playback.rest);
+        let end = null;
+        if (run && Boolean(run.ticks) === Boolean(this._externalClockActive)) {
+            const length = run.beats * (run.ticks ? 24 : run.msPerBeat);
+            end = run.start + Math.max(1, Math.floor((clock - run.start) / length) + 1) * length;
+        } else if (playing.length) end = Math.max(...playing.map(playback => this._clipEnd(playback, now)));
+        const grid = this.daw._pressTime(now);
+        const startAt = end == null ? grid + this.daw.msUntilNextBar(grid) : this.daw._pressTime(this._externalClockActive ? now + (end - clock) * this.daw._secondsPerBeat() * 1000 / 24 : end);
+        for (const trackIdx of tracks) {
+            const track = this.daw.tracks[trackIdx], first = track.song.steps[0], playback = this._trackPlayTimers.get(trackIdx);
+            Object.assign(track.song, { mode: 'play', pos: 0 });
+            this._cancelPendingStart(trackIdx);
+            if (!running) {
+                this._stopTrackPlayback(trackIdx);
+                track.sceneSilent = false;
+                this.daw.clipState[trackIdx] = first;   // waits for Play
+            } else if (playback) {
+                this._unqueueClip(playback);
+                playback.nextClip = { slot: first, song: true, songPos: 0 };
+                this._queueClipStop(trackIdx, now, end);
+            } else if (first === SONG_REST) this._startRest(trackIdx, startAt, 0);
+            else {
+                this.daw.clipState[trackIdx] = first;
+                this._schedulePendingStart(trackIdx, first, startAt, startAt - now);
+            }
+        }
+        this._refreshPadLeds();
     }
 
     // The song is switched off while its next scene is queued already: it does not begin, the scene that plays goes on.
@@ -1392,6 +1455,7 @@ class MIDIRouterWorker {
         clearTimeout(this._sceneTimer);
         clearTimeout(this._sceneRun?.timer);
         this._sceneRun = null;
+        this._songsWaiting = null;
         this.daw.sceneSong.next = null;
         this.daw.tracks.forEach((track, trackIdx) => { track.sceneSilent = false; this._muteOnDevice(track, trackIdx, false); });
     }
@@ -1433,6 +1497,8 @@ class MIDIRouterWorker {
         const track = this.daw.tracks[trackIdx];
         if (!track) return;
         this._leaveSong(trackIdx);
+        delete track.song.held;
+        if (play) this._setSceneSong(false);
         track.song.steps = songSteps(steps, track.clips);
         track.song.pos = 0;
         if (play && track.song.steps.length) this._startSong(trackIdx);
@@ -1444,6 +1510,13 @@ class MIDIRouterWorker {
     _songAction(trackIdx, action) {
         const song = this.daw.tracks[trackIdx]?.song;
         if (!song) return;
+        if (action === 'clear') delete song.held;
+        else if (action !== 'pause' && this.daw.sceneSong.on) {
+            // Either the scenes have a song or the tracks have theirs: this ends the one of the scenes, and the others come back too.
+            const had = Boolean(song.held);
+            this._setSceneSong(false);
+            if (had) return;
+        }
         if (action === 'pause') {
             if (this._liveSong(trackIdx)) {
                 // Recorded live: the clip that plays stops at its end, then every bar of silence is a pause.
@@ -3168,6 +3241,8 @@ class MIDIRouterWorker {
                 if (resuming) this._resumeClips();
                 if (starting) this._startQueuedClips();
                 if (resuming) this._resumeScenes();
+                if (resuming && this._songsWaiting) { const waiting = this._songsWaiting; this._songsWaiting = null; this._startSongs(waiting.filter(t => daw.tracks[t]?.song.mode === 'play')); }
+                if (resuming && daw.sceneSong.on && !this._sceneRun) this._launchScene(0);   // switched on while it was paused
                 else if (starting && daw.sceneSong.on && daw.scenes[daw.sceneSong.pos]) this._runScene(daw.sceneSong.pos, this._externalClockActive ? this._externalMidiClock.tickCount : performance.now());
                 this._syncPadClock();
                 this._broadcastState();

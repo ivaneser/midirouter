@@ -990,7 +990,7 @@ function startServer() {
                     // ---- Clock master selection (MIDI Clock source) ----
                     case 'device-sequencer':
                         // From a button of the page: only the page that asked gets the answer.
-                        if (['send_tracks', 'replace_project', 'import_tracks', 'import_project', 'restore', 'enable_replies', 'send_scenes', 'import_scenes', 'restore_scenes'].includes(message.op)) {
+                        if (['send_tracks', 'replace_project', 'import_tracks', 'import_project', 'restore', 'enable_replies'].includes(message.op)) {
                             router.sequencer(message.target, message.op, message.args)
                                 .then(result => ws.send(JSON.stringify({ type: 'device-sequencer-result', op: message.op, target: message.target, args: message.args, ...result })))
                                 .catch(error => console.error('[SEQUENCER]', error.message));

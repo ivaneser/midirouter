@@ -1,6 +1,6 @@
 // Lets the page sections be reordered by dragging their grip; the order is kept by the router.
 const SECTIONS = {
-    'daw-details': 'session', 'scenes-section': 'scenes', 'piano-roll-section': 'piano-roll', 'midi-keyboard-section': 'keyboard',
+    'daw-details': 'session', 'clips-section': 'clips', 'scenes-section': 'scenes', 'piano-roll-section': 'piano-roll', 'midi-keyboard-section': 'keyboard',
     'clock-details': 'clock', 'devices-details': 'devices', 'audio-details': 'audio', 'config-details': 'config', 'mcp-details': 'mcp',
     'help-details': 'help', 'debug-panel': 'logs',
 };
@@ -47,15 +47,15 @@ export class SectionOrder {
     }
 
     _addGrip(el) {
-        const summary = el.querySelector(':scope > summary');
-        if (!summary) return;
+        const header = el.querySelector(':scope > summary, :scope > .section-header');
+        if (!header) return;
         const grip = document.createElement('span');
         grip.className = 'section-grip';
         grip.textContent = '⠿';
         grip.title = 'Drag to move this section';
         grip.setAttribute('role', 'button');
         grip.setAttribute('aria-label', 'Drag to move this section');
-        summary.insertBefore(grip, summary.firstChild);
+        header.insertBefore(grip, header.firstChild);
         // Opening/closing must not trigger from the grip.
         grip.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); });
         grip.addEventListener('pointerdown', event => this._start(event, el, grip));
@@ -64,9 +64,10 @@ export class SectionOrder {
     _start(event, el, grip) {
         if (event.button !== 0) return;
         event.preventDefault();
-        grip.setPointerCapture(event.pointerId);
+        // Moving the section in the page ends a pointer capture of its grip, so the whole window is listened to.
         el.classList.add('section-dragging');
         const move = e => {
+            if (e.pointerId !== event.pointerId) return;
             for (const other of this.sections) {
                 if (other === el) continue;
                 const box = other.getBoundingClientRect();
@@ -77,15 +78,16 @@ export class SectionOrder {
                 break;
             }
         };
-        const end = () => {
-            grip.removeEventListener('pointermove', move);
-            grip.removeEventListener('pointerup', end);
-            grip.removeEventListener('pointercancel', end);
+        const end = e => {
+            if (e.pointerId !== event.pointerId) return;
+            window.removeEventListener('pointermove', move);
+            window.removeEventListener('pointerup', end);
+            window.removeEventListener('pointercancel', end);
             el.classList.remove('section-dragging');
             this.onChange(this.keys());
         };
-        grip.addEventListener('pointermove', move);
-        grip.addEventListener('pointerup', end);
-        grip.addEventListener('pointercancel', end);
+        window.addEventListener('pointermove', move);
+        window.addEventListener('pointerup', end);
+        window.addEventListener('pointercancel', end);
     }
 }

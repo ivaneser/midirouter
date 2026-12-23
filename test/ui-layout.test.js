@@ -31,6 +31,11 @@ test('a section that is new to the saved order lands right after the section bef
     assert.deepEqual(applyOrder(['a', 'b', 'c'], ['c', 'gone', 'a']), ['c', 'a', 'b'], 'b follows a, its neighbour in the page');
 });
 
+test('the clips, a section of their own now, come right after the session in an order saved before', () => {
+    assert.equal(sectionKey({ id: 'clips-section', classList: { contains: () => false } }), 'clips');
+    assert.deepEqual(applyOrder(['session', 'clips', 'scenes', 'devices'], ['devices', 'session', 'scenes']), ['devices', 'session', 'clips', 'scenes']);
+});
+
 test('the MIDI audio section is a reorderable section like the others', () => {
     const el = { id: '', classList: { contains: cls => cls === 'audio-details' } };
     assert.equal(sectionKey(el), 'audio');

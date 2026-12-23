@@ -1,9 +1,6 @@
-/* === Scenes: fixed combinations of clips, one for each track, started together. They belong to the session; an instrument
-   with a song of scenes in its own sequencer can be given them, and they can be read from it. === */
+/* === Scenes: fixed combinations of clips, one for each track, started together. They belong to the session; the export and
+   import of the whole session take them to and from an instrument with scenes of its own. === */
 const MAX_SCENES = 16, NO_CLIP = -1;
-export const SCENE_OPS = ['send_scenes', 'import_scenes', 'restore_scenes'];
-const shortName = port => String(port).split(':')[0].trim();
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const copyOf = scene => ({ ...scene, clips: [...scene.clips] });
 const clipName = slot => (slot < 0 ? '–' : String(slot + 1).padStart(2, '0'));
 
@@ -26,33 +23,14 @@ export const isPlaying = (scene, tracks) => {
     return led.some(([t, slot]) => has(t, slot) >= 0) && led.every(([t, slot]) => has(t, slot) === (t.activeSlot >= 0 ? t.activeSlot : NO_CLIP));
 };
 
-/** `send(message)` sends to the router, `trackName(channel)` names a track. Returns { devices(names), update(dawState), result(answer), connected(on) }. */
+/** `send(message)` sends to the router, `trackName(channel)` names a track. Returns { update(dawState), connected(on) }. */
 export function setupScenes({ send, trackName = () => null, doc = document }) {
     const el = id => doc.getElementById(id);
-    const table = el('scenes-table'), status = el('scenes-status'), choice = el('scenes-device');
-    let names = [], device = null, backup = null, busy = '', timer = null, online = false, scenes = [], tracks = [], song = { on: false, pos: 0, next: null }, shown = '';
+    const table = el('scenes-table');
+    let online = false, scenes = [], tracks = [], song = { on: false, pos: 0, next: null }, shown = '';
     const make = (tag, props = {}, ...children) => { const node = Object.assign(doc.createElement(tag), props); node.append(...children); return node; };
-    const say = (text, error = false) => { status.textContent = text; status.classList.toggle('error', error); };
-    const change = next => { scenes = next; say(''); render(); send({ type: 'daw-scenes', scenes }); };
+    const change = next => { scenes = next; render(); send({ type: 'daw-scenes', scenes }); };
 
-    function ask(op, args, text) {
-        busy = text;
-        say(text);
-        render();
-        send({ type: 'device-sequencer', target: device, op, args });
-        clearTimeout(timer);   // no answer can come when the connection broke meanwhile
-        timer = setTimeout(() => { busy = ''; say('No answer from the router', true); render(); }, 60000);
-    }
-    choice.addEventListener('change', () => { device = choice.value; backup = null; say(''); render(); });
-    el('scenes-send').addEventListener('click', () => {
-        if (confirm(`Send ${scenes.length === 1 ? 'this scene' : `these ${scenes.length} scenes`} to the project chosen on the ${shortName(device)}?\n\nThey replace its scenes; a copy is kept. Its patterns do not change: export the tracks first. Its sequencer must be stopped, and it must not be in Song mode.`)) ask('send_scenes', {}, 'Sending…');
-    });
-    el('scenes-read').addEventListener('click', () => {
-        if (!scenes.length || confirm(`Read the scenes of the ${shortName(device)}? They replace the ${scenes.length} here.`)) ask('import_scenes', {}, 'Reading…');
-    });
-    el('scenes-restore').addEventListener('click', () => {
-        if (confirm(`Put back the scenes that were on the ${shortName(device)} before the last sending?`)) ask('restore_scenes', { backup }, 'Sending…');
-    });
     el('scenes-add').addEventListener('click', () => change([...scenes, sceneOfNow(tracks)]));
 
     el('scenes-song').addEventListener('click', () => send({ type: 'daw-scene-song', on: !song.on }));
@@ -65,10 +43,10 @@ export function setupScenes({ send, trackName = () => null, doc = document }) {
         return at < 0 ? grips().length - 1 : at;
     };
     function grip(index) {
-        const button = make('button', { type: 'button', className: 'scene-grip', textContent: String(index + 1), title: `Start scene ${index + 1}: all clips change together. Drag it (or use the arrow keys) to move the scene`, disabled: Boolean(busy) });
+        const button = make('button', { type: 'button', className: 'scene-grip', textContent: String(index + 1), title: `Start scene ${index + 1}: all clips change together. Drag it (or use the arrow keys) to move the scene` });
         button.setAttribute('aria-label', `Start scene ${index + 1}; the arrow keys move it`);
         button.addEventListener('pointerdown', event => {
-            if (event.button || busy) return;
+            if (event.button) return;
             drag = { from: index, to: index };
             dragged = false;
             button.setPointerCapture(event.pointerId);
@@ -105,7 +83,7 @@ export function setupScenes({ send, trackName = () => null, doc = document }) {
     }
 
     function select(label, options, value, onChange, className = '') {
-        const node = make('select', { className, disabled: Boolean(busy), title: label });
+        const node = make('select', { className, title: label });
         node.setAttribute('aria-label', label);
         node.append(...options.map(([v, text]) => make('option', { value: String(v), textContent: text })));
         node.value = String(value);
@@ -114,7 +92,7 @@ export function setupScenes({ send, trackName = () => null, doc = document }) {
     }
     const replace = (index, scene) => change(scenes.map((s, i) => (i === index ? scene : s)));
     const button = (text, label, onClick, disabled) => {
-        const node = make('button', { type: 'button', className: 'scene-small', textContent: text, title: label, disabled: Boolean(busy || disabled) });
+        const node = make('button', { type: 'button', className: 'scene-small', textContent: text, title: label, disabled: Boolean(disabled) });
         node.setAttribute('aria-label', label);
         node.addEventListener('click', onClick);
         return node;
@@ -125,24 +103,14 @@ export function setupScenes({ send, trackName = () => null, doc = document }) {
     // The state comes with every change of the DAW: the table is made anew only when something in it changed, so that an
     // open list or a scene being dragged is left alone.
     function render() {
-        const connected = names.length > 0;
-        el('scenes-device-label').hidden = names.length < 2;
-        for (const [id, off] of [['scenes-send', !scenes.length], ['scenes-read', false]]) {
-            el(id).hidden = !connected;
-            el(id).disabled = off || !online || Boolean(busy);
-        }
-        el('scenes-send').textContent = `Send to ${shortName(device ?? '')}`;
-        el('scenes-read').textContent = `Read from ${shortName(device ?? '')}`;
-        el('scenes-restore').hidden = !backup;
-        el('scenes-restore').disabled = Boolean(busy) || !online;
-        el('scenes-add').disabled = !tracks.length || scenes.length >= MAX_SCENES || Boolean(busy) || !online;
+        el('scenes-add').disabled = !tracks.length || scenes.length >= MAX_SCENES || !online;
         el('scenes-scroll').hidden = !scenes.length;
         el('scenes-song').disabled = !scenes.length || !online;
         el('scenes-song').classList.toggle('song-play', song.on);
         el('scenes-song').setAttribute('aria-pressed', String(song.on));
         // In the song two scenes with the same clips are told apart by their place.
         const playing = scenes.map((scene, i) => (song.on ? i === song.pos : isPlaying(scene, tracks)));
-        const now = JSON.stringify([scenes, tracks.map((t, i) => [nameOf(t, i), t.song?.mode === 'play', t.clips.map(c => c.notes > 0)]), busy, online]);
+        const now = JSON.stringify([scenes, tracks.map((t, i) => [nameOf(t, i), t.song?.mode === 'play', t.clips.map(c => c.notes > 0)])]);
         if (now !== shown && !drag) {
             shown = now;
             const at = el('scenes-scroll').scrollLeft;
@@ -164,18 +132,6 @@ export function setupScenes({ send, trackName = () => null, doc = document }) {
     }
 
     return {
-        /** The connected instruments with a sequencer. */
-        devices(list) {
-            if (same(list, names)) return;
-            names = [...list];
-            choice.replaceChildren(...names.map(name => make('option', { value: name, textContent: shortName(name) })));
-            // The address in the name changes when the instrument is plugged in again.
-            const again = names.includes(device) ? device : names.find(name => device && shortName(name) === shortName(device));
-            if (!again) backup = null;
-            device = again ?? names[0] ?? null;
-            choice.value = device ?? '';
-            render();
-        },
         update(state) {
             if (!Array.isArray(state?.tracks)) return;
             ({ tracks } = state);
@@ -183,25 +139,6 @@ export function setupScenes({ send, trackName = () => null, doc = document }) {
             scenes = state.scenes ?? [];
             render();
         },
-        connected(on) {
-            online = on;
-            if (!on && busy) { clearTimeout(timer); busy = ''; say('The connection broke before the answer came.', true); }
-            render();
-        },
-        result(msg) {
-            clearTimeout(timer);
-            busy = '';
-            const name = shortName(msg.target), some = (list, text) => (list?.length ? ` ${list.length === 1 ? 'Track' : 'Tracks'} ${list.join(', ')}: ${text}` : '');
-            if (!msg.ok) {
-                say(msg.error, true);
-                if (/does not answer/.test(msg.error)
-                    && confirm('The instrument does not answer, and nothing was written or read.\n\nMost likely its USB MIDI setting "Transmit System Exclusive" is off. Switch it on?')) send({ type: 'device-sequencer', target: msg.target, op: 'enable_replies' });
-            } else if (msg.op === 'send_scenes') {
-                backup = msg.backup;
-                say(`Sent and checked. Save the project on the ${name} to keep the scenes.${some(msg.notExported, `not exported to the ${name}, so clip 01 was taken for its pattern 1, and so on.`)}`);
-            } else if (msg.op === 'import_scenes') say(`${msg.scenes} ${msg.scenes === 1 ? 'scene' : 'scenes'} read from project ${msg.project}.${msg.withoutClip ? ' Where a pattern has no clip here, the track is silent (–).' : ''}`);
-            else { backup = null; say(`The old scenes are back on the ${name}.`); }
-            render();
-        },
+        connected(on) { online = on; render(); },
     };
 }

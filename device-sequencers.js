@@ -105,7 +105,9 @@ export class DeviceSequencers {
         // The router's tracks on the other channels of the instrument play nothing there now.
         this.daw.tracks.forEach((t, i) => { if (t.onDevice && t.channel <= TRACKS && !planned.some(p => p.source === t)) this.daw.setOnDevice(i, null); });
         this._markSent(target, planned);
-        return result;
+        // The scenes go with it; without any here, those of the instrument stay.
+        const scenes = driver.writeScenes && this.daw.scenes.length ? await this._withScenes(() => this._sendScenes(target, driver, driver.writeScenes, link)) : {};
+        return { ...result, ...scenes };
     }
 
     // DAW track numbers -> what to write: [{ source, signatures, track (from 0), clips }]; throws before anything is written.
@@ -241,7 +243,8 @@ export class DeviceSequencers {
             if (preset != null) this.onPreset(target, channel, preset);
             imported.push({ track: index + 1, channel, clips, ...(preset != null ? { preset } : {}) });
         }
-        return { ...status, imported };
+        const scenes = driver.readScenes ? await this._withScenes(async () => this._takeScenes(driver, await driver.readScenes(link))) : {};
+        return { ...status, imported, ...scenes };
     }
 
     async _restore(target, driver, link, { backup }) {
@@ -316,8 +319,23 @@ export class DeviceSequencers {
     // The song of the instrument -> the scenes of the DAW, instead of those it had. Tracks of other instruments keep the clip
     // they had in the scene with that number.
     async _importScenes(target, driver, readScenes, link) {
-        const { project, scenes } = await readScenes(link);
-        if (!scenes.length) throw new SequencerError('the project chosen on the instrument has no scenes');
+        const read = await readScenes(link);
+        if (!read.scenes.length) throw new SequencerError('the project chosen on the instrument has no scenes');
+        return { project: read.project + 1, ...this._takeScenes(driver, read) };
+    }
+
+    // The scenes of a whole project: its patterns are written or read already, so what fails here is only told.
+    async _withScenes(act) {
+        try {
+            const { scenes, backup } = await act();
+            return { scenes, ...(backup ? { scenesBackup: backup } : {}) };
+        } catch (error) {
+            if (!(error instanceof SequencerError)) throw error;
+            return { scenesError: error.message };
+        }
+    }
+
+    _takeScenes(driver, { scenes }) {
         const without = new Set();   // tracks with a pattern in a scene and no clip for it
         const old = this.daw.scenes;
         this.daw.setScenes(scenes.map((scene, i) => ({ elements: scene.elements, clips: this.daw.tracks.map((track, index) => {
@@ -329,7 +347,9 @@ export class DeviceSequencers {
             without.add(index + 1);
             return -1;
         }) })));
-        return { project: project + 1, scenes: scenes.length, ...(without.size ? { withoutClip: [...without] } : {}) };
+        // A new project has scenes for patterns that are still empty: those at the end play nothing here.
+        while (this.daw.scenes.length && this.daw.scenes.at(-1).clips.every(slot => slot < 0)) this.daw.scenes.pop();
+        return { scenes: this.daw.scenes.length, ...(without.size ? { withoutClip: [...without] } : {}) };
     }
 
     async _restoreScenes(target, writeScenes, link, { backup }) {

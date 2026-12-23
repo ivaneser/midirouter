@@ -1108,7 +1108,7 @@ export class DAWUI {
         if (!mine.length) { this._flashSessionStatus(`The session has no clips on the channels of the ${name}`, true); return; }
         if (!confirm(`Write the whole session to the ${name}?
 
-The project chosen on the ${name} is made anew: every pattern of its ${parts.length} tracks is deleted, the clips on channel ${mine.map(({ track }) => track.channel).join(', ')} become patterns 1, 2, … of these tracks and the tempo becomes ${Math.round(this.dawState.tempo)}. A copy of the old patterns is kept. Its sequencer must be stopped. This can take a minute or more.`)) return;
+The project chosen on the ${name} is made anew: every pattern of its ${parts.length} tracks is deleted, the clips on channel ${mine.map(({ track }) => track.channel).join(', ')} become patterns 1, 2, … of these tracks and the tempo becomes ${Math.round(this.dawState.tempo)}. ${this.dawState.scenes?.length ? `The ${this.dawState.scenes.length === 1 ? 'scene' : `${this.dawState.scenes.length} scenes`} of the session replace its scenes. ` : ''}A copy of what was there is kept. Its sequencer must be stopped. This can take a minute or more.`)) return;
         this._projectStart(device, 'replace_project', { tracks: mine.map(({ index }) => index) }, 'Writing…');
     }
 
@@ -1117,8 +1117,12 @@ The project chosen on the ${name} is made anew: every pattern of its ${parts.len
         const parts = deviceOfPort(device)?.parts || [], name = portDeviceName(device);
         if (!confirm(`Read the whole project chosen on the ${name} into this session?
 
-Every pattern with notes of its ${parts.length} tracks becomes the clip with the same number, and the tempo is taken over. All other clips and the songs on channels 1-${parts.length} are deleted: save the session first if you need them. Nothing changes on the ${name}. Its sequencer and the DAW must be stopped.`)) return;
+Every pattern with notes of its ${parts.length} tracks becomes the clip with the same number, and the tempo and the scenes are taken over. All other clips and the songs on channels 1-${parts.length} are deleted: save the session first if you need them. Nothing changes on the ${name}. Its sequencer and the DAW must be stopped.`)) return;
         this._projectStart(device, 'import_project', {}, 'Reading…');
+    }
+
+    _sceneText({ scenes, scenesError }) {
+        return scenesError ? `. The scenes were left out: ${scenesError}` : scenes ? `, ${scenes} scene${scenes === 1 ? '' : 's'}` : '';
     }
 
     _sequencerResult(msg) {
@@ -1132,14 +1136,14 @@ Every pattern with notes of its ${parts.length} tracks becomes the clip with the
             const filled = msg.written.filter(w => w.notes > 0);
             const tracks = [...new Set(filled.map(w => w.track))];
             const dropped = msg.written.reduce((sum, w) => sum + (w.dropped || 0), 0);
-            this._flashSessionStatus(`Session written and checked: ${filled.length} pattern${filled.length === 1 ? "" : "s"} on track ${tracks.join(', ') || '–'}, everything else emptied${dropped ? `; ${dropped} notes left out (one note per step on drum tracks)` : ''}${msg.followsMidiClock ? '' : '. The instrument does not follow MIDI clock: set its MIDI Sync to Auto'}`);
+            this._flashSessionStatus(`Session written and checked: ${filled.length} pattern${filled.length === 1 ? "" : "s"} on track ${tracks.join(', ') || '–'}, everything else emptied${this._sceneText(msg)}${dropped ? `; ${dropped} notes left out (one note per step on drum tracks)` : ''}${msg.followsMidiClock ? '' : '. The instrument does not follow MIDI clock: set its MIDI Sync to Auto'}`);
         } else if (msg.ok && msg.op === 'send_tracks') {
             const { track, pattern } = msg.written.at(-1);
             const dropped = msg.written.reduce((sum, w) => sum + (w.dropped || 0), 0);
             this._flashSessionStatus(`Written and checked: track ${track}, ${pattern === 1 ? 'pattern 1' : `patterns 1-${pattern}`}${dropped ? `; ${dropped} notes left out (one note per step on drum tracks)` : ''}${msg.followsMidiClock ? '' : '. The instrument does not follow MIDI clock: set its MIDI Sync to Auto'}`);
         } else if (msg.ok && msg.op === 'import_project') {
             const count = msg.imported.reduce((sum, t) => sum + t.clips.length, 0);
-            this._flashSessionStatus(`Session read: ${count} pattern${count === 1 ? '' : 's'} on channel ${msg.imported.map(t => t.channel).join(', ')}`);
+            this._flashSessionStatus(`Session read: ${count} pattern${count === 1 ? '' : 's'} on channel ${msg.imported.map(t => t.channel).join(', ')}${this._sceneText(msg)}`);
         } else if (msg.ok && msg.op === 'import_tracks') {
             const done = msg.imported?.[0];
             const clips = done?.clips || [];

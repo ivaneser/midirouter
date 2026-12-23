@@ -476,7 +476,7 @@ test('the scenes of the DAW go to the instrument as patterns and come back as cl
     assert.deepEqual(synth.scenes, original);
     await assert.rejects(run('restore', {}), /no copy/, 'copies of scenes are not copies of patterns');
     await run('import_scenes');
-    assert.deepEqual(daw.scenes.map(s => s.clips[0]), [0, 2, -1], 'pattern 3 has no clip here');
+    assert.deepEqual(daw.scenes.map(s => s.clips[0]), [0, 2], 'pattern 3 has no clip here: the silent scene at the end is left out');
 });
 
 test('scenes that read back differently are put back; song mode and a running sequencer are left alone', async t => {
@@ -516,4 +516,30 @@ test('scenes that read back differently are put back; song mode and a running se
     synth.mem.set('1 16 32', [1]);
     await assert.rejects(run('send_scenes'), /running/);
     assert.deepEqual(synth.scenes, original);
+});
+
+test('the export and the import of the whole session take the scenes along', async t => {
+    const { synth, daw, run } = setup(t);
+    daw._setTrackCount(2);
+    daw.setClipNotes(0, 0, [note(60, 0)], 8);
+    daw.setClipNotes(0, 1, [note(62, 0)], 8);
+    daw.setClipNotes(1, 0, [note(64, 0)], 9);
+    const factory = structuredClone(synth.scenes);
+    const none = await run('replace_project', { tracks: [0, 1] });
+    assert.equal(none.scenes, undefined);
+    assert.deepEqual(synth.scenes, factory, 'no scenes here: those of the instrument stay');
+    daw.setScenes([{ clips: [1, 0] }, { clips: [0, -1] }]);
+    const sent = await run('replace_project', { tracks: [0, 1] });
+    assert.deepEqual([sent.scenes, typeof sent.scenesBackup, sent.scenesError], [2, 'string', undefined]);
+    assert.deepEqual(synth.scenes.map(s => [s[2 + 7], s[14 + 7], s[14 + 8]]), [[1, 0, 0], [0, 0, 1]], 'pattern and mute of track 8, mute of track 9');
+    const scenes = structuredClone(daw.scenes);
+    daw.setScenes([]);
+    const read = await run('import_project');
+    assert.equal(read.scenes, 2);
+    assert.deepEqual(daw.scenes, scenes);
+    // Scenes that cannot be written do not spoil the export of the patterns.
+    synth.mem.set('1 16 23', [2]);
+    const partly = await run('replace_project', { tracks: [0, 1] });
+    assert.ok(partly.written.length);
+    assert.match(partly.scenesError, /song mode/);
 });

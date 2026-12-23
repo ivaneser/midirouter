@@ -1,15 +1,15 @@
 /* === MIDI Router — auto-connect all to all === */
 
 import { DeviceManager } from './device-manager.js?v=128';
-import { DAWUI } from './daw-ui.js?v=100';
+import { DAWUI } from './daw-ui.js?v=101';
 import { ConfigEditor } from './config-editor.js';
 import { PianoRoll } from './piano-roll.js?v=61';
 import { AudioListener, sliderToGain } from './audio-listener.js?v=15';
 import { attachMidiKnob } from './midi-knob.js?v=26';
 import { MidiKeyboard } from './midi-keyboard.js?v=58';
-import { SectionOrder } from './section-order.js?v=2';
+import { SectionOrder } from './section-order.js?v=5';
 import { setupBluetooth } from './bluetooth.js?v=4';
-import { setupScenes, SCENE_OPS } from './scenes.js?v=2';
+import { setupScenes } from './scenes.js?v=3';
 import { setupMcp } from './mcp.js?v=5';
 
 // Auto-detect WebSocket URL from current page location
@@ -442,7 +442,6 @@ function handleMessage(msg) {
             // Refresh the clock source dropdown so hot-plugged inputs appear.
             dawUI.refreshClockSourceSelect();
             dawUI.setCalibrationDevices(msg.outputs || []);
-            scenes.devices(dawUI._sequencerDevices || []);
             log(`Devices: ${msg.inputs?.length || 0} input, ${msg.outputs?.length || 0} output`);
             break;
 
@@ -459,7 +458,6 @@ function handleMessage(msg) {
         case 'daw_session_list':
         case 'daw_session_error':
         case 'device-sequencer-result':
-            if (SCENE_OPS.includes(msg.op)) { scenes.result(msg); break; }
             dawUI.handleMessage(msg);
             break;
 
