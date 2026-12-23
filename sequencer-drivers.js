@@ -14,15 +14,18 @@
 //   selectNow(link, track, pattern)   switches the pattern that plays (timed by the DAW)
 // Who plays is the instrument's transport: running, it plays its own patterns; stopped (the router sends it no Start),
 // it sounds the notes it is sent. No driver function is needed for it.
-// Optional: trackSound(link, track) -> the preset the track plays (from 1) or null, enableReplies(link), partType(link, track), setPartType(link, track, value), snapshot(link, track),
-//   trackEffects(link, track), unasked(bytes) -> { partType: { part, value } } | { sound: { part } } | null.
+// Optional: muteNow(link, track, on), trackSound(link, track) -> the preset the track plays (from 1) or null, enableReplies(link), partType(link, track), setPartType(link, track, value), snapshot(link, track),
+//   trackEffects(link, track), unasked(bytes) -> { partType: { part, value } } | { sound: { part } } | { songMode } | { scene } | null.
+// A song of scenes (limits.scenes, limits.sceneSteps): readScenes(link) -> { project, songMode, scenes: [{ steps (0: automatic),
+//   patterns, solo, muted, elements }] }, writeScenes(link, scenes, { project, was, keep }), inSongMode(link); while songMode is on the
+//   instrument chooses the patterns of its scenes, except on the tracks that play a song of the DAW.
 import * as p7f1c0c from './device-sequencer.js';
 
 export { SequencerError } from './device-sequencer.js';
 
 // The protocol named by the model bytes 7F 1C 0C of its System Exclusive messages (device-sequencer.js).
 const patterns7f1c0c = {
-    limits: { patterns: p7f1c0c.PATTERNS, tracks: p7f1c0c.TRACKS, maxBeats: p7f1c0c.MAX_STEPS / 4 },
+    limits: { patterns: p7f1c0c.PATTERNS, tracks: p7f1c0c.TRACKS, maxBeats: p7f1c0c.MAX_STEPS / 4, scenes: p7f1c0c.SCENES, sceneSteps: p7f1c0c.SCENE_STEPS },
     link: (send, options) => new p7f1c0c.SequencerLink(send, options),
     status: p7f1c0c.status,
     enableReplies: p7f1c0c.enableReplies,
@@ -34,12 +37,16 @@ const patterns7f1c0c = {
     restorePatterns: p7f1c0c.restorePatterns,
     problem: p7f1c0c.clipProblem,
     selectNow: p7f1c0c.selectNow,
+    muteNow: p7f1c0c.muteNow,
     partType: p7f1c0c.partType,
     setPartType: p7f1c0c.setPartType,
     snapshot: p7f1c0c.snapshot,
     trackEffects: p7f1c0c.trackEffects,
     trackSound: p7f1c0c.trackSound,
     unasked: p7f1c0c.unasked,
+    readScenes: p7f1c0c.readScenes,
+    inSongMode: p7f1c0c.inSongMode,
+    writeScenes: p7f1c0c.writeScenes,
 };
 
 export const DRIVERS = { 'patterns-7f1c0c': patterns7f1c0c };

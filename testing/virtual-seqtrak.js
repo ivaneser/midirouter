@@ -14,6 +14,10 @@ export class VirtualSeqtrak {
         }
         this.patterns = Array.from({ length: 11 }, () => Array.from({ length: 6 }, () => []));   // raw events of 8 bytes
         this.retrigger = new Map();
+        this.mem.set('1 16 23', [0]);
+        // The song of a new project: three scenes, each with its pattern on all tracks.
+        this.scenes = [0, 1, 2].map(p => [0, 0, ...Array(11).fill(p), ...Array(20).fill(0)]);
+        this.scene = 0;
     }
     get(key) { return this.mem.get(key); }
     selected(t) { return this.mem.get(`48 ${0x50 | t} 15`)[0]; }
@@ -31,6 +35,7 @@ export class VirtualSeqtrak {
     }
     _roll(h, m, get, base) { return h === get && (m >> 4) < (base ? 4 : 7) ? base + (m >> 4) : null; }
     _read(h, m, l) {
+        if (h === 0x71) return m === 0x40 ? this.scenes[l]?.slice() ?? [] : m === 0x10 && l === 4 ? [this.scene] : null;
         if (h === 0x70) {
             const t = m & 15;
             if (t > 6 || !this.isDrum(t)) return null;
@@ -42,10 +47,24 @@ export class VirtualSeqtrak {
         if (t != null) return this.events(t)[(m & 15) << 7 | l]?.slice() ?? [];
         return this.mem.get(`${h} ${m} ${l}`) ?? null;
     }
+    // As measured on a real one: see SCENES in device-sequencer.js.
+    _song(m, l, d) {
+        const t = m & 15, scene = this.scenes[d[0]];
+        if (m === 0 && l === 0) { while (this.scenes.length <= d[0]) this.scenes.push(this.scenes[this.scene].slice()); this.scene = d[0]; }
+        else if (m === 0x20 && l === 0) { this.scenes.splice(d[0], 1); this.scene = Math.min(this.scene, this.scenes.length - 1); }
+        else if (m === 0x10 && l === 4) this.scene = d[0];
+        else if (!scene) return;
+        else if (m === 0x10 && l === 0) { const steps = Math.min(128, d[1] << 7 | d[2]); scene[0] = steps >> 7; scene[1] = steps & 127; }
+        else if (m === 0x10 && l === 3) scene[13] = d[1];
+        else if (l === 1) { scene[2 + t] = this.corruptScenes ? 0 : d[1]; this.mem.set(`48 ${0x50 | t} 15`, [d[1]]); }
+        else if (l === 2) scene[14 + t] = d[1];
+        else if (l === 9) scene[25] = d[1] ? scene[25] | 1 << t : scene[25] & ~(1 << t);
+    }
     _write(h, m, l, d) {
         this.writes++;
         const sort = list => list.sort((a, b) => (a[0] << 7 | a[1]) - (b[0] << 7 | b[1]));
-        if (h === 0x70) {
+        if (h === 0x71) this._song(m, l, d);
+        else if (h === 0x70) {
             const t = m & 15, list = this.events(t);
             if (!this.isDrum(t)) return;
             const at = list.findIndex(x => Math.floor((x[0] << 7 | x[1]) / 120) === d[0]);

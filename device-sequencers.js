@@ -11,10 +11,11 @@ const folderName = target => deviceName(target).replace(/[^\w-]+/g, '_') || 'dev
 // The sequencers of the connected instruments, one request at a time for each, whatever their protocol: each speaks
 // through its driver (sequencer-drivers.js). Before anything is written, what was there goes to `folder`/<instrument>/<time>.json.
 export class DeviceSequencers {
-    constructor({ daw, folder, protocolOf, send, link, onPartType = () => {}, onSound = () => {}, onPreset = () => {} }) {
-        Object.assign(this, { daw, folder, protocolOf, send, linkOptions: link, onPartType, onSound, onPreset });
+    constructor({ daw, folder, protocolOf, send, link, onPartType = () => {}, onSound = () => {}, onPreset = () => {}, onScene = () => {}, onSongModeLeft = () => {} }) {
+        Object.assign(this, { daw, folder, protocolOf, send, linkOptions: link, onPartType, onSound, onPreset, onScene, onSongModeLeft });
         this.links = new Map();
         this.busy = new Set();
+        this.songMode = new Set();   // instruments that play their own song: they choose the patterns, except on tracks that play a song of the DAW
     }
 
     driver(target) { return driverFor(this.protocolOf(target)); }
@@ -31,8 +32,16 @@ export class DeviceSequencers {
         if (this.links.get(port)?.receive(bytes)) return true;
         const told = this.driver(port)?.unasked?.(bytes);
         if (told?.partType) this.onPartType(port, told.partType.part, told.partType.value);
+        if (told?.songMode !== undefined) this._setSongMode(port, told.songMode);
+        // Its patterns are those of the scene now.
+        if (this.songMode.has(port) && (told?.songMode || told?.scene !== undefined)) this.onScene(port);
         if (told?.sound) this.onSound(port, told.sound.part);   // its effects may have changed with it
         return false;
+    }
+
+    _setSongMode(target, on) {
+        if (on) this.songMode.add(target);
+        else if (this.songMode.delete(target)) this.onSongModeLeft(target);   // the DAW leads all its tracks again
     }
 
     async run(target, op, args) {
@@ -45,7 +54,8 @@ export class DeviceSequencers {
         };
         const action = { status: () => driver.status(link), enable_replies: () => needs('enableReplies')(link), read: () => this._read(driver, link, args), write: () => this._write(target, driver, link, args),
             send_tracks: () => this._sendTracks(target, driver, link, args), replace_project: () => this._replaceProject(target, driver, link, args), import_tracks: () => this._importTracks(target, driver, link, args), import_project: () => this._importProject(target, driver, link, args), restore: () => this._restore(target, driver, link, args),
-            part_types: () => this._partTypes(needs('partType'), link, args), track_effects: () => this._trackEffects(needs('trackEffects'), link, args),
+            send_scenes: () => this._sendScenes(target, driver, needs('writeScenes'), link), import_scenes: () => this._importScenes(target, driver, needs('readScenes'), link), restore_scenes: () => this._restoreScenes(target, needs('writeScenes'), link, args),
+            part_types: () => this._partTypes(target, driver, needs('partType'), link, args), track_effects: () => this._trackEffects(needs('trackEffects'), link, args),
             set_part_type: () => this._setPartType(target, driver, link, args) }[op];
         if (!action) throw new SequencerError(`unknown action "${op}"`);
         if (this.busy.has(target)) throw new SequencerError('the instrument is still busy with the previous request');
@@ -251,12 +261,83 @@ export class DeviceSequencers {
     }
 
     // Selects a pattern (track from 1, pattern from 0) at once, outside the queue of run(): it is timed
-    // by the DAW and must not wait for a read or write in progress.
-    selectPattern(target, track, pattern) {
+    // by the DAW and must not wait for a read or write in progress. While the instrument plays its own song only a track that
+    // follows a song of the DAW (`song`) gets one; the scenes lead the others. True when it was sent.
+    selectPattern(target, track, pattern, { song = false } = {}) {
         const driver = this.driver(target);
-        if (!driver) return false;
+        if (!driver || (this.songMode.has(target) && !song)) return false;
         driver.selectNow(this._link(target, driver), track - 1, pattern);
         return true;
+    }
+
+    // Mutes a track (from 1) while the instrument plays it itself; its scenes do that in its own song mode.
+    muteTrack(target, track, on) {
+        const driver = this.driver(target);
+        if (driver?.muteNow && !this.songMode.has(target)) driver.muteNow(this._link(target, driver), track - 1, on);
+    }
+
+    // ---- Scenes: those of the DAW hold clips, those of the instrument (its song, played in their order) patterns ----
+
+    // The scenes of the DAW -> the song of the project chosen on the instrument, which gets exactly these scenes. A clip is
+    // the pattern it was written as. What the DAW has no track for stays as it was.
+    async _sendScenes(target, driver, writeScenes, link) {
+        const { scenes: MAX, tracks: TRACKS, patterns: PATTERNS } = driver.limits;
+        const scenes = this.daw.scenes;
+        if (!scenes.length) throw new SequencerError('there are no scenes yet');
+        if (scenes.length > MAX) throw new SequencerError(`the instrument has room for ${MAX} scenes`);
+        const byChannel = new Map();
+        this.daw.tracks.forEach((track, index) => {
+            if (track.channel > TRACKS) return;
+            if (byChannel.has(track.channel)) throw new SequencerError(`tracks ${byChannel.get(track.channel) + 1} and ${index + 1} both play on channel ${track.channel}`);
+            byChannel.set(track.channel, index);
+        });
+        const unsure = new Set();   // tracks never written to the instrument: clip N is taken for pattern N
+        const now = await driver.readScenes(link);
+        const wanted = scenes.map((scene, i) => {
+            const old = now.scenes[Math.min(i, now.scenes.length - 1)] ?? { patterns: Array(TRACKS).fill(0), muted: Array(TRACKS).fill(0) };
+            const patterns = [...old.patterns], muted = [...old.muted];
+            for (const [channel, index] of byChannel) {
+                const track = this.daw.tracks[index], slot = scene.clips[index] ?? -1;
+                const silent = !(track.clips[slot]?.notes.length > 0);
+                muted[channel - 1] = silent ? 1 : 0;
+                if (silent) continue;
+                const pattern = track.onDevice ? filledClips(track).indexOf(track.clips[slot]) : slot;
+                if (!track.onDevice) unsure.add(index + 1);
+                if (pattern >= (track.onDevice?.length ?? PATTERNS)) throw new SequencerError(`scene ${i + 1}: clip ${slot + 1} of track ${index + 1} is not on the instrument. Export the track first`);
+                patterns[channel - 1] = pattern;
+            }
+            return { steps: scene.steps, patterns, muted, solo: 0, elements: scene.elements };
+        });
+        let backup;
+        const { project } = await writeScenes(link, wanted, { project: now.project, was: now.scenes, keep: content => { backup = this._keep(target, content, 'scenes'); } });
+        return { project: project + 1, scenes: wanted.length, backup, ...(unsure.size ? { notExported: [...unsure] } : {}) };
+    }
+
+    // The song of the instrument -> the scenes of the DAW, instead of those it had. Tracks of other instruments keep the clip
+    // they had in the scene with that number.
+    async _importScenes(target, driver, readScenes, link) {
+        const { project, scenes } = await readScenes(link);
+        if (!scenes.length) throw new SequencerError('the project chosen on the instrument has no scenes');
+        const without = new Set();   // tracks with a pattern in a scene and no clip for it
+        const old = this.daw.scenes;
+        this.daw.setScenes(scenes.map((scene, i) => ({ steps: scene.steps, elements: scene.elements, clips: this.daw.tracks.map((track, index) => {
+            const part = track.channel - 1;
+            if (part >= driver.limits.tracks) return old[i]?.clips[index] ?? -1;
+            if (scene.muted[part] || (scene.solo && scene.solo !== part + 1)) return -1;
+            const clip = track.onDevice ? filledClips(track).slice(0, track.onDevice.length)[scene.patterns[part]] : track.clips[scene.patterns[part]];
+            if (clip?.notes.length > 0) return track.clips.indexOf(clip);
+            without.add(index + 1);
+            return -1;
+        }) })));
+        return { project: project + 1, scenes: scenes.length, ...(without.size ? { withoutClip: [...without] } : {}) };
+    }
+
+    async _restoreScenes(target, writeScenes, link, { backup }) {
+        const name = backup ?? this._copies(target, 'scenes').at(-1);
+        if (!name || !this._copies(target, 'scenes').includes(name)) throw new SequencerError(name ? `there is no copy "${name}" of scenes` : 'there is no copy of scenes to put back');
+        const content = JSON.parse(readFileSync(join(this.folder, folderName(target), 'scenes', `${name}.json`), 'utf8'));
+        const { project, scenes } = await writeScenes(link, content.scenes, { project: content.project, keep: now => { this._keep(target, now, 'scenes'); } });
+        return { restored: name, project: project + 1, scenes: scenes.length };
     }
 
     // { part: { sndp: effect type } } for the tracks (from 1) asked.
@@ -266,8 +347,10 @@ export class DeviceSequencers {
         return { values };
     }
 
-    async _partTypes(partType, link, { parts }) {
+    // Asked when the instrument was connected: whether it is in song mode is learnt with it.
+    async _partTypes(target, driver, partType, link, { parts }) {
         const types = {};
+        if (driver.inSongMode) this._setSongMode(target, await driver.inSongMode(link));
         for (const part of parts) types[part] = await partType(link, part - 1);
         return { types };
     }
@@ -286,16 +369,16 @@ export class DeviceSequencers {
         return { part, value, backup };
     }
 
-    _copies(target) {
-        try { return readdirSync(join(this.folder, folderName(target))).filter(f => f.endsWith('.json')).map(f => f.slice(0, -5)).sort(); }
+    _copies(target, kind = '') {
+        try { return readdirSync(join(this.folder, folderName(target), kind)).filter(f => f.endsWith('.json')).map(f => f.slice(0, -5)).sort(); }
         catch { return []; }
     }
 
-    _keep(target, content) {
-        const dir = join(this.folder, folderName(target)), name = new Date().toISOString().replace(/[:.]/g, '-');
+    _keep(target, content, kind = '') {
+        const dir = join(this.folder, folderName(target), kind), name = new Date().toISOString().replace(/[:.]/g, '-');
         mkdirSync(dir, { recursive: true });
         writeFileSync(join(dir, `${name}.json`), JSON.stringify(content));
-        for (const old of this._copies(target).slice(0, -KEEP_COPIES)) rmSync(join(dir, `${old}.json`), { force: true });
+        for (const old of this._copies(target, kind).slice(0, -KEEP_COPIES)) rmSync(join(dir, `${old}.json`), { force: true });
         return name;
     }
 }

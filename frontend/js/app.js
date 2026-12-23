@@ -7,8 +7,9 @@ import { PianoRoll } from './piano-roll.js?v=61';
 import { AudioListener, sliderToGain } from './audio-listener.js?v=15';
 import { attachMidiKnob } from './midi-knob.js?v=26';
 import { MidiKeyboard } from './midi-keyboard.js?v=58';
-import { SectionOrder } from './section-order.js?v=1';
+import { SectionOrder } from './section-order.js?v=2';
 import { setupBluetooth } from './bluetooth.js?v=4';
+import { setupScenes, SCENE_OPS } from './scenes.js?v=1';
 import { setupMcp } from './mcp.js?v=5';
 
 // Auto-detect WebSocket URL from current page location
@@ -56,6 +57,7 @@ const configEditor = new ConfigEditor({
 // Draggable page sections; the router keeps their order between restarts.
 const bluetooth = setupBluetooth({ send: message => { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message)); } });
 const mcpSection = setupMcp({ send: message => { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message)); }, restarting: reconnectLater });
+const scenes = setupScenes({ trackName: channel => dawUI._channelTrackName(channel), send: message => { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message)); } });
 const sectionOrder = new SectionOrder(document.getElementById('app'), order => send({ type: 'set-ui-layout', order }));
 
 // Global references for other modules
@@ -92,6 +94,7 @@ function connect() {
         // Request devices after connecting
         send({ type: 'get-devices' });
         mcpSection.connected();
+        scenes.connected(true);
         // Request configuration
         send({ type: 'get-config' });
         // Request DAW state (clips, grid) — must be AFTER WS connection
@@ -105,6 +108,7 @@ function connect() {
         midiKeyboard.releaseAll();
         showConnection('offline');
         mcpSection.disconnected();
+        scenes.connected(false);
         log('Disconnected');
         window.app.ws = null;
     };
@@ -140,6 +144,7 @@ function reconnectLater() {
         if (ws) { ws.onopen = ws.onclose = ws.onerror = ws.onmessage = null; ws.close(); }
         midiKeyboard.releaseAll();
         mcpSection.disconnected();
+        scenes.connected(false);
         connect();
     }, 1000);
 }
@@ -368,6 +373,7 @@ function handleMessage(msg) {
     if (msg.type === 'audio-packing' && audioPacking) audioPacking.value = msg.packing;
     if (msg.type === 'daw_state' && msg.payload) showAudioMonitor(msg.payload);
     if (msg.type === 'daw_state') pianoRoll.update(msg.payload);
+    if (msg.type === 'daw_state') scenes.update(msg.payload);
     if (msg.type === 'daw_state' && msg.payload?.deviceControls) deviceManager.updateDeviceControls(msg.payload.deviceControls, msg.payload.deviceControlsRev);
     if (msg.type === 'daw_state' && msg.payload?.deviceNrpns) deviceManager.updateDeviceNrpns(msg.payload.deviceNrpns);
     if (msg.type === 'daw_state' && msg.payload?.devicePresets) deviceManager.updateDevicePresets(msg.payload.devicePresets);
@@ -436,6 +442,7 @@ function handleMessage(msg) {
             // Refresh the clock source dropdown so hot-plugged inputs appear.
             dawUI.refreshClockSourceSelect();
             dawUI.setCalibrationDevices(msg.outputs || []);
+            scenes.devices(dawUI._sequencerDevices || []);
             log(`Devices: ${msg.inputs?.length || 0} input, ${msg.outputs?.length || 0} output`);
             break;
 
@@ -452,6 +459,7 @@ function handleMessage(msg) {
         case 'daw_session_list':
         case 'daw_session_error':
         case 'device-sequencer-result':
+            if (SCENE_OPS.includes(msg.op)) { scenes.result(msg); break; }
             dawUI.handleMessage(msg);
             break;
 

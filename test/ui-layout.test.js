@@ -35,3 +35,22 @@ test('the MIDI audio section is a reorderable section like the others', () => {
     const el = { id: '', classList: { contains: cls => cls === 'audio-details' } };
     assert.equal(sectionKey(el), 'audio');
 });
+
+test('scenes: moved, doubled, given another clip, made of what plays, and known to play', async () => {
+    const { moveScene, doubleScene, setClip, sceneOfNow, isPlaying, lengthText } = await import('../frontend/js/scenes.js');
+    assert.deepEqual(moveScene(['a', 'b', 'c', 'd'], 0, 2), ['b', 'c', 'a', 'd']);
+    assert.deepEqual(moveScene(['a', 'b', 'c', 'd'], 3, 0), ['d', 'a', 'b', 'c']);
+    const scene = { clips: [0, 1, -1], steps: 0, elements: 5 };
+    const [first, second] = doubleScene([scene], 0);
+    assert.deepEqual(first, second);
+    second.clips[0] = 3;
+    assert.equal(first.clips[0], 0);
+    assert.deepEqual(setClip(scene, 1, -1), { ...scene, clips: [0, -1, -1] });
+    const clips = [{ notes: 3 }, { notes: 2 }, { notes: 0 }];
+    const track = (activeSlot, mode = 'off') => ({ activeSlot, clips, song: { mode } });
+    assert.deepEqual(sceneOfNow([track(1), track(-1), track(2)]).clips, [1, -1, -1]);
+    assert.equal(isPlaying(scene, [track(0), track(1), track(-1)]), true);
+    assert.equal(isPlaying(scene, [track(0), track(0), track(-1)]), false);
+    assert.equal(isPlaying(scene, [track(0), track(0, 'play'), track(-1)]), true, 'a track with its own song does not count');
+    assert.deepEqual([0, 16, 32, 20].map(lengthText), ['Auto', '1 bar', '2 bars', '20 steps']);
+});

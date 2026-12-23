@@ -61,6 +61,8 @@ export function songSteps(steps, clips) {
     const kept = steps.filter(step => step === SONG_REST || (Number.isInteger(step) && clips[step]?.notes.length > 0)).slice(0, MAX_SONG_STEPS);
     return kept.some(step => step !== SONG_REST) ? kept : [];
 }
+// A scene: a fixed combination of clips, one for each track (or NO_CLIP: the track is silent in it), started together.
+export const MAX_SCENES = 16, NO_CLIP = -1;
 // A clip may have its own length in 16th steps instead of whole bars (an instrument's pattern holds 1-128).
 export const MAX_CLIP_STEPS = 128;
 const hasSteps = clip => Number.isInteger(clip.steps);
@@ -95,6 +97,11 @@ class DAWEngine {
         for (let c = 1; c <= trackCount; c++) {
             this.tracks.push(this._makeTrack(c));
         }
+
+        // [{ clips: [slot or NO_CLIP for each track], steps (how long it lasts in the song of an instrument, 0: automatic), elements (kept for the instrument) }]
+        this.scenes = [];
+        // Song of the scenes: they play one after another, round and round. pos: the scene that plays (or is chosen for Play).
+        this.sceneSong = { on: false, pos: 0 };
 
         // currently playing state per track: trackIdx -> slotIdx | -1 stopped
         this.clipState = new Array(this.tracks.length).fill(-1);
@@ -598,7 +605,7 @@ class DAWEngine {
     followDeviceTracks() {
         const started = [];
         this.tracks.forEach((track, trackIdx) => {
-            if (!track.onDevice || this.clipState[trackIdx] >= 0 || this.recording?.track === trackIdx) return;
+            if (!track.onDevice || track.sceneSilent || this.clipState[trackIdx] >= 0 || this.recording?.track === trackIdx) return;
             const slot = track.clips.findIndex(clip => clip.notes.length > 0);
             if (slot < 0) return;
             this.clipState[trackIdx] = slot;
@@ -701,6 +708,24 @@ class DAWEngine {
         else if (song.pos >= song.steps.length) song.pos = 0;
     }
 
+    // The scenes as a whole; what does not fit the session is left silent.
+    setScenes(scenes) {
+        const whole = (n, max) => (Number.isInteger(n) && n >= 0 && n <= max ? n : 0);
+        this.scenes = (Array.isArray(scenes) ? scenes : []).filter(scene => Array.isArray(scene?.clips)).slice(0, MAX_SCENES)
+            .map(scene => ({ clips: this._sceneClips(scene.clips), steps: whole(scene.steps, MAX_CLIP_STEPS), elements: whole(scene.elements, 127) }));
+    }
+
+    // How long a scene lasts: its own length, else its longest clip (a bar without any).
+    sceneBeats(scene) {
+        if (scene.steps) return scene.steps / 4;
+        const lengths = scene.clips.map((slot, i) => this.tracks[i]?.clips[slot]).filter(clip => clip?.notes.length > 0).map(clip => Number(clip.length) || 0);
+        return Math.max(...lengths, 0) || Math.max(1, this._metronomeBeatsPerMeasure);
+    }
+
+    _sceneClips(clips) {
+        return this.tracks.map((track, i) => (Number.isInteger(clips[i]) && clips[i] >= 0 && clips[i] < track.clips.length ? clips[i] : NO_CLIP));
+    }
+
     // Clear playing state for clips that no longer exist.
     _resetStaleClipState() {
         for (const track of this.tracks) this._pruneSong(track);
@@ -736,6 +761,7 @@ class DAWEngine {
         else if (this.clipState[trackIdx] > slot) this.clipState[trackIdx] -= 1;
         track.clips.splice(slot, 1);
         this._songClipRemoved(track, slot);
+        for (const { clips } of this.scenes) clips[trackIdx] = clips[trackIdx] === slot ? NO_CLIP : clips[trackIdx] - (clips[trackIdx] > slot);
         return slot;
     }
 
@@ -766,6 +792,7 @@ class DAWEngine {
         }
         this.tracks.splice(trackIdx, 1);
         this.clipState.splice(trackIdx, 1);
+        for (const { clips } of this.scenes) clips.splice(trackIdx, 1);
         return true;
     }
 
@@ -1476,6 +1503,8 @@ class DAWEngine {
             song: { steps: [...t.song.steps], mode: t.song.mode, pos: t.song.pos },
         }));
         return {
+            scenes: this.scenes.map(scene => ({ ...scene, clips: this._sceneClips(scene.clips) })),
+            sceneSong: { ...this.sceneSong },
             tempo: this.tempo,
             recordMode: this.recordMode,
             // Top-level transport state (per-track `playing` is clip playback).
@@ -1523,6 +1552,7 @@ class DAWEngine {
                 accentNote: this._metronomeAccentNote,
                 beatsPerMeasure: this._metronomeBeatsPerMeasure,
             },
+            ...(this.scenes.length ? { scenes: this.scenes.map(scene => ({ ...scene, clips: this._sceneClips(scene.clips) })) } : {}),
             tracks: this.tracks.map((t) => ({
                 channel: t.channel,
                 channelAssigned: t.channelAssigned,
@@ -1594,6 +1624,7 @@ class DAWEngine {
             track.soloed = !!td.soloed;
             track.onDevice = Array.isArray(td.onDevice) && td.onDevice.length ? td.onDevice.filter(Number.isInteger) : null;
             track.onDeviceName = track.onDevice && typeof td.onDeviceName === 'string' ? td.onDeviceName : null;
+            track.sceneSilent = false;
             track.song = { steps: [], mode: 'off', pos: 0 };
             // The saved track defines its own clip count.
             track.clips = this._makeClips(Math.max(1, Math.min(MAX_SLOTS_PER_TRACK, td.clips.length)));
@@ -1630,6 +1661,8 @@ class DAWEngine {
                 track.channel = firstNote.channel;
             }
         });
+        this.setScenes(data.scenes);
+        this.sceneSong = { on: false, pos: 0 };
 
         // Loading does not enable transport: all pads are "recorded" but not "playing".
         this.clipState.fill(-1);

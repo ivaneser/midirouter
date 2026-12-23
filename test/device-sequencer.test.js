@@ -435,3 +435,84 @@ test('import_project keeps the DAW tempo on request, and changes nothing when th
     await assert.rejects(run('import_project'), /no room for 1 more/);
     assert.equal(daw.tracks[0].clips[0].notes.length, 1);
 });
+
+test('the scenes of the DAW go to the instrument as patterns and come back as clips; the selected patterns stay', async t => {
+    const { synth, daw, run } = setup(t);
+    synth.mem.set('48 88 15', [2]);   // track 9 plays pattern 3
+    synth.scenes[1][25] = 5;
+    const original = structuredClone(synth.scenes);
+    await assert.rejects(run('send_scenes'), /no scenes yet/);
+    // Track 1 of the DAW is track 3 of the instrument, with an empty clip in between; track 2 another instrument.
+    daw._setTrackCount(3);
+    daw.setClipNotes(0, 0, [note(60, 0)], 3);
+    while (daw.tracks[0].clips.length < 3) daw.addClip(0);
+    daw.setClipNotes(0, 2, [note(60, 1)], 3);
+    daw.setClipNotes(1, 0, [note(60, 0)], 14);
+    daw.setClipNotes(2, 1, [note(60, 0)], 8);
+    daw.setOnDevice(0, [1, 2]);
+    daw.setScenes([{ clips: [2, 0, 1], steps: 48, elements: 3 }, { clips: [-1, -1, 0] }, { clips: [0, 0, -1] }, { clips: [0, -1, 1] }]);
+    const sent = await run('send_scenes');
+    assert.deepEqual([sent.scenes, sent.project, sent.notExported], [4, 1, [3]]);
+    const pattern = scene => [synth.scenes[scene][2 + 2], synth.scenes[scene][14 + 2], synth.scenes[scene][2 + 7], synth.scenes[scene][14 + 7]];
+    assert.deepEqual(pattern(0), [1, 0, 1, 0], 'the third clip is the second with notes: pattern 2');
+    assert.deepEqual([pattern(1)[1], pattern(1)[3]], [1, 1], 'no clip, or an empty one: muted');
+    assert.deepEqual([synth.scenes[0][1], synth.scenes[0][25], synth.scenes[1][2]], [48, 3, 1], 'length and elements; a track the DAW does not have keeps its pattern');
+    assert.equal(synth.selected(8), 2);
+    assert.equal(synth.scene, 0);
+    const before = structuredClone(daw.scenes);
+    const read = await run('import_scenes');
+    assert.equal(read.scenes, 4);
+    assert.deepEqual(daw.scenes.map(s => s.clips), [[2, 0, 1], [-1, -1, -1], [0, 0, -1], [0, -1, 1]]);
+    assert.deepEqual(daw.scenes[0], before[0]);
+    // A clip added after the export is no pattern yet.
+    daw.addClip(0);
+    daw.setClipNotes(0, 3, [note(60, 2)], 3);
+    daw.setScenes([{ clips: [3, -1, -1] }]);
+    const writes = synth.writes;
+    await assert.rejects(run('send_scenes'), /clip 4 of track 1 is not on the instrument/);
+    assert.equal(synth.writes, writes, 'nothing was written');
+    await run('restore_scenes', { backup: sent.backup });
+    assert.deepEqual(synth.scenes, original);
+    await assert.rejects(run('restore', {}), /no copy/, 'copies of scenes are not copies of patterns');
+    await run('import_scenes');
+    assert.deepEqual(daw.scenes.map(s => s.clips[0]), [0, 2, -1], 'pattern 3 has no clip here');
+});
+
+test('scenes that read back differently are put back; song mode and a running sequencer are left alone', async t => {
+    const { synth, daw, run, sequencers } = setup(t);
+    const original = structuredClone(synth.scenes);
+    daw.setClipNotes(0, 0, [note(60, 0)], 1);
+    daw.setClipNotes(0, 1, [note(60, 0)], 1);
+    while (daw.tracks[0].clips.length < 3) daw.addClip(0);
+    daw.setClipNotes(0, 2, [note(60, 0)], 1);
+    daw.setScenes([{ clips: [1] }, { clips: [1] }, { clips: [2] }]);
+    synth.corruptScenes = true;
+    await assert.rejects(run('send_scenes'), /read back differently.*were put back/);
+    assert.deepEqual(synth.scenes, original);
+    synth.corruptScenes = false;
+    // In its song mode the instrument chooses the patterns, except on tracks with a song of the DAW.
+    const mode = on => sequencers.receive(PORT, [0xf0, 0x43, 0x10, 0x7f, 0x1c, 0x0c, 1, 0x10, 0x17, on ? 2 : 0, 0xf7]);
+    const scene = () => sequencers.receive(PORT, [0xf0, 0x43, 0x10, 0x7f, 0x1c, 0x0c, 0x71, 0x10, 4, 1, 0xf7]);
+    let begun = 0, left = 0;
+    sequencers.onScene = () => { begun++; };
+    sequencers.onSongModeLeft = () => { left++; };
+    mode(true);
+    assert.equal(begun, 1);
+    scene();
+    assert.equal(begun, 2);
+    assert.equal(sequencers.selectPattern(PORT, 1, 2), false);
+    assert.equal(sequencers.selectPattern(PORT, 1, 2, { song: true }), true);
+    assert.equal(synth.selected(0), 2);
+    mode(false);
+    scene();
+    assert.deepEqual([begun, left], [2, 1], 'outside song mode a scene chooses nothing');
+    assert.equal(sequencers.selectPattern(PORT, 1, 2), true);
+    synth.mem.set('1 16 23', [2]);
+    await run('part_types', { parts: [8] });   // asked when it is connected
+    assert.equal(sequencers.selectPattern(PORT, 1, 1), false);
+    await assert.rejects(run('send_scenes'), /song mode/);
+    synth.mem.set('1 16 23', [0]);
+    synth.mem.set('1 16 32', [1]);
+    await assert.rejects(run('send_scenes'), /running/);
+    assert.deepEqual(synth.scenes, original);
+});

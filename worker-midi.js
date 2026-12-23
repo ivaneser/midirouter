@@ -45,6 +45,7 @@ const MIDI_DEBUG = process.env.MIDI_DEBUG === '1';
 // and the audio metronome, so the worker can run in tests without devices.
 // Pause between the sounds of a restored session so a busy synth does not drop one.
 const PRESET_RESTORE_GAP_MS = 300;
+const SCENE_LEAD_MS = 700;    // the next scene of the scenes' song is queued this long before the one that plays ends
 const PATTERN_LEAD_MS = 20;   // an instrument's pattern change goes this long before the clip switch (_queueDevicePattern)
 // A patch dump of ~1000 CCs takes about 2.5 s; it is complete once the synth has been quiet this long.
 const NRPN_READ_QUIET_MS = 400;
@@ -751,6 +752,9 @@ class MIDIRouterWorker {
         this._stopTrackPlayback(trackIdx);
         const clip = this.daw.tracks[trackIdx].clips[slot];
         if (!clip || clip.notes.length === 0) return;
+        this._selectSongPattern(trackIdx, slot);
+        this.daw.tracks[trackIdx].sceneSilent = false;
+        this._muteOnDevice(this.daw.tracks[trackIdx], trackIdx, false);
 
         // The song's next clip was scheduled a little before the boundary: it only has to be taken over now.
         const ready = this._preparedNext?.get(trackIdx);
@@ -986,6 +990,7 @@ class MIDIRouterWorker {
             playback.msPerBeat = msPerBeat;
             this._scheduleClipNotes(playback, clip, trackIdx, now);
         }
+        this._retempoScenes(now);
     }
 
     // Overdub: the existing layers keep looping while the new take is recorded.
@@ -1176,14 +1181,198 @@ class MIDIRouterWorker {
         song.mode = 'off';
         const playback = this._trackPlayTimers.get(trackIdx);
         if (playback?.rest) { this._stopTrackPlayback(trackIdx); return; }   // a pause has nothing to go on with
-        if (playback?.nextClip?.song) {
-            delete playback.nextClip;
-            clearTimeout(playback.prepareTimer);
-            this._dropPrepared(playback.prepared);
-            playback.prepared = null;
-            clearTimeout(playback.stopTimer);
-            delete playback.stopTimer; delete playback.stopAtMs; delete playback.stopAtTick;
+        if (playback?.nextClip?.song) this._unqueueClip(playback);
+    }
+
+    // The clip that plays goes on: whatever was to follow it, or its stop, is off.
+    _unqueueClip(playback) {
+        delete playback.nextClip;
+        clearTimeout(playback.prepareTimer);
+        clearTimeout(playback.patternTimer);
+        this._dropPrepared(playback.prepared);
+        playback.prepared = null;
+        clearTimeout(playback.stopTimer);
+        delete playback.stopTimer; delete playback.stopAtMs; delete playback.stopAtTick;
+    }
+
+    // ---- Scenes: every track changes to its clip of the scene at the same moment ----
+
+    // Tracks that play a song of their own, or are being recorded, are left alone. While something plays, the moment is the
+    // end of the longest clip that is to change (shorter ones end there too), else the next bar; `end` (as _clipEnd): the
+    // moment the scene before it ends, in the song of the scenes.
+    _launchScene(index, end = null) {
+        const scene = this.daw.scenes[index];
+        if (!scene || this.daw._countInRunning) return;
+        if (!this.daw.playing && !this._externalClockActive) { this._chooseScene(index); this._broadcastState(); return; }
+        const now = performance.now(), changes = [], fixed = end != null;
+        this._eachSceneTrack(scene, (track, trackIdx, slot) => {
+            const playback = this._trackPlayTimers.get(trackIdx);
+            this._cancelPendingStart(trackIdx);
+            if (playback) this._unqueueClip(playback);
+            track.sceneSilent = slot < 0;
+            // The same clip goes on, unless its pass is cut by the end of the scene: then it begins anew with the scene.
+            if (!playback || this.daw.clipState[trackIdx] !== slot || (fixed && !this._endsAt(playback, end))) changes.push({ track, trackIdx, slot, playback });
+        });
+        const playing = changes.filter(change => change.playback);
+        if (!fixed && playing.length) end = Math.max(...playing.map(({ playback }) => this._clipEnd(playback, now)));
+        const ticks = this._externalClockActive ? this._externalMidiClock.tickCount : null, msPerTick = this.daw._secondsPerBeat() * 1000 / 24;
+        // The moment as a time; and on the beat grid, as _startTrackPlayback wants it.
+        const grid = this.daw._pressTime(now);
+        const at = end == null ? this.daw._gridToWall(grid + this.daw.msUntilNextBar(grid)) : ticks != null ? now + Math.max(0, end - ticks) * msPerTick : end;
+        const startAt = this.daw._pressTime(at);
+        for (const { trackIdx, slot, playback } of changes) {
+            if (playback) {
+                if (slot >= 0) playback.nextClip = { slot };
+                this._queueClipStop(trackIdx, now, end);
+            } else {
+                this.daw.clipState[trackIdx] = slot;
+                if (slot >= 0) this._schedulePendingStart(trackIdx, slot, startAt, startAt - now);
+            }
         }
+        clearTimeout(this._sceneTimer);
+        this._sceneTimer = setTimeout(() => {
+            for (const { track, trackIdx, slot, playback } of changes) {
+                if (slot >= 0 && !playback) this._selectDevicePattern(trackIdx, this._devicePattern(trackIdx, slot));
+                this._muteOnDevice(track, trackIdx, track.sceneSilent);
+            }
+            this.daw.sceneSong.pos = index;
+            this._broadcastStateLater();
+        }, Math.max(0, at - Math.max(0, this.audioOffsetMs || 0) - PATTERN_LEAD_MS - now));
+        this._runScene(index, ticks != null ? (end ?? ticks + Math.round((at - now) / msPerTick)) : at);
+        this._refreshPadLeds();
+        this._broadcastState();
+    }
+
+    // The tracks a scene leads, each with its clip (-1: none).
+    _eachSceneTrack(scene, act) {
+        this.daw.tracks.forEach((track, trackIdx) => {
+            if (track.song.mode === 'play' || this.daw.recording?.track === trackIdx) return;
+            const slot = scene.clips[trackIdx] ?? -1;
+            act(track, trackIdx, track.clips[slot]?.notes.length > 0 ? slot : -1);
+        });
+    }
+
+    // With the transport stopped the clips of a scene are queued for Play.
+    _chooseScene(index) {
+        this._endScene();
+        this._eachSceneTrack(this.daw.scenes[index], (track, trackIdx, slot) => {
+            this._stopTrackPlayback(trackIdx);
+            track.sceneSilent = slot < 0;
+            this.daw.clipState[trackIdx] = slot;
+        });
+        this.daw.sceneSong.pos = index;
+        this._refreshPadLeds();
+    }
+
+    _endsAt(playback, end) {
+        const [origin, length, near] = playback.externalClock ? [playback.startTick + Math.round((this.audioOffsetMs || 0) / this.daw._secondsPerBeatMs() * 24), playback.loopTicks, 1]
+            : [playback.originMs + (playback.audioOffsetMs || 0), playback.loopBeats * playback.msPerBeat, 8];
+        const over = (((end - origin) % length) + length) % length;
+        return Math.min(over, length - over) <= near;
+    }
+
+    // ---- The song of the scenes: one after another, round and round, each as long as sceneBeats() says ----
+
+    // Scene `index` begins at `start` (a time, or a tick of the external clock). With the song on, the next one is queued a
+    // little before this one ends (SCENE_LEAD_MS: time to prepare its notes), but not before this one has begun.
+    _runScene(index, start) {
+        clearTimeout(this._sceneRun?.timer);
+        const before = this._sceneRun;
+        const run = this._sceneRun = { index, start, before: before && { ...before, before: null }, beats: this.daw.sceneBeats(this.daw.scenes[index]), ticks: this._externalClockActive, msPerBeat: this.daw._secondsPerBeat() * 1000 };
+        if (!this.daw.sceneSong.on || run.ticks) return;   // with an external clock its ticks count (_tickSceneSong)
+        const end = start + run.beats * run.msPerBeat;
+        run.timer = setTimeout(() => this._nextScene(run, end), Math.max(start + 20, end - SCENE_LEAD_MS) - performance.now());
+    }
+
+    _nextScene(run, end) {
+        if (this._sceneRun !== run || !this.daw.sceneSong.on || !this.daw.scenes.length) return;
+        this._launchScene((run.index + 1) % this.daw.scenes.length, end);
+    }
+
+    _tickSceneSong(tick) {
+        const run = this._sceneRun;
+        if (!run?.ticks || !this.daw.sceneSong.on || tick <= run.start) return;
+        const end = run.start + Math.max(1, Math.round(run.beats * 24));
+        if (tick >= end - 12) this._nextScene(run, end);
+    }
+
+    // The Song button of the scenes. On: goes on from the scene that plays, else begins with the first one. Off: the scene
+    // that plays goes on until another one (or a clip) is started by hand.
+    _setSceneSong(on) {
+        const song = this.daw.sceneSong;
+        if (on === song.on || (on && !this.daw.scenes.length)) return;
+        song.on = on;
+        clearTimeout(this._sceneRun?.timer);
+        if (!on) this._dropNextScene();
+        if (on && !this.daw.playing && !this._externalClockActive) { if (!this.daw.paused) this._chooseScene(0); }
+        else if (on) {
+            const run = this._sceneRun, scene = this.daw.scenes[run?.index];
+            let plays = Boolean(scene) && run.ticks === this._externalClockActive;
+            if (plays) this._eachSceneTrack(scene, (track, trackIdx, slot) => { if (Math.max(-1, this.daw.clipState[trackIdx]) !== slot) plays = false; });
+            if (plays) {
+                // It has gone round since: its present round is the one that counts.
+                const now = run.ticks ? this._externalMidiClock.tickCount : performance.now(), length = run.beats * (run.ticks ? 24 : run.msPerBeat);
+                this._runScene(run.index, run.start + Math.max(0, Math.floor((now + (run.ticks ? 1 : 50) - run.start) / length)) * length);
+            } else this._launchScene(0);
+        }
+        this._broadcastState();
+    }
+
+    // The song is switched off while its next scene is queued already: it does not begin, the scene that plays goes on.
+    _dropNextScene() {
+        const run = this._sceneRun, scene = this.daw.scenes[run?.before?.index];
+        if (!scene || !(run.start > (run.ticks ? this._externalMidiClock.tickCount : performance.now() + PATTERN_LEAD_MS))) return;
+        clearTimeout(this._sceneTimer);
+        this._eachSceneTrack(scene, (track, trackIdx, slot) => {
+            const playback = this._trackPlayTimers.get(trackIdx);
+            if (playback) this._unqueueClip(playback);
+            else if (this._pendingClipStarts?.has(trackIdx)) { this._cancelPendingStart(trackIdx); this.daw.clipState[trackIdx] = -1; }
+            track.sceneSilent = slot < 0;
+        });
+        this._sceneRun = run.before;
+    }
+
+    // The tempo changed: what is left of the scene takes as many beats as before.
+    _retempoScenes(now) {
+        const run = this._sceneRun, msPerBeat = this.daw._secondsPerBeat() * 1000;
+        if (!run || run.ticks || Math.abs(run.msPerBeat - msPerBeat) < 1e-6) return;
+        const start = now + (run.start - now) / run.msPerBeat * msPerBeat;
+        if (start > now && this.daw.sceneSong.on) this._launchScene(run.index, start);   // queued already
+        else this._runScene(run.index, start);
+    }
+
+    _pauseScenes(now) {
+        const run = this._sceneRun;
+        if (!run || run.ticks) return;
+        clearTimeout(run.timer);
+        clearTimeout(this._sceneTimer);
+        run.beat = (now - run.start) / run.msPerBeat;
+        if (run.beat < 0) for (const trackIdx of this._pendingClipStarts?.keys() ?? []) this.daw.clipState[trackIdx] = -1;   // had not begun yet
+    }
+
+    _resumeScenes() {
+        const run = this._sceneRun;
+        if (run?.beat === undefined) return;
+        const start = performance.now() - run.beat * this.daw._secondsPerBeat() * 1000;
+        if (run.beat < 0) this._launchScene(run.index, start);
+        else this._runScene(run.index, start);
+    }
+
+    // A track the instrument plays itself is silenced there: the router sends none of its notes that could stop.
+    _muteOnDevice(track, trackIdx, on) {
+        if (on ? !track.onDevice || track.mutedOnDevice || !this._instrumentPlays(trackIdx) : !track.mutedOnDevice) return;
+        const target = on ? this._sequencerHub().instrument([...this.outputs.keys()], track.onDeviceName) : [...this.outputs.keys()].find(port => port === track.mutedOnDevice.target);
+        const channel = on ? track.channel : track.mutedOnDevice.channel;
+        track.mutedOnDevice = on && target ? { target, channel } : null;
+        try { if (target) this._sequencerHub().muteTrack(target, channel, on); } catch (error) { console.error('[SEQUENCER] mute failed:', error.message); }
+    }
+
+    // What a scene silenced on an instrument sounds again (Stop, another session).
+    _endScene() {
+        clearTimeout(this._sceneTimer);
+        clearTimeout(this._sceneRun?.timer);
+        this._sceneRun = null;
+        this.daw.tracks.forEach((track, trackIdx) => { track.sceneSilent = false; this._muteOnDevice(track, trackIdx, false); });
     }
 
     // The track plays its order from the first step: when that clip already plays the order follows from it,
@@ -1209,6 +1398,7 @@ class MIDIRouterWorker {
             return;
         }
         if (playback && this.daw.clipState[trackIdx] === first) {
+            this._selectSongPattern(trackIdx, first);
             this._queueSongStep(trackIdx, playback);
         } else {
             this._triggerPad(trackIdx, first, performance.now(), { fromSong: true });
@@ -1273,18 +1463,25 @@ class MIDIRouterWorker {
         this._broadcastState();
     }
 
-    _queueClipStop(trackIdx, now) {
+    // Where the pass that plays at `now` ends: a time, or a tick of the external clock.
+    _clipEnd(playback, now) {
+        if (playback.externalClock) {
+            const offset = Math.round((this.audioOffsetMs || 0) / this.daw._secondsPerBeatMs() * 24);
+            const origin = playback.startTick + offset;
+            return origin + Math.max(1, Math.floor((this._externalMidiClock.tickCount - origin) / playback.loopTicks) + 1) * playback.loopTicks;
+        }
+        const origin = playback.originMs + (playback.audioOffsetMs || 0), length = playback.loopBeats * playback.msPerBeat;
+        return origin + Math.max(1, Math.floor((now - origin) / length) + 1) * length;
+    }
+
+    // `end` (as _clipEnd): another moment than the end of its own pass.
+    _queueClipStop(trackIdx, now, end = null) {
         const playback = this._trackPlayTimers.get(trackIdx);
         if (!playback || playback.stopAtMs != null || playback.stopAtTick != null) return;
         if (playback.externalClock) {
-            const tick = this._externalMidiClock.tickCount;
-            const offset = Math.round((this.audioOffsetMs || 0) / this.daw._secondsPerBeatMs() * 24);
-            const origin = playback.startTick + offset;
-            playback.stopAtTick = origin + Math.max(1, Math.floor((tick - origin) / playback.loopTicks) + 1) * playback.loopTicks;
+            playback.stopAtTick = end ?? this._clipEnd(playback, now);
         } else {
-            const origin = playback.originMs + (playback.audioOffsetMs || 0);
-            const length = playback.loopBeats * playback.msPerBeat;
-            playback.stopAtMs = origin + Math.max(1, Math.floor((now - origin) / length) + 1) * length;
+            playback.stopAtMs = end ?? this._clipEnd(playback, now);
             // 2 ms early when a clip follows: the old notes are released before the new ones sound.
             playback.stopTimer = setTimeout(() => this._finishClipStop(trackIdx, playback), Math.max(0, playback.stopAtMs - performance.now() - (playback.nextClip ? 2 : 0)));
             if (playback.nextClip) playback.prepareTimer = setTimeout(() => this._prepareNext(trackIdx, playback), Math.max(0, playback.stopAtMs - performance.now() - 600));
@@ -1308,9 +1505,41 @@ class MIDIRouterWorker {
         const target = this._sequencerHub().instrument([...this.outputs.keys()], track?.onDeviceName);
         if (!target || pattern == null || !track) return;
         try {
-            this._sequencerHub().selectPattern(target, track.channel, pattern);
-            console.log(`[SEQUENCER] ${target}: track ${track.channel} -> pattern ${pattern + 1}`);
+            const sent = this._sequencerHub().selectPattern(target, track.channel, pattern, { song: track.song?.mode === 'play' });
+            this._deviceSelected ??= new Map();   // track -> the pattern the router chose last, null when a scene of the instrument did
+            this._deviceSelected.set(trackIdx, sent ? pattern : null);
+            if (sent) console.log(`[SEQUENCER] ${target}: track ${track.channel} -> pattern ${pattern + 1}`);
         } catch (error) { console.error('[SEQUENCER] pattern select failed:', error.message); }
+    }
+
+    // The clip of a song begins: the instrument has its pattern already, unless nothing led up to this clip (the song was
+    // just switched on, or the passes are counted by an external clock).
+    _selectSongPattern(trackIdx, slot) {
+        const track = this.daw.tracks[trackIdx];
+        if (!track?.onDevice || track.song?.mode !== 'play') return;
+        const pattern = this._devicePattern(trackIdx, slot);
+        if (pattern != null && this._deviceSelected?.get(trackIdx) !== pattern) this._selectDevicePattern(trackIdx, pattern);
+    }
+
+    // The instrument plays its own song and began a scene, which chose the pattern of every track: the tracks with a song
+    // of the DAW get theirs back.
+    _sceneChanged(target) {
+        this.daw.tracks.forEach((track, trackIdx) => {
+            if (!track.onDevice || this._sequencerHub().instrument([...this.outputs.keys()], track.onDeviceName) !== target) return;
+            const pattern = this._deviceSelected?.get(trackIdx);
+            this._deviceSelected?.set(trackIdx, null);
+            if (this.daw.playing && track.song?.mode === 'play' && pattern != null) this._selectDevicePattern(trackIdx, pattern);
+        });
+    }
+
+    // The instrument left its song mode: every track it has follows the DAW again, from the clip that plays now.
+    _songModeLeft(target) {
+        if (!this.daw.playing) return;   // Play chooses the patterns
+        this.daw.tracks.forEach((track, trackIdx) => {
+            const slot = this.daw.clipState[trackIdx];
+            if (!track.onDevice || !(slot >= 0) || this._sequencerHub().instrument([...this.outputs.keys()], track.onDeviceName) !== target) return;
+            this._selectDevicePattern(trackIdx, this._devicePattern(trackIdx, slot));
+        });
     }
 
     // A clip switch on such a track happens at the end of the clip that plays (_queueClipStop): the instrument changes its
@@ -1331,6 +1560,7 @@ class MIDIRouterWorker {
         this.daw.tracks.forEach((track, trackIdx) => {
             const slot = this.daw.clipState[trackIdx];
             if (track.onDevice && slot >= 0) this._selectDevicePattern(trackIdx, this._devicePattern(trackIdx, slot));
+            if (track.sceneSilent) this._muteOnDevice(track, trackIdx, true);
         });
     }
 
@@ -1368,6 +1598,7 @@ class MIDIRouterWorker {
     }
 
     _tickExternalClipPlayback(tick) {
+        this._tickSceneSong(tick);
         for (const [trackIdx, playback] of this._trackPlayTimers) {
             if (!playback.externalClock) continue;
             if (playback.stopAtTick != null && tick >= playback.stopAtTick) {
@@ -1992,6 +2223,7 @@ class MIDIRouterWorker {
             saved.push({ trackIdx, slot: playback.slot, beat: at, progress: at / playback.loopBeats, nextClip: playback.nextClip && !playback.nextClip.song ? playback.nextClip : null });
         }
         this._pausedClips = saved;
+        this._pauseScenes(now);
         this._stopAllClipPlayback();
         daw.pauseTransport();
         this._transportPlaying = false;
@@ -2914,6 +3146,8 @@ class MIDIRouterWorker {
                 if (this._externalClockActive) this._externalTransportState = true;
                 if (resuming) this._resumeClips();
                 if (starting) this._startQueuedClips();
+                if (resuming) this._resumeScenes();
+                else if (starting && daw.sceneSong.on && daw.scenes[daw.sceneSong.pos]) this._runScene(daw.sceneSong.pos, this._externalClockActive ? this._externalMidiClock.tickCount : performance.now());
                 this._syncPadClock();
                 this._broadcastState();
                 break;
@@ -2959,12 +3193,14 @@ class MIDIRouterWorker {
                 this.sendPanicNoteOff();
                 if (daw.recording) daw._stopRecording(daw._beatAt(performance.now()));
                 this._stopAllClipPlayback();
+                this._endScene();
                 daw.clipState.fill(-1);
                 // A song that was playing waits for Play again, from its first step.
                 daw.tracks.forEach((track, trackIdx) => {
                     if (track.song.mode === 'play' && track.song.steps.length) { daw.clipState[trackIdx] = track.song.steps[0]; track.song.pos = 0; }
                     else if (track.song.mode === 'play') track.song.mode = 'off';
                 });
+                if (daw.sceneSong.on) this._chooseScene(0);   // and so does the song of the scenes
                 this._refreshPadLeds();
                 this._syncPadClock();
                 this._broadcastState();
@@ -3019,6 +3255,18 @@ class MIDIRouterWorker {
             case 'daw_add_track':
                 daw.addTrack();
                 this._broadcastState();
+                break;
+            case 'daw_scenes':
+                daw.setScenes(msg.scenes);
+                if (!daw.scenes.length) this._setSceneSong(false);
+                if (daw.sceneSong.pos >= daw.scenes.length) daw.sceneSong.pos = 0;
+                this._broadcastState();
+                break;
+            case 'daw_scene_song':
+                this._setSceneSong(msg.on === true);
+                break;
+            case 'daw_launch_scene':
+                this._launchScene(msg.scene);
                 break;
             case 'daw_set_song':
                 if (Number.isInteger(msg.trackIdx) && Array.isArray(msg.steps)) this._setSong(msg.trackIdx, msg.steps, msg.play === true);
@@ -3543,6 +3791,8 @@ class MIDIRouterWorker {
                 output.sendMessage(Buffer.from(bytes));
             },
             onPartType: (target, part, value) => parentPort?.postMessage({ type: 'device_part_type', target, part, value }),
+            onScene: target => this._sceneChanged(target),
+            onSongModeLeft: target => this._songModeLeft(target),
             onSound: (target, part) => parentPort?.postMessage({ type: 'device_part_sound', target, part }),
             // An imported track's sound: remembered as the preset of its channel, with its name, as a choice in the list is.
             onPreset: (target, channel, preset) => {
@@ -3768,6 +4018,7 @@ class MIDIRouterWorker {
                 clearTimeout(this._recordingStopTimer);
                 this._recordingStopTimer = null;
             }
+            this._endScene();
             this.daw.loadData(data);
             if (data.deviceParts && typeof data.deviceParts === 'object') parentPort?.postMessage({ type: 'session-device-parts', parts: data.deviceParts });
             const wait = this._restoreDevicePrograms(data.devicePresets);

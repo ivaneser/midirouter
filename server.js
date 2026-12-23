@@ -990,7 +990,7 @@ function startServer() {
                     // ---- Clock master selection (MIDI Clock source) ----
                     case 'device-sequencer':
                         // From a button of the page: only the page that asked gets the answer.
-                        if (['send_tracks', 'replace_project', 'import_tracks', 'import_project', 'restore', 'enable_replies'].includes(message.op)) {
+                        if (['send_tracks', 'replace_project', 'import_tracks', 'import_project', 'restore', 'enable_replies', 'send_scenes', 'import_scenes', 'restore_scenes'].includes(message.op)) {
                             router.sequencer(message.target, message.op, message.args)
                                 .then(result => ws.send(JSON.stringify({ type: 'device-sequencer-result', op: message.op, target: message.target, args: message.args, ...result })))
                                 .catch(error => console.error('[SEQUENCER]', error.message));
@@ -1254,6 +1254,18 @@ function startServer() {
 
                     case 'daw-song':
                         router.worker.postMessage({ type: 'daw_song', trackIdx: message.trackIdx, action: ['clear', 'pause'].includes(message.action) ? message.action : 'toggle' });
+                        break;
+
+                    case 'daw-scenes':
+                        if (Array.isArray(message.scenes)) router.worker.postMessage({ type: 'daw_scenes', scenes: message.scenes });
+                        break;
+
+                    case 'daw-scene-song':
+                        router.worker.postMessage({ type: 'daw_scene_song', on: message.on === true });
+                        break;
+
+                    case 'daw-launch-scene':
+                        if (Number.isInteger(message.scene)) router.worker.postMessage({ type: 'daw_launch_scene', scene: message.scene });
                         break;
 
                     case 'daw-remove-track':

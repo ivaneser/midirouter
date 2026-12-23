@@ -125,10 +125,13 @@ export class SequencerLink {
 
 const AT = {
     replies: [0, 0, 0x10], sync: [0, 0, 0x2a], playing: [1, 0x10, 0x20], recording: [1, 0x10, 0x21], sampling: [1, 0x10, 0x22],
-    project: [1, 0x10, 0x15], tempo: [0x30, 0x40, 0x76], allPatterns: [0x30, 0x40, 0x79],
+    mode: [1, 0x10, 0x17], project: [1, 0x10, 0x15], tempo: [0x30, 0x40, 0x76], allPatterns: [0x30, 0x40, 0x79],
     type: t => [1, 0x10 | t, 0x3c], clear: t => [1, 0x10 | t, 0x37],
     selected: t => [0x30, 0x50 | t, 0x0f], steps: (t, pattern) => [0x30, 0x50 | t, 0x16 + 2 * pattern],
 };
+
+// GeneralMode (01 10 17) is 2 in song mode and 0 outside it.
+const SONG_MODE = 2;
 
 // ---- Track types: a drum track of the instrument may become a synth track and back ----
 // Command 01 33 00 <track> <type>, acknowledged on 01 33 01 <track> <result>; the type a track has is 01 1t 3C
@@ -177,10 +180,12 @@ export async function snapshot(link, track) {
 }
 
 // What the instrument tells unasked: a track type changed on its own panel (01 1t 3C) or a track's new sound (01 1t 33).
-// { partType: { part (from 1), value } }, { sound: { part } } or null.
+// { partType: { part (from 1), value } }, { sound: { part } }, { songMode }, { scene (from 0) } or null.
 export function unasked(bytes) {
+    if (bytes.length === 11 && bytes[2] === 0x10 && bytes[6] === 0x71 && bytes[7] === 0x10 && bytes[8] === 4) return { scene: bytes[9] };
     if (bytes.length < 11 || bytes[2] !== 0x10 || bytes[6] !== 1 || (bytes[7] & 0xf0) !== 0x10) return null;
     const part = (bytes[7] & 15) + 1;
+    if (bytes.length === 11 && bytes[7] === 0x10 && bytes[8] === AT.mode[2]) return { songMode: bytes[9] >= SONG_MODE };
     if (bytes.length === 11 && bytes[8] === 0x3c) return { partType: { part, value: bytes[9] } };
     if (bytes[8] === 0x33) return { sound: { part } };
     return null;
@@ -259,6 +264,9 @@ const storeOf = async (link, track) => (await link.byte(AT.type(track)) === DRUM
 
 // Pattern Select without waiting for an answer: while the instrument plays, the router times it to a pattern's end.
 // Patterns 4-6 answer only in the project's advanced mode (see openPatterns): it is switched on first, as a write of them does.
+// Mutes a track of the instrument (30 5p 29), without waiting either.
+export const muteNow = (link, track, on) => link.write([0x30, 0x50 | track, 0x29], [on ? 0x7d : 0]);
+
 export async function selectNow(link, track, pattern) {
     if (pattern >= 3) await link.write(AT.allPatterns, [1]);
     await link.write(AT.selected(track), [pattern]);
@@ -412,4 +420,88 @@ export async function writePatterns(link, tracks, { tempo, keep }) {
         throw new SequencerError(`${error.message}. The old patterns were put back`);
     }
     return { project: backup.project + 1, written };
+}
+
+// ---- Scenes: the song of the project chosen on the instrument ----
+// A scene is one pattern for every track, with mutes, a solo track and a length; the instrument plays the scenes in the
+// order of their numbers (seqtrak-docs 14-song-mode.md). Measured on a SEQTRAK on 2026-12-23:
+//   - 71 40 <scene> answers 33 bytes: length in steps (2, zero = the longest pattern), pattern of each track (11), solo
+//     (0 = none, else the track), mute of each track (11), the muted elements of the sampler as bits. No scene: no bytes
+//   - a length above 128 steps becomes 128
+//   - AddScene makes every scene up to its number, as copies of the current one, and the new one becomes the current one;
+//     RemoveScene moves the later ones up
+//   - a pattern written into any scene is also selected on the track; a selected pattern does not get into a scene
+export const SCENES = 16, SCENE_STEPS = 128;
+const SAMPLER_ELEMENTS = 7;
+const SCENE = {
+    info: scene => [0x71, 0x40, scene], add: [0x71, 0, 0], remove: [0x71, 0x20, 0], length: [0x71, 0x10, 0], solo: [0x71, 0x10, 3], current: [0x71, 0x10, 4],
+    pattern: t => [0x71, 0x10 | t, 1], mute: t => [0x71, 0x10 | t, 2], element: e => [0x71, 0x10 | e, 9],
+};
+const sceneOf = d => ({ steps: from14(d[0], d[1]), patterns: d.slice(2, 13), solo: d[13], muted: d.slice(14, 25), elements: d[25] ?? 0 });
+export const sameScenes = (a, b) => a.length === b.length && a.every((x, i) => ['steps', 'solo', 'elements'].every(k => x[k] === b[i][k])
+    && ['patterns', 'muted'].every(k => x[k].every((v, t) => v === b[i][k][t])));
+
+export const inSongMode = async link => await link.byte(AT.mode) >= SONG_MODE;
+
+async function scenesNow(link) {
+    const all = await link.readAll(Array.from({ length: SCENES }, (_, i) => SCENE.info(i)));
+    const end = all.findIndex(d => d.length < 25);
+    return (end < 0 ? all : all.slice(0, end)).map(sceneOf);
+}
+
+// { project (from 0), songMode, scenes: [{ steps (0: automatic), patterns, solo, muted, elements }] }, tracks and patterns from 0.
+export async function readScenes(link) {
+    return { project: await link.byte(AT.project), songMode: await inSongMode(link), scenes: await scenesNow(link) };
+}
+
+async function putScenes(link, want) {
+    const count = (await scenesNow(link)).length;
+    if (want.length > count) await link.write(SCENE.add, [want.length - 1]);
+    for (let i = count - 1; i >= want.length; i--) await link.write(SCENE.remove, [i]);
+    const have = await scenesNow(link);
+    if (have.length !== want.length) throw new SequencerError(`The instrument has ${have.length} scenes instead of ${want.length}`);
+    if (want.some(s => s.patterns.some(p => p >= 3))) await link.write(AT.allPatterns, [1]);
+    for (const [i, scene] of want.entries()) {
+        const old = have[i];
+        for (let t = 0; t < TRACKS; t++) {
+            if (scene.patterns[t] !== old.patterns[t]) await link.write(SCENE.pattern(t), [i, scene.patterns[t]]);
+            if (scene.muted[t] !== old.muted[t]) await link.write(SCENE.mute(t), [i, scene.muted[t]]);
+        }
+        if (scene.solo !== old.solo) await link.write(SCENE.solo, [i, scene.solo]);
+        for (let e = 0; e < SAMPLER_ELEMENTS; e++) {
+            const bit = (scene.elements >> e) & 1;
+            if (bit !== ((old.elements >> e) & 1)) await link.write(SCENE.element(e), [i, bit]);
+        }
+        if (scene.steps !== old.steps) await link.write(SCENE.length, [i, ...to14(scene.steps)]);
+    }
+}
+
+// Makes the scenes of the project these. `project` and `was` are what they were made from: when the instrument has another
+// project or other scenes by now, nothing is written. `keep(backup)` as in writePatterns.
+export async function writeScenes(link, scenes, { project, was, keep }) {
+    await assertStill(link);
+    const before = await readScenes(link);
+    if (before.songMode) throw new SequencerError('The instrument is in song mode: leave it first, and enter it again to play the scenes');
+    if (project != null && before.project !== project) throw new SequencerError(`Project ${before.project + 1} is chosen on the instrument now, not ${project + 1}. Read the scenes again`);
+    if (was && !sameScenes(was, before.scenes)) throw new SequencerError('The scenes were changed on the instrument meanwhile. Read them again');
+    const current = await link.byte(SCENE.current);
+    const selected = await link.readAll(Array.from({ length: TRACKS }, (_, t) => AT.selected(t)));
+    await keep({ project: before.project, scenes: before.scenes });
+    const put = async want => {
+        try { await putScenes(link, want); } finally {
+            // Making scenes changes the current one, and their patterns the selected ones.
+            await link.write(SCENE.current, [Math.min(current, want.length - 1)]);
+            for (const [t, [pattern]] of selected.entries()) await select(link, t, pattern);
+        }
+        if (await link.byte(AT.project) !== before.project) throw new SequencerError('Another project was chosen on the instrument during the writing');
+        if (!sameScenes(await scenesNow(link), want)) throw new SequencerError('The scenes read back differently from what was sent');
+    };
+    try { await put(scenes); } catch (error) {
+        try {
+            if (await link.byte(AT.project) !== before.project) throw new SequencerError('another project is chosen');
+            await put(before.scenes);
+        } catch (again) { throw new SequencerError(`${error.message}. The old scenes could not be put back (${again.message}); their copy is kept`); }
+        throw new SequencerError(`${error.message}. The old scenes were put back`);
+    }
+    return { project: before.project, scenes };
 }

@@ -125,3 +125,39 @@ test('a session started on any device starts the DAW and the other devices, whic
     assert.equal(controls.at(-1), 'daw_stop_transport', 'Stop on any device stops the session');
     assert.equal(w._instrumentPlays(0), false);
 });
+
+test('the instrument plays its scenes: a track with Song on in the DAW gets the patterns of its song, the others are left to the scenes', () => {
+    const w = worker();
+    for (const trackIdx of [0, 1]) {
+        for (const slot of [0, 1]) w.daw.setClipNotes(trackIdx, slot, [note(36 + slot, 0)], trackIdx + 1);
+        w.daw.setOnDevice(trackIdx, [1, 2]);
+        w.daw.clipState[trackIdx] = 1;
+    }
+    let songMode = true;
+    const sent = [];
+    w._sequencers.selectPattern = (target, track, pattern, { song }) => { if (songMode && !song) return false; sent.push([track, pattern]); return true; };
+    w.daw.playing = true;
+    Object.assign(w.daw.tracks[0].song, { steps: [1, 0], mode: 'play', pos: 0 });
+    w._selectDevicePatternsForStart();
+    assert.deepEqual(sent.splice(0), [[1, 1]], 'only the track with the song');
+    w._sceneChanged('SEQTRAK');
+    assert.deepEqual(sent.splice(0), [[1, 1]], 'a new scene: its song gets its pattern back');
+    w._selectSongPattern(0, 1);
+    assert.deepEqual(sent, [], 'chosen already');
+    // Song pressed on the other track in the middle of a scene: from now on it follows the DAW.
+    w._trackPlayTimers = new Map([[1, { slot: 1 }]]);
+    w._queueSongStep = () => {};
+    w.daw.tracks[1].song.steps = [1, 0];
+    w._startSong(1);
+    assert.deepEqual(sent.splice(0), [[2, 1]]);
+    // Song off again: the next scene leads it.
+    w._leaveSong(1);
+    w._sceneChanged('SEQTRAK');
+    assert.deepEqual(sent.splice(0), [[1, 1]]);
+    // Outside the song mode of the instrument the DAW leads every track, as ever.
+    songMode = false;
+    w._songModeLeft('SEQTRAK');
+    assert.deepEqual(sent.splice(0), [[1, 1], [2, 1]], 'at once, when it leaves song mode');
+    w._selectDevicePatternsForStart();
+    assert.deepEqual(sent, [[1, 1], [2, 1]]);
+});
