@@ -219,3 +219,17 @@ test('a name hostapd refuses: the access point starts with the usual one', t => 
     assert.equal(status, 0, stderr);
     assert.match(log.match(/^hostapd \S+/gm).at(-1), /ap\/etc\/hostapd\.conf$/);
 });
+
+test('another home network is tried while the one before stays saved, and the end of the trial goes back to it', t => {
+    const { root, run } = setup(t);
+    const kept = join(root, 'etc/home-wifi.conf');
+    const before = readFileSync(kept, 'utf8');
+    assert.equal(run('home-wifi.sh', ['set'], 'Other\nlong enough\ny\n').status, 0);
+    assert.equal(readFileSync(kept, 'utf8'), before);
+    writeFileSync(join(root, 'run/midirouter-home-state'), 'state=failed\n');
+    const end = run('home-wifi.sh', ['end-trial']);
+    assert.equal(end.status, 0, end.stderr);
+    assert.equal(existsSync(join(root, 'run/midirouter-home-trial.conf')), false);
+    assert.equal(readFileSync(kept, 'utf8'), before);
+    assert.match(end.log, /restart midirouter-ap\.service/);
+});

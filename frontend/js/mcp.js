@@ -7,7 +7,7 @@ const KINDS = { home: 'over the home Wi-Fi', cable: 'over the cable', zerotier: 
 export function wifiText({ ready, mode, state, ssid, channel, message, ap = true }) {
     const name = ssid ? `“${ssid}”` : 'the home Wi-Fi';
     if (mode === 'off') return { text: ready ? "Not connected. Next to the Pi's own Wi-Fi it needs 5 GHz, channel 36, 40, 44 or 48; without it any channel does." : 'Not connected.', error: false };
-    if (state === 'failed') return { text: `Not connected to ${name}: ${message}.${ap ? '' : " The Pi's own Wi-Fi is on instead."}`, error: true };
+    if (state === 'failed') return { text: `Not connected to ${name}: ${message}.${ap ? '' : " The Pi's own Wi-Fi is on instead."}${mode === 'trial' ? ' Within 5 minutes the Pi goes back to what was set before.' : ''}`, error: true };
     if (state !== 'joined') return { text: `Connecting to ${name}… The Pi's own Wi-Fi ${ap ? 'restarts meanwhile' : 'goes off'}.`, error: false };
     return { text: `Connected to ${name}, channel ${channel}.${ap ? '' : " The Pi's own Wi-Fi is off."}${mode === 'trial' ? ' On trial: press Keep within 5 minutes, or the Pi goes back by itself.' : ''}`, error: false };
 }
@@ -36,6 +36,15 @@ export function setupMcp({ send, restarting = () => {}, doc = document }) {
         problem = '';
         send({ type: 'mcp-wifi', action: 'set', ssid: name.value, password: password.value, ap: el('mcp-wifi-both').checked });
         password.value = '';
+    });
+    let changing = false;   // the form for another network is open while one is set
+    el('mcp-wifi-change').addEventListener('click', () => {
+        changing = !changing;
+        problem = '';
+        el('mcp-wifi-both').checked = last.wifi.ap;
+        password.value = '';
+        show(last);
+        if (changing) name.focus();
     });
     const apName = el('mcp-ap-name');
     let editing = false;   // typed, not sent yet: the status must not write over it
@@ -101,7 +110,7 @@ export function setupMcp({ send, restarting = () => {}, doc = document }) {
     let last = null;
     function show(status) {
         last = status;
-        const text = JSON.stringify([status, problem]);
+        const text = JSON.stringify([status, problem, changing]);
         if (text === shown) return;   // nothing new: a button keeps its focus
         shown = text;
         const [main, ...others] = status.addresses;
@@ -133,23 +142,30 @@ export function setupMcp({ send, restarting = () => {}, doc = document }) {
         el('mcp-wifi-network').textContent = wifi.ssid ? `: ${wifi.ssid}` : '';
         el('mcp-ap-network').textContent = `: ${wifi.apName}${wifi.ap || wifi.state !== 'joined' ? '' : ' (off)'}`;
         el('mcp-ap-form').hidden = !wifi.ready;
+        const canTurnOff = wifi.state === 'joined' || !wifi.ap;
+        el('mcp-ap-state').hidden = !wifi.ready || canTurnOff;
+        el('mcp-ap-state').textContent = 'It can be turned off once the home Wi-Fi is connected.';
         if (!editing) apName.value = wifi.apName;
         const line = problem ? { text: problem, error: true } : wifiText(wifi);
         const state = el('mcp-wifi-state');
         state.classList.toggle('error', line.error);
         state.replaceChildren(line.text);
         if (!wifi.ready) state.append(' To set it here, run this on the Pi once: ', Object.assign(doc.createElement('code'), { textContent: 'sudo ~/myprojects/midirouter/setup-wifi-permissions.sh' }));
-        el('mcp-wifi-form').hidden = !wifi.ready || (wifi.mode !== 'off' && wifi.state !== 'failed');
+        el('mcp-wifi-form').hidden = !wifi.ready || (wifi.mode !== 'off' && wifi.state !== 'failed' && !changing);
+        el('mcp-wifi-change').hidden = wifi.state !== 'joined' && !changing;   // after a failure the form is there anyway
+        el('mcp-wifi-change').textContent = changing ? 'Cancel' : 'Change';
+        el('mcp-wifi-change').title = changing ? '' : 'Try another home Wi-Fi; this one stays saved until you keep the other';
         el('mcp-wifi-buttons').hidden = !wifi.ready || wifi.mode === 'off';
         el('mcp-wifi-retry').hidden = wifi.state !== 'failed';
-        el('mcp-wifi-ap').hidden = wifi.state !== 'joined' && wifi.ap;
-        el('mcp-wifi-ap').textContent = wifi.ap ? "Turn off own Wi-Fi" : "Turn on own Wi-Fi";
+        el('mcp-wifi-ap').hidden = !canTurnOff;
+        el('mcp-wifi-ap').textContent = wifi.ap ? 'Turn off' : 'Turn on';
         el('mcp-wifi-ap').title = wifi.ap ? 'Leave the Pi on the home Wi-Fi only' : "The Pi's own Wi-Fi next to the home Wi-Fi";
         el('mcp-wifi-keep').hidden = !(wifi.mode === 'trial' && wifi.state === 'joined');
     }
 
     function result({ ok, error, action }) {
         problem = ok ? '' : `Not done: ${error}`;
+        if (ok && action !== 'keep') changing = false;
         if (ok && action !== 'keep') restarting();
         if (last) show(last);
         ask();
@@ -160,7 +176,7 @@ export function setupMcp({ send, restarting = () => {}, doc = document }) {
         const state = el('mcp-wifi-state');
         state.classList.add('error');
         state.textContent = "No connection to the Pi. After a change of its Wi-Fi it takes about half a minute; join its network or the home Wi-Fi with this device.";
-        el('mcp-wifi-form').hidden = el('mcp-wifi-buttons').hidden = el('mcp-ap-form').hidden = true;
+        el('mcp-wifi-form').hidden = el('mcp-wifi-buttons').hidden = el('mcp-ap-form').hidden = el('mcp-ap-state').hidden = true;
     }
     return { show, result, connected: ask, disconnected };
 }

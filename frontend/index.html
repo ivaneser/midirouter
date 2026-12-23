@@ -304,7 +304,7 @@
                 <div id="mcp-wifi-buttons" class="mcp-row" hidden>
                     <button type="button" id="mcp-wifi-keep" class="device-config-button btn-primary" title="It works: the Pi joins this network at every start when it is around">Keep</button>
                     <button type="button" id="mcp-wifi-retry" class="device-config-button" title="Look for the home Wi-Fi again now">Try again</button>
-                    <button type="button" id="mcp-wifi-ap" class="device-config-button"></button>
+                    <button type="button" id="mcp-wifi-change" class="device-config-button">Change</button>
                     <button type="button" id="mcp-wifi-off" class="device-config-button" title="Forget the home Wi-Fi: the Pi has only its own network">Forget</button>
                 </div>
                 <form id="mcp-wifi-form" class="mcp-row" hidden autocomplete="off">
@@ -315,9 +315,11 @@
                 </form>
 
                 <h4 class="mcp-title">Own Wi-Fi<span id="mcp-ap-network"></span></h4>
+                <p id="mcp-ap-state" class="tab-hint" hidden></p>
                 <form id="mcp-ap-form" class="mcp-row" hidden autocomplete="off">
                     <input id="mcp-ap-name" type="text" maxlength="32" placeholder="midirouter" aria-label="Name of the Pi's own Wi-Fi" title="Empty: midirouter. The password stays the same." autocapitalize="none" autocorrect="off" spellcheck="false">
                     <button type="submit" class="device-config-button">Rename</button>
+                    <button type="button" id="mcp-wifi-ap" class="device-config-button"></button>
                 </form>
             </div>
         </details>
@@ -388,8 +390,9 @@
                 <h4>🤖 MCP and home Wi-Fi</h4>
                 <ul>
                     <li><strong>MCP</strong> shows the address, port and token for an LLM program: the cable's address when the Pi is on a cable, else that of the home Wi-Fi. <strong>New token</strong> lets in only programs that send it; this page stays open to everyone on the network. <strong>Connect</strong> joins the Pi to your home Wi-Fi while its own network stays on. That needs 5 GHz, channel 36, 40, 44 or 48. The Pi's network restarts for about half a minute; then press <strong>Keep</strong> within 5 minutes, or the Pi goes back by itself.</li>
+                    <li><strong>Change</strong> under Home Wi-Fi tries another network. The one before stays saved until you press <strong>Keep</strong>: without it the Pi goes back to that one after 5 minutes.</li>
                     <li><strong>Own Wi-Fi</strong>: Rename gives the Pi's own network another name; it restarts, and every device has to join it again under the new name, with the same password.</li>
-                    <li><strong>Turn off own Wi-Fi</strong> leaves the Pi on the home Wi-Fi only (then any channel does). The page is at the address shown under MCP, or at <code>http://midirouter.local:3000</code>. When the home Wi-Fi is not there at the start, or is gone for 2 minutes, the Pi's own Wi-Fi comes back by itself.</li>
+                    <li><strong>Turn off</strong> under Own Wi-Fi leaves the Pi on the home Wi-Fi only (then any channel does). The page is at the address shown under MCP, or at <code>http://midirouter.local:3000</code>. When the home Wi-Fi is not there at the start, or is gone for 2 minutes, the Pi's own Wi-Fi comes back by itself.</li>
                 </ul>
             </div>
         </details>
@@ -408,6 +411,6 @@
         <span data-stat="disk" title="Disk used"></span>
     </footer>
 
-    <script type="module" src="/js/app.js?v=161"></script>
+    <script type="module" src="/js/app.js?v=163"></script>
 </body>
 </html>
