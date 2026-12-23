@@ -273,3 +273,31 @@ print(out)`;
     assert.deepEqual(out, ["['show 0', 'show 59', 'show 61', 'setup 62', 'show 62', 'setup 122', 'show 122']",
         "['dark', '0x1', '0x11', '0x3a', '0x36', '0x21', '0x13', '0x29', '0x2a', '0x2b', '0x2c', 'light']"]);
 });
+
+test('screen.py: low power shows while it lasts, then as a mark; unknown shows nothing', t => {
+    const code = `
+import sys
+sys.path.insert(0, sys.argv[1]); sys.dont_write_bytecode = True
+import screen
+print([screen.power_state(f) for f in (None, 0, 0x50005, 0x50000, 0x1, 0x20000)])
+answer = [None]
+class Done:
+    def __init__(self, stdout): self.stdout = stdout
+def run(*args, **kw):
+    if isinstance(answer[0], Exception): raise answer[0]
+    return Done(answer[0])
+screen.subprocess.run = run
+for answer[0] in ("throttled=0x50005\\n", "throttled=0x50000\\n", "throttled=0x0\\n", "", "error", FileNotFoundError(), screen.subprocess.TimeoutExpired("vcgencmd", 1)):
+    print(screen.read_power())
+class Picture:
+    def rotate(self, angle): return self
+class Panel:
+    def show(self, image): pass
+seen, power = [], iter([None, None, "low", "low", "was"])
+screen.render = lambda state: (seen.append(state["power"]), Picture())[1]
+s = screen.Screen(Panel(), path=sys.argv[2], power=lambda: next(power))
+for _ in range(5): s.show({"cpu": 5})
+print(seen)`;
+    const out = execFileSync('python3', ['-c', code, join(import.meta.dirname, '..'), join(temp(t), 'screen.json')], { encoding: 'utf8' }).trim().split('\n');
+    assert.deepEqual(out, ["[None, None, 'low', 'was', 'low', None]", 'low', 'was', 'None', 'None', 'None', 'None', 'None', "[None, 'low', 'was']"]);
+});

@@ -6,6 +6,8 @@ a line to stdin: {"session": name or null, "cpu": %, "tempC": C, "mem": %, "disk
 for its two buttons. A long press turns the picture a quarter: clockwise with the button on GPIO23,
 counter-clockwise with the one on GPIO24. That is kept in screen-settings.json.
 A red dot on the bars of the CPU and the temperature marks their highest value of the last 10 minutes.
+In the top right corner: a red "LOW POWER" while the Pi's supply is too low, an amber flash when it was since the Pi
+was switched on, nothing when it is fine.
 
     screen.py --detect            exit code 0 when the screen is there, 3 when it is not
     screen.py --preview out.png   draw the first line of stdin into a picture (no screen needed)
@@ -20,6 +22,7 @@ import json
 import os
 import queue
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -45,6 +48,20 @@ LIMITS = {"cpu": (70, 90), "tempC": (70, 80), "mem": (75, 90), "disk": (80, 92)}
 def level(key, value):
     warn, high = LIMITS[key]
     return "high" if value >= high else "warn" if value >= warn else "ok"
+
+
+def power_state(flags):
+    """"low": the supply is too low now (below about 4.6 V); "was": it was since the start; None: fine, or not known."""
+    return None if flags is None else "low" if flags & 0x1 else "was" if flags & 0x10000 else None
+
+
+def read_power():
+    """Asks the Pi's firmware. Done here, not in the router: starting a program must not hold up its MIDI."""
+    try:
+        out = subprocess.run(["vcgencmd", "get_throttled"], capture_output=True, text=True, timeout=1).stdout
+        return power_state(int(out.partition("=")[2], 16))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
 
 
 # ---- Drawing ----
@@ -109,6 +126,16 @@ def draw_volume(draw, percent, left, right):
     bar(draw, left, right, 72, 10, percent, TEXT)
 
 
+def draw_power(draw, power, right):
+    if power is None:
+        return
+    colour = PEAK if power == "low" else LEVELS["warn"]
+    x = right - 9   # the flash: 9 wide, 15 high, as tall as the line of the label
+    draw.polygon([(x + 6, 8), (x, 17), (x + 4, 17), (x + 2, 23), (x + 9, 13), (x + 5, 13)], fill=colour)
+    if power == "low":
+        draw.text((x - 6, 9), "LOW POWER", font=font(13, True), fill=colour, anchor="ra")
+
+
 def render(state):
     from PIL import Image, ImageDraw
     image = Image.new("RGB", (SIZE, SIZE), BACKGROUND)
@@ -118,6 +145,7 @@ def render(state):
         draw_volume(draw, state["volume"], left, right)
     else:
         draw_session(draw, state.get("session"), left, right)
+    draw_power(draw, state.get("power"), right)
     draw.line((left, 91, right, 91), fill=TRACK)
     rows = (("CPU", "cpu", "%"), ("Temp", "tempC", "°C"), ("Memory", "mem", "%"), ("Disk", "disk", "%"))
     for i, (label, key, unit) in enumerate(rows):
@@ -236,8 +264,8 @@ class Peak:
 
 class Screen:
     """What is shown, and how it is turned. The states and the buttons come from two threads."""
-    def __init__(self, panel, base=0, path=SETTINGS):
-        self.panel, self.base, self.path = panel, base, path
+    def __init__(self, panel, base=0, path=SETTINGS, power=lambda: None):
+        self.panel, self.base, self.path, self.power = panel, base, path, power
         self.turn = load_turn(path)
         self.state = None
         self.reset_at = time.monotonic() + RESET_SECONDS
@@ -247,7 +275,7 @@ class Screen:
     def show(self, state):
         with self.lock:
             now = time.monotonic()
-            state = {**state, "peaks": {key: peak.add(state.get(key), now) for key, peak in self.peaks.items()}}
+            state = {**state, "power": self.power(), "peaks": {key: peak.add(state.get(key), now) for key, peak in self.peaks.items()}}
             reset = now >= self.reset_at and state.get("volume") is None   # no blink while the volume is being set
             if reset:
                 self.panel.setup()
@@ -332,7 +360,7 @@ def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     signal.signal(signal.SIGINT, signal.SIG_IGN)   # the router ends it by closing stdin
     panel = Panel(lgpio, chip)
-    screen = Screen(panel, int(os.environ.get("MIDIROUTER_SCREEN_ROTATE", "0")))
+    screen = Screen(panel, int(os.environ.get("MIDIROUTER_SCREEN_ROTATE", "0")), power=read_power)
     print("ready", flush=True)
     try:
         buttons = watch_buttons(lgpio, chip, screen.short, screen.long)   # kept: they work as long as they are referred to
