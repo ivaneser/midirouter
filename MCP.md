@@ -29,9 +29,10 @@ Requests with a foreign `Origin` header are rejected.
 | `daw_reset`, `daw_set_layout`, `daw_set_clip`, `daw_clear_clip`, `daw_stop_clip`, `daw_track` | Build a session without recording: reset, size the grid, write clips from note lists (a note may carry `probability` in percent; a clip may be `steps` 16ths long, 1-128, instead of whole bars), mute/solo/arm |
 | `device_sequencer` `set_track_type` | Make a track that can change its type (`trackTypes` in `list_devices`; SEQTRAK tracks 1-7: Drum or Synth) the other type. The instrument deletes that track's patterns (a copy is kept for `restore`) and the first preset of the type is chosen; `presetRange` follows the type |
 | `daw_set_loop_bars`, `daw_set_clock`, `daw_set_metronome`, `daw_set_quantize` | Master loop length, clock source (internal/external) and clock output, metronome, quantize grid |
-| `daw_create_session` | One call: sounds per synth and channel, tracks with melodies, saved under a name (replaces the current session) |
+| `daw_create_session` | One call: sounds per synth and channel, tracks with melodies, their songs, and scenes, saved under a name (replaces the current session) |
 | `daw_set_track_channel` | The MIDI channel a track plays on (also for an empty track); the sound is set per synth and channel with `select_preset` |
-| `daw_set_song` | A track's song: the order of its clips (0-based slots) played round and round; `[]` forgets it. Also `song` per track in `daw_create_session` |
+| `daw_set_song` | A track's song: the order of its clips (0-based slots) played round and round; `[]` forgets it. Also `song` per track in `daw_create_session`. Starting one ends the song of the scenes |
+| `daw_scenes` | Scenes: a clip (0-based slot, `-1` silent) for every track, started together. `set` the whole list (up to 16; also `scenes` in `daw_create_session`), `launch` one, `song` on/off: they play one after another, each as long as its longest clip, while the songs of the tracks are off. `device_sequencer` `replace_project` / `import_project` take them to and from an instrument with scenes |
 | `device_sequencer` | The sequencer inside an instrument (SEQTRAK): read patterns, write notes or whole DAW tracks into them, restore the copy kept before each write, start and stop it. A note's `probability` (percent) goes to drum steps as the nearest of the instrument's eight levels. The instrument must have *USB MIDI Transmit System Exclusive* on and its sequencer stopped |
 | `set_device_part` | Add, move or remove a part of a multitimbral instrument |
 
@@ -43,7 +44,7 @@ through the router, the router converts them to the same number.
 Typical flow to build and play a session: `daw_reset` → `daw_set_layout` → `select_preset` / `set_parameters` per synth and channel
 → `daw_set_track_channel` per track
 → `daw_set_clip` per track and slot (give `device` so the clip uses its channel) → `daw_set_tempo` → `daw_transport play`
-→ optionally `daw_set_song` per track to play its clips in an order, round and round (0-based slots, e.g. `[0, 1, 1, 2]`; the page shows clip numbers from 01)
+→ optionally `daw_set_song` per track to play its clips in an order, round and round (0-based slots, e.g. `[0, 1, 1, 2]`; the page shows clip numbers from 01), or `daw_scenes` to combine clips of several tracks and change them together
 → `daw_trigger_pad` for each clip → `daw_sessions save`.
 With the transport stopped, `daw_trigger_pad` and `daw_set_song` only queue clips (`tracks[].queued`); `daw_transport play` then starts them all together. `daw_transport pause` stops where it is (state `paused: true`), `play` carries on from the same beat, `stop` starts over.
 | `panic` | All notes off |

@@ -53,6 +53,20 @@ test('daw_create_session sets sounds per synth and channel, builds the tracks an
     assert.deepEqual(log.at(-1), { type: 'daw_save_session', name: 'new song' });
 });
 
+test('daw_create_session takes scenes; without them, or without songs, those of the session before are forgotten', async () => {
+    const { call, log } = setup();
+    const scenes = [{ clips: [0, 2, -1] }, { clips: [-1, 0] }];
+    const tracks = [spec.tracks[0], { ...spec.tracks[1], song: [0, '00', 2] }, spec.tracks[2]];
+    const result = await call({ ...spec, tracks, scenes });
+    assert.ok(!result.error, result.text);
+    assert.equal(JSON.parse(result.text).scenes, 2);
+    assert.deepEqual(log.slice(-3), [{ type: 'daw_scene_song', on: false }, { type: 'daw_scenes', scenes }, { type: 'daw_save_session', name: 'new song' }]);
+    assert.deepEqual(log.filter(m => m.type === 'daw_set_song').map(m => m.steps), [[], [0, -1, 2], []]);
+    log.length = 0;
+    await call(spec);
+    assert.deepEqual(log.find(m => m.type === 'daw_scenes').scenes, []);
+});
+
 test('daw_create_session changes nothing when any part of the request is wrong', async () => {
     const { call, log } = setup();
     const bad = [
@@ -64,6 +78,10 @@ test('daw_create_session changes nothing when any part of the request is wrong',
         { ...spec, instruments: [{ device: 'Blofeld', channel: 2 }, { device: 'Blofeld', channel: 2 }] },
         { ...spec, tracks: [{ channel: 3, clips: [{ notes: [{ note: 200, start: 0, duration: 1 }] }] }] },
         { ...spec, tracks: [] },
+        { ...spec, scenes: [{ clips: [1] }] },                                               // no such clip
+        { ...spec, scenes: [{ clips: [0, 0, 0] }] },                                         // track 2 has no clips
+        { ...spec, scenes: [{}] },
+        { ...spec, scenes: Array(17).fill({ clips: [0] }) },
     ];
     for (const args of bad) assert.ok((await call(args)).error, JSON.stringify(args).slice(0, 120));
     assert.deepEqual(log, []);
