@@ -21,6 +21,7 @@ import { createListenServer, listenOnFirstFree } from './listen-server.js';
 import { AudioSettings, PACKING_FRAMES } from './audio-settings.js';
 import { listAudioCards, describeCards, isJackCard } from './audio-devices.js';
 import { OutputVolume } from './output-volume.js';
+import { restDacs } from './dac-rest.js';
 import { serveWebRtcOffer } from './audio-webrtc.js';
 import { createUpstream } from './mcp-upstream.js';
 import { BluetoothMidi } from './bluetooth-midi.js';
@@ -449,6 +450,7 @@ function pollAudioDevices() {
     const cards = listAudioCards();
     const changed = JSON.stringify(cards) !== JSON.stringify(audioCards);
     audioCards = cards;
+    if (process.env.MIDIROUTER_AUDIO !== 'off') restDacs(cards);
     if (changed) router.worker?.postMessage({ type: 'audio_cards_changed' });   // a chosen output that came back is used again
     const message = audioDevicesMessage();
     const text = JSON.stringify(message);

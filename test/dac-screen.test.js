@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { listAudioCards, describeCards, isDacCard, cardOfDevice } from '../audio-devices.js';
 import { AudioSettings } from '../audio-settings.js';
 import { OutputVolume } from '../output-volume.js';
+import { restDacs } from '../dac-rest.js';
 import { MetronomeController } from '../metronome-controller.js';
 import { ScreenController, SCREEN_ABSENT, screenState } from '../screen-controller.js';
 
@@ -300,4 +301,27 @@ for _ in range(5): s.show({"cpu": 5})
 print(seen)`;
     const out = execFileSync('python3', ['-c', code, join(import.meta.dirname, '..'), join(temp(t), 'screen.json')], { encoding: 'utf8' }).trim().split('\n');
     assert.deepEqual(out, ["[None, None, 'low', 'was', 'low', None]", 'low', 'was', 'None', 'None', 'None', 'None', 'None', "[None, 'low', 'was']"]);
+});
+
+test('the DAC gets a moment of silence once, the other cards none, and a failure does no harm', () => {
+    const done = new Set();
+    const started = [];
+    const run = (command, args) => {
+        const proc = new EventEmitter();
+        proc.stdin = Object.assign(new EventEmitter(), { end(data) { proc.data = data; } });
+        started.push({ command, args, proc });
+        return proc;
+    };
+    restDacs([JACK], { run, done });
+    assert.equal(started.length, 0);
+    restDacs([JACK, DAC], { run, done });
+    restDacs([JACK, DAC], { run, done });
+    assert.equal(started.length, 1);
+    const [{ command, args, proc }] = started;
+    assert.equal(command, 'aplay');
+    assert.equal(args[args.indexOf('-D') + 1], 'plughw:CARD=sndrpihifiberry,DEV=0');
+    assert.equal(proc.data.length, 38400);
+    assert.ok(proc.data.every(byte => byte === 0));
+    proc.stdin.emit('error', new Error('EPIPE'));
+    proc.emit('error', new Error('no aplay'));
 });
