@@ -2,10 +2,10 @@
 import { attachMidiKnob } from './midi-knob.js?v=27';
 import { planWidgets, createXYPad, createAdsrGraph } from './synth-widgets.js?v=5';
 import { planNrpnWidgets, createNrpnWidget } from './nrpn-widgets.js?v=24';
-import { planUniversal, createUniversalWidget, createBars, isSlider } from './universal-widgets.js?v=12';
+import { planUniversal, createUniversalWidget, createBars, createKnobs, isSlider } from './universal-widgets.js?v=13';
 import { connectedDevices, uniquePorts } from './connected-devices.js';
 import { groupSynthControls } from './synth-layout.js?v=24';
-import { buildStages } from './synth-stages.js?v=4';
+import { buildStages } from './synth-stages.js?v=5';
 import { deviceChannelKey, validMidiChannel } from './device-channels.js';
 
 import {
@@ -1153,10 +1153,10 @@ export class DeviceManager {
                 // Graphs that depend on another control (the operator names on the algorithm) hear about its changes here.
                 onChange: listener => { changeListeners.add(listener); },
             };
-            // Graphs first, then the remaining controls: amount bars (maps with "controlStyle": "bars") or knobs;
+            // Graphs first, then the remaining controls: amount bars ("controlStyle": "bars" of the map or a module) or knobs;
             // drop-downs and switches stay as they are.
             const bars = controls.controlStyle === 'bars';
-            const fill = (grid, widgets, rest) => {
+            const fill = (grid, widgets, rest, style = controls.controlStyle) => {
                 for (const plan of widgets) {
                     if (plan.kind === 'xy') grid.appendChild(createXYPad(plan, send, saved));
                     else if (plan.kind === 'adsr') grid.appendChild(createAdsrGraph(plan, send, saved));
@@ -1164,11 +1164,11 @@ export class DeviceManager {
                     else grid.appendChild(createNrpnWidget(plan, io));
                 }
                 const sliders = bars ? rest.filter(isSlider) : [];
-                // With bars: drop-downs (an effect's type) above its bars, switches after them.
+                // With bars: drop-downs (an effect's type) above its bars or knobs, switches after them.
                 const others = rest.filter(definition => !sliders.includes(definition));
                 const first = sliders.length ? others.filter(definition => Array.isArray(definition.options) && definition.type !== 'toggle') : others;
                 for (const definition of first) grid.appendChild(this._createDeviceControl(device, model, definition, part));
-                if (sliders.length) grid.appendChild(createBars(sliders, io));
+                if (sliders.length) grid.appendChild(style === 'knobs' ? createKnobs(sliders, io) : createBars(sliders, io));
                 for (const definition of others) if (!first.includes(definition)) grid.appendChild(this._createDeviceControl(device, model, definition, part));
             };
             const stages = controls.layout ? buildStages(controls, controls.layout) : null;
@@ -1219,7 +1219,7 @@ export class DeviceManager {
                             const grid = document.createElement('div');
                             // With bars, drop-downs are rows too (name, then the menu), so a group reads as one list.
                             grid.className = 'synth-control-grid' + (bars && own.some(c => isSlider(c) || (Array.isArray(c.options) && c.type !== 'toggle')) ? ' synth-control-bars' : '');
-                            fill(grid, [], own);
+                            fill(grid, [], own, module.controlStyle);
                             wrap.appendChild(grid);
                             card.appendChild(wrap);
                         }

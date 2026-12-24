@@ -5,6 +5,7 @@
 // Values go through `io`: io.get(def) gives a control's value (sliders in their own min..max, drop-downs as the
 // raw value the synth takes, toggles 0/127) or undefined when unknown; io.set(def, value) sends one.
 
+import { attachMidiKnob } from './midi-knob.js?v=27';
 import { dropdownIndex, dropdownRaw } from './synth-catalog.js?v=37';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -853,6 +854,33 @@ export function createLevels(plan, io) {
         track.addEventListener('dblclick', () => set(d.default ?? hi(d)));
         draw();
         return () => { current = read(io, d); draw(); };
+    });
+    return wrap;
+}
+
+/** Knobs side by side, each with its name above and its value below; what an effect's knob is called, and whether it is there,
+ *  depends on the effect (io.label, as for the bars). */
+export function createKnobs(controls, io) {
+    const { wrap } = frame('knobs', '', controls, () => syncs.forEach(fn => fn()));
+    const row = html('div', 'uw-knob-row');
+    wrap.appendChild(row);
+    const syncs = controls.map(d => {
+        const cell = html('label', 'uw-knob'), name = html('span', 'uw-knob-name'), value = html('output', 'midi-knob-value');
+        const dial = html('span', 'midi-knob' + (bipolar(d) ? ' bipolar' : '')), input = html('input', 'midi-knob-input');
+        Object.assign(input, { type: 'range', min: String(lo(d)), max: String(hi(d)), step: '1', value: String(read(io, d)) });
+        dial.append(html('span', 'midi-knob-face'), input);
+        cell.append(name, dial, value);
+        row.appendChild(cell);
+        attachMidiKnob(input, dial, value, v => io.set(d, v), { center: d.center == null ? undefined : Number(d.center), reset: d.default ?? (bipolar(d) ? zeroOf(d) : lo(d)), text: v => formatValue(d, v) });
+        const title = () => {
+            const named = io.label?.(d);
+            name.textContent = named ?? label(d);
+            input.setAttribute('aria-label', name.textContent);
+            if (d.description) name.title = d.description;
+            cell.hidden = named === null;
+        };
+        title();
+        return () => { title(); input.value = String(read(io, d)); input.dispatchEvent(new Event('knob-sync')); };
     });
     return wrap;
 }

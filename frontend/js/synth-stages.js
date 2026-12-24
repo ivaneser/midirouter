@@ -6,6 +6,7 @@ const startsWithAny = (name, prefixes) => prefixes.some(prefix => norm(name).sta
 
 /**
  * @returns {Array<{title, hint, modules: Array<{title, groups: Array<{label, controls}>}>}>}
+ * A module has the `controlStyle` of the map (bars, else knobs) or its own.
  * Modules without controls are dropped; controls a module's groups do not name go in a final
  * unlabelled group, so nothing in the map is ever hidden.
  */
@@ -39,7 +40,7 @@ export function buildStages(controls, ui) {
             });
             const rest = pool.filter(c => !taken.has(c));
             if (rest.length) groups.push({ label: groups.length ? 'More' : null, controls: rest });
-            return { title: module.title, full: !!module.full, groups: groups.filter(g => g.controls.length) };
+            return { title: module.title, full: !!module.full, controlStyle: module.controlStyle ?? ui.controlStyle, groups: groups.filter(g => g.controls.length) };
         }).filter(module => module.groups.length),
     })).filter(stage => stage.modules.length);
 }

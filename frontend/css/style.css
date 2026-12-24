@@ -709,6 +709,14 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .uw-fader-fill { position: absolute; left: 0; right: 0; bottom: 0; background: linear-gradient(to top, #6f9a46, var(--accent)); }
 .uw-fader-value { font: 600 .72rem ui-monospace, Menlo, monospace; color: #d3e6bf; }
 .uw-fader-name { font-size: .6875rem; color: var(--muted); text-align: center; }
+.uw-knob-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); align-items: end; gap: 10px 6px; }
+.uw-knob { display: grid; justify-items: center; gap: 6px; min-width: 0; font-size: .75rem; color: var(--muted); }
+.uw-knob[hidden] { display: none; }
+.uw-knob-name { max-width: 100%; text-align: center; overflow-wrap: anywhere; line-height: 1.2; }
+.uw-knob .midi-knob { width: 56px; height: 56px; flex-basis: 56px; }
+.uw-knob .midi-knob-face { inset: 9px; }
+.uw-knob .midi-knob-value { font-size: .75rem; }
+.uw-knob:has(input:disabled) { opacity: .45; }
 .uw-bars { display: grid; gap: 5px; }
 .uw-bar[hidden] { display: none; }
 .uw-bar { display: grid; grid-template-columns: minmax(84px, 42%) 1fr minmax(44px, max-content); align-items: center; gap: 6px; }
@@ -791,11 +799,6 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .sampler-sound > .uw-levels .uw-fader { min-width: 52px; }
 .sampler-sound > [inert] { opacity: .45; }
 .sampler-knobs { flex: 1 1 280px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; min-width: 0; }
-.sampler-knob { display: grid; justify-items: center; gap: 6px; font-size: .75rem; color: var(--muted); }
-.sampler-knob .midi-knob { width: 56px; height: 56px; flex-basis: 56px; }
-.sampler-knob .midi-knob-face { inset: 9px; }
-.sampler-knob .midi-knob-value { font-size: .75rem; }
-.sampler-knob:has(input:disabled) { opacity: .45; }
 .sample-wave { --piece-even: #22303a; --piece-odd: #1b262e; --piece-chosen: #3a4f33; --piece-edge: #eac282; display: block; width: 100%; height: 96px; margin: 12px 0; border-radius: 8px; background: var(--surface); color: var(--accent); cursor: pointer; touch-action: manipulation; }
 .sample-cutter label { display: flex; align-items: center; gap: 6px; font-size: .75rem; color: var(--muted); }
 .sample-cutter input { width: 72px; }

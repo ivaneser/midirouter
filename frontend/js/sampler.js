@@ -1,7 +1,7 @@
 /* === Sampler: the pads of a sampler track inside a connected instrument. A press plays the pad and opens its settings;
    another sample from the instrument's own list goes on it at once. Everything is kept by the instrument, in its project. === */
 import { attachMidiKnob } from './midi-knob.js?v=27';
-import { createEnvelope, createLevels } from './universal-widgets.js?v=12';
+import { createEnvelope, createLevels } from './universal-widgets.js?v=13';
 
 const RATE = 44100, BLOCK = 16, RETRY_MS = 1500, ANSWER_MS = 20000, SEND_MS = 90000;
 const both = value => (value > 0 ? `+${value}` : String(value));
@@ -99,7 +99,7 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
         const dial = make('span', { className: `midi-knob${min < 0 ? ' bipolar' : ''}` }, make('span', { className: 'midi-knob-face' }), input);
         attachMidiKnob(input, dial, output, value => set({ [key]: value }), { reset, text });
         inputs.set(key, { input, output, text });
-        return make('label', { className: 'sampler-knob' }, make('span', { textContent: label }), dial, output);
+        return make('label', { className: 'uw-knob' }, make('span', { className: 'uw-knob-name', textContent: label }), dial, output);
     }
     const list = make('select', { title: 'The sample of this pad, from the list of the instrument' });
     list.setAttribute('aria-label', 'Sample');
