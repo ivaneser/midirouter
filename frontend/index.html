@@ -380,6 +380,7 @@
                 <h4>🎼 Piano roll</h4>
                 <ul>
                     <li>Pick the MIDI channel and the clip; click empty space to add a note, drag a note to move it, drag its right edge to resize, double-click (or select and press Delete) to remove it. Scale and Root in the Keyboard panel fit notes to a scale.</li>
+                    <li><strong>Steps</strong> — the length of the clip in 16ths. <strong>Chance</strong> — how often the selected note plays when the clip comes round.</li>
                     <li><strong>Long clips scroll sideways</strong> — scroll with the trackpad, wheel or finger; the note names stay at the left. <strong>Zoom − / +</strong> sets how wide a beat is (kept between visits).</li>
                     <li><strong>Follow playhead</strong> — the marker runs to the middle of the view, then the clip scrolls under it until the clip end reaches the right edge, and the marker runs on to the end. Scrolling sideways by hand turns it off (scrolling up and down does not); tick it again to return to the playing position.</li>
                 </ul>
@@ -388,25 +389,43 @@
                 <ul>
                     <li><strong>▶ Play</strong> — starts the transport: MIDI clock, metronome and playing clips. Clips and songs queued while stopped all start together at that moment. While it plays the button is <strong>⏸ Pause</strong>: everything stops where it is (clips stay chosen, songs keep their place) and <strong>▶ Play</strong> carries on from the same beat. Pause is not available while recording or with an external clock.</li>
                     <li><strong>⏹ Stop</strong> — stops all playback (also from a pause). Songs that were playing go back to their first step and wait, queued, for the next Play.</li>
-                    <li><strong>Post-record</strong> — what a take does when it stops. <em>Play</em>: loops. <em>Overdub</em>: loops and each press records a new layer.</li>
-                    <li><strong>Metro</strong> — toggles the click; the dropdown sets beats per bar. <strong>Tap</strong> — tap tempo.</li>
-                    <li><strong>Reset</strong> — clears all clips, clears track channel assignments, restores the default tracks and clips per track, and sets Post-record to Play.</li>
+                    <li><strong>After recording</strong> — what a take does when it stops. <em>Play</em>: loops. <em>Overdub</em>: loops and each press records a new layer.</li>
+                    <li><strong>Timing settings</strong> — <strong>Tempo</strong> and <strong>Tap</strong>; <strong>Quantize</strong> is the grid recorded notes go to; <strong>Loop bars</strong> is the length of the common loop (empty: automatic); <strong>Beats / bar</strong> and <strong>Metronome</strong>. The click plays on the Pi's own headphone jack.</li>
+                    <li><strong>Clock</strong> section — which clock leads: the DAW's own or that of a connected instrument. <strong>Calibrate</strong> measures how late an instrument sounds and sets the Audio offset.</li>
+                    <li><strong>Panic</strong> (top of the page) — ends notes that hang, on every instrument.</li>
+                    <li><strong>Reset</strong> — clears all clips, clears track channel assignments, restores the default tracks and clips per track, and sets After recording to Play.</li>
+                </ul>
+
+                <h4>🥁 Sampler</h4>
+                <ul>
+                    <li>Shown while an instrument with a sampler track the router knows (SEQTRAK: 7 pads) is connected. <strong>Press a pad</strong> to hear it and open its settings; every change is heard on the instrument at once. <strong>Read again</strong> shows changes made on the instrument itself.</li>
+                    <li><strong>The list and ‹ ›</strong> — put a factory sample on the pad. <strong>Undo</strong> brings back the sample before it, with its settings. <strong>One shot</strong>: a note plays the sample to its end; without it only while the note is held.</li>
+                    <li><strong>Own samples</strong> — <strong>Upload</strong> brings an audio file (up to 3 minutes, kept as mono); <strong>Record</strong> takes what the router hears, from the first sound until 1.5 seconds of silence or <strong>Stop</strong>. They stay on the router.</li>
+                    <li><strong>Cutting</strong> — by <em>Hits</em>, <em>Equal parts</em> or <em>Beats</em> at a tempo. Press a piece in the picture to hear it here, then send it to the chosen pad, or the pieces to the pads from the chosen one on. A pad holds up to 16 seconds.</li>
+                    <li>Stop the DAW and the instrument before sending own samples. <strong>Save the project on the instrument</strong> afterwards: without it the pads are lost when it is switched off.</li>
+                </ul>
+
+                <h4>🎬 Scenes</h4>
+                <ul>
+                    <li>A scene is a fixed combination of clips, one for each track (– is silent), saved with the session. <strong>Scene from current clips</strong> takes the clips that play or are queued now. <strong>Press the number of a scene</strong> to start all its clips together.</li>
+                    <li><strong>Song</strong> in this section plays the scenes one after another by themselves, each as long as its longest clip; the clips of the next scene show as Queued. The songs of the tracks are off meanwhile and come back, from their beginning, when it is switched off.</li>
+                    <li>Scenes go along with the export and import of the whole session; after an export save the project on the instrument. To hear them as a song on the SEQTRAK: hold ALL and press PROJECT↑ (Song mode), then Play. In Song mode it follows its own scenes, except on tracks with Song on in the DAW; outside it follows the DAW.</li>
                 </ul>
 
                 <h4>💾 Sessions</h4>
                 <ul>
                     <li><strong>Save</strong> — saves all clips, notes, songs, BPM and mode to <code>sessions/&lt;name&gt;.json</code>.</li>
                     <li><strong>Load</strong> — lists saved sessions to load or delete. The title at the top of the page is the name of the session last loaded or saved.</li>
-                    <li><strong>Scenes</strong> — fixed combinations of clips, one for each track (– is silent), saved with the session. <strong>+ Scene</strong> takes the clips that play now; a press on the number of a scene starts all its clips together. The <strong>Song</strong> button of the scenes plays them one after another by themselves, each as long as its longest clip; the songs of the tracks are switched off with it and come back, from their beginning, when it is switched off; then scenes are changed by hand again. A track with <strong>Song</strong> on keeps to its own song. Export and import of the whole session take the scenes along; after an export save the project on the instrument. To hear that song on the SEQTRAK: hold ALL and press PROJECT↑ (Song mode), then Play. In Song mode it follows its scenes, except on tracks with Song on in the DAW; outside it follows the DAW.</li>
                     <li><strong>Export / import icons</strong> next to Load (shown while an instrument with its own sequencer is connected) — write the whole session into the project chosen on the instrument, or read every pattern with notes of every track from it. The scenes go with it, both ways.</li>
-                    <li>Routing presets (Routing → Save / 📂 Load) store routing only and are separate from sessions.</li>
+                    <li>Routing presets (Routing → <strong>Save</strong> / <strong>📂 Load</strong>) store routing only and are separate from sessions.</li>
                 </ul>
 
                 <h4>🔊 Audio</h4>
                 <ul>
+                    <li><strong>Input</strong> — the sound card the Pi listens to. <strong>Output</strong> — where Pi out plays: a DAC on the Pi or the headphone jack.</li>
                     <li><strong>Listen</strong> — hear the audio interface live in this browser. <strong>Pi out</strong> — play it on the Pi's chosen Output; the knob sets its volume (0 dB plays it exactly as it is). A microphone near the speakers will howl.</li>
                     <li><strong>Noise</strong> — a noise filter on the Pi's audio input, shared by everyone who listens (the listen page, the headphone jack and this page). It learns the steady hiss and takes it out, also while music plays, and mutes what is left in the pauses. <em>Light</em> takes about 6–8 dB off the hiss; <em>Strong</em> about 10–14 dB (a very steady, noise-like sound that lasts more than about 20 seconds can be dulled); <em>Off</em> plays the audio as it arrives. Held notes and chords are left alone.</li>
-                    <li><strong>Stream and Buffer</strong> — <em>Stream</em> is how the Pi sends the audio to every listener: Opus is encoded once on the Pi and shared, so it needs a fraction of the Wi-Fi traffic of the raw stream (96 kbit/s instead of about 1500). Pick a lower bitrate for a weak connection. <em>Buffer</em> is the delay this browser keeps against Wi-Fi hiccups; Auto adapts to the connection (the listen page always uses Auto).</li>
+                    <li><strong>Stream and Buffer</strong> — <em>Stream</em> is how the Pi sends the audio to every listener: Opus is encoded once on the Pi and shared, so it needs a fraction of the Wi-Fi traffic of the raw stream (96 kbit/s instead of about 1500). Pick a lower bitrate for a weak connection. <em>Buffer</em> is the delay this browser keeps against Wi-Fi hiccups; Auto adapts to the connection (the listen page always uses Auto). <em>Packets</em>: Efficient lets more phones listen, at a little more delay.</li>
                     <li><strong>Listen page</strong> — open <code>http://&lt;pi-address&gt;/</code> on any phone or computer: one big play button with the voice level and a visualization around it. It has no controls; the filter is set here.</li>
                 </ul>
 
@@ -419,7 +438,7 @@
 
                 <h4>🤖 MCP and home Wi-Fi</h4>
                 <ul>
-                    <li><strong>MCP</strong> shows the address, port and token for an LLM program: the cable's address when the Pi is on a cable, else that of the home Wi-Fi. <strong>New token</strong> lets in only programs that send it; this page stays open to everyone on the network. <strong>Connect</strong> joins the Pi to your home Wi-Fi while its own network stays on. That needs 5 GHz, channel 36, 40, 44 or 48. The Pi's network restarts for about half a minute; then press <strong>Keep</strong> within 5 minutes, or the Pi goes back by itself.</li>
+                    <li><strong>MCP</strong> shows the address, port and token for an LLM program, which can then play, write sessions and scenes, choose sounds, and cut samples onto the pads: the cable's address when the Pi is on a cable, else that of the home Wi-Fi. <strong>New token</strong> lets in only programs that send it; this page stays open to everyone on the network. <strong>Connect</strong> joins the Pi to your home Wi-Fi while its own network stays on. That needs 5 GHz, channel 36, 40, 44 or 48. The Pi's network restarts for about half a minute; then press <strong>Keep</strong> within 5 minutes, or the Pi goes back by itself.</li>
                     <li><strong>Change</strong> under Home Wi-Fi tries another network. The one before stays saved until you press <strong>Keep</strong>: without it the Pi goes back to that one after 5 minutes.</li>
                     <li><strong>Own Wi-Fi</strong>: Rename gives the Pi's own network another name; it restarts, and every device has to join it again under the new name, with the same password.</li>
                     <li><strong>Turn off</strong> under Own Wi-Fi leaves the Pi on the home Wi-Fi only (then any channel does). The page is at the address shown under MCP, or at <code>http://midirouter.local:3000</code>. When the home Wi-Fi is not there at the start, or is gone for 2 minutes, the Pi's own Wi-Fi comes back by itself.</li>
