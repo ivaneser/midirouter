@@ -1,14 +1,17 @@
 /* === Sampler: the pads of a sampler track inside a connected instrument. A press plays the pad and opens its settings;
    another sample from the instrument's own list goes on it at once. Everything is kept by the instrument, in its project. === */
+import { attachMidiKnob } from './midi-knob.js?v=27';
+import { createEnvelope, createLevels } from './universal-widgets.js?v=12';
+
 const RATE = 44100, BLOCK = 16, RETRY_MS = 1500, ANSWER_MS = 20000, SEND_MS = 90000;
 const both = value => (value > 0 ? `+${value}` : String(value));
 const seconds = samples => `${(samples / RATE).toFixed(samples < RATE ? 3 : 2)} s`;
-const SLIDERS = [
-    ['level', 'Level', 0, 127, 1, String], ['pan', 'Pan', -63, 63, 1, v => (v ? `${v < 0 ? 'L' : 'R'}${Math.abs(v)}` : 'C')],
-    ['pitch', 'Pitch', -24, 24, 1, v => `${both(v)} st`], ['fine', 'Fine', -64, 63, 1, both],
-    ['attack', 'Attack', 0, 127, 1, String], ['release', 'Release', 0, 127, 1, String],
-    ['eqLow', 'Low EQ', -12, 12, 0.375, v => `${both(Number(v.toFixed(1)))} dB`], ['eqHigh', 'High EQ', -12, 12, 0.375, v => `${both(Number(v.toFixed(1)))} dB`],
+const KNOBS = [   // key, label, lowest, highest, value of a double click, text
+    ['level', 'Level', 0, 127, 100, String], ['pan', 'Pan', -63, 63, 0, v => (v ? `${v < 0 ? 'L' : 'R'}${Math.abs(v)}` : 'C')],
+    ['pitch', 'Pitch', -24, 24, 0, v => `${both(v)} st`], ['fine', 'Fine', -64, 63, 0, both],
 ];
+const EQ_STEP = 0.375;   // dB
+const EQ = [['eqLow', 'Low EQ'], ['eqHigh', 'High EQ']].map(([key, label]) => ({ name: key, label, min: -32, max: 32, default: 0, format: v => `${both(Number((v * EQ_STEP).toFixed(1)))} dB` }));
 
 /** The samples of the list by group, in the order of their numbers: [[group, [[number, name], …]], …]. */
 export function samplesByGroup(samples) {
@@ -90,12 +93,13 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
 
     // ---- The settings of the chosen pad ----
     const inputs = new Map();   // key -> { input, output, text }
-    function slider(key, label, min, max, step, text, onInput) {
-        const input = make('input', { type: 'range', min, max, step }), output = make('output');
+    function knob([key, label, min, max, reset, text]) {
+        const input = make('input', { type: 'range', className: 'midi-knob-input', min, max, step: 1 }), output = make('output', { className: 'midi-knob-value' });
         input.setAttribute('aria-label', label);
-        input.addEventListener('input', () => { onInput(Number(input.value)); output.textContent = text(pad()[key]); input.value = String(pad()[key]); });
+        const dial = make('span', { className: `midi-knob${min < 0 ? ' bipolar' : ''}` }, make('span', { className: 'midi-knob-face' }), input);
+        attachMidiKnob(input, dial, output, value => set({ [key]: value }), { reset, text });
         inputs.set(key, { input, output, text });
-        return make('label', {}, make('span', { textContent: label }), input, output);
+        return make('label', { className: 'sampler-knob' }, make('span', { textContent: label }), dial, output);
     }
     const list = make('select', { title: 'The sample of this pad, from the list of the instrument' });
     list.setAttribute('aria-label', 'Sample');
@@ -109,16 +113,24 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
     const oneShot = button('One shot', 'On: a note plays the sample to its end. Off: only while it is held', () => { set({ oneShot: !pad().oneShot }); render(); });
     const whole = button('Whole sample', 'Play the sample from its beginning to its end', () => { set({ start: 0, end: pad().length - 1 }); render(); });
     const title = make('h3');
+    // Attack and release as the graph the synths have; it reads and moves the chosen pad.
+    const envelope = createEnvelope({ title: 'Envelope', attack: { name: 'attack' }, release: { name: 'release' } },
+        { get: ({ name }) => pad()?.[name], set: ({ name }, value) => set({ [name]: value }) });
+    const eq = createLevels({ controls: EQ }, { get: ({ name }) => pad()?.[name] / EQ_STEP, set: ({ name }, value) => set({ [name]: value * EQ_STEP }) });
     // The sample as a bar; its two round handles cut it at the beginning and at the end.
-    const handle = (key, label) => slider(key, label, 0, 1, BLOCK, seconds, v => { set(movePoint(pad(), key, v)); drawRegion(); });
+    function handle(key, label) {
+        const input = make('input', { type: 'range', min: 0, max: 1, step: 1 }), output = make('output');
+        input.setAttribute('aria-label', label);
+        input.addEventListener('input', () => { set(movePoint(pad(), key, Number(input.value))); output.textContent = seconds(pad()[key]); input.value = String(pad()[key]); drawRegion(); });
+        inputs.set(key, { input, output, text: seconds });
+    }
     handle('start', 'Start'); handle('end', 'End');
     const region = make('div', { className: 'sampler-region' }, make('i'), inputs.get('start').input, inputs.get('end').input);
     editor.append(title,
         make('div', { className: 'sampler-choice' }, previous, list, following, undo, mute, loop, oneShot),
         region,
         make('div', { className: 'sampler-points' }, inputs.get('start').output, whole, inputs.get('end').output),
-        make('div', { className: 'sampler-sliders' },
-            ...SLIDERS.map(([key, label, min, max, by, text]) => slider(key, label, min, max, by, text, v => set({ [key]: v })))));
+        make('div', { className: 'sampler-sound' }, envelope, make('div', { className: 'sampler-knobs' }, ...KNOBS.map(knob)), eq));
     refresh.addEventListener('click', read);
 
     function drawRegion() {
@@ -162,11 +174,13 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
         for (const [node, on] of [[mute, p.muted], [loop, p.loop], [oneShot, p.oneShot]]) { node.classList.toggle('on', on); node.setAttribute('aria-pressed', String(on)); }
         whole.disabled ||= p.start === 0 && p.end >= p.length - 1;
         for (const [key, { input, output, text }] of inputs) {
-            if (key === 'start' || key === 'end') { input.max = String(Math.max(1, p.length - 1)); input.step = '1'; }
+            if (key === 'start' || key === 'end') input.max = String(Math.max(1, p.length - 1));
             input.disabled = locked || p.empty;
             input.value = String(p[key]);
             output.textContent = text(p[key]);
+            input.dispatchEvent(new Event('knob-sync'));
         }
+        for (const widget of [envelope, eq]) { widget.inert = locked || Boolean(p.empty); widget.dispatchEvent(new Event('widget-sync')); }
         drawRegion();
     }
 

@@ -815,7 +815,7 @@ export function createOscillator(plan, io) {
 
 // ---- mixer and bars -----------------------------------------------------------------------------------------
 
-/** Vertical faders side by side (a mixer). */
+/** Vertical faders side by side (a mixer); one that goes below zero fills from its middle. `format(value)` of a control is its text. */
 export function createLevels(plan, io) {
     const { wrap } = frame('levels', '', plan.controls, () => syncs.forEach(fn => fn()));
     const row = html('div', 'uw-faders');
@@ -828,6 +828,7 @@ export function createLevels(plan, io) {
         track.setAttribute('aria-label', label(d));
         track.setAttribute('aria-valuemin', String(lo(d)));
         track.setAttribute('aria-valuemax', String(hi(d)));
+        if (bipolar(d)) track.classList.add('bipolar');
         const fillEl = html('div', 'uw-fader-fill');
         track.appendChild(fillEl);
         const value = html('output', 'uw-fader-value');
@@ -835,8 +836,10 @@ export function createLevels(plan, io) {
         row.appendChild(cell);
         let current = read(io, d);
         const draw = () => {
-            fillEl.style.height = `${fracOf(d, current) * 100}%`;
-            value.textContent = String(Math.round(current));
+            const at = fracOf(d, current), from = bipolar(d) ? fracOf(d, zeroOf(d)) : 0;
+            fillEl.style.bottom = `${Math.min(at, from) * 100}%`;
+            fillEl.style.height = `${Math.abs(at - from) * 100}%`;
+            value.textContent = d.format ? d.format(current) : String(Math.round(current));
             track.setAttribute('aria-valuenow', String(current));
         };
         const set = v => { v = clamp(Math.round(v), lo(d), hi(d)); if (v !== current) { current = v; io.set(d, v); } draw(); };

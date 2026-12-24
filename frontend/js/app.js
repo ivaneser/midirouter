@@ -1,16 +1,16 @@
 /* === MIDI Router — auto-connect all to all === */
 
-import { DeviceManager } from './device-manager.js?v=129';
+import { DeviceManager } from './device-manager.js?v=130';
 import { DAWUI } from './daw-ui.js?v=102';
 import { ConfigEditor } from './config-editor.js';
 import { PianoRoll } from './piano-roll.js?v=61';
 import { AudioListener, sliderToGain } from './audio-listener.js?v=15';
-import { attachMidiKnob } from './midi-knob.js?v=26';
+import { attachMidiKnob } from './midi-knob.js?v=27';
 import { MidiKeyboard } from './midi-keyboard.js?v=58';
 import { SectionOrder } from './section-order.js?v=7';
 import { setupBluetooth } from './bluetooth.js?v=4';
 import { setupScenes } from './scenes.js?v=4';
-import { setupSampler } from './sampler.js?v=2';
+import { setupSampler } from './sampler.js?v=3';
 import { setupOwnSamples } from './own-samples.js?v=2';
 import { deviceOfPort } from './synth-catalog.js?v=37';
 import { setupMcp } from './mcp.js?v=5';

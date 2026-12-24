@@ -1,7 +1,7 @@
 // A native range input supplies keyboard and screen-reader behavior; pointer
 // dragging turns the dial without jumping to a value on the initial touch.
 // `center` marks a bipolar control (detune, semitone): the arc grows from the middle and the
-// readout counts away from it. Double-click returns to `reset` (the centre or the default).
+// readout counts away from it (or shows what `text(value)` gives). Double-click returns to `reset` (the centre or the default).
 export function attachMidiKnob(input, dial, readout, onChange, options = {}) {
     const min = Number(input.min);
     const max = Number(input.max);
@@ -32,7 +32,7 @@ export function attachMidiKnob(input, dial, readout, onChange, options = {}) {
         dial.style.setProperty('--knob-start', `${from * 270}deg`);
         dial.style.setProperty('--knob-fill', `${to * 270}deg`);
         dial.style.setProperty('--knob-angle', `${-135 + fraction * 270}deg`);
-        const text = bipolar ? (value === center ? '0' : `${value > center ? '+' : '−'}${format(Math.abs(value - center))}`) : format(value);
+        const text = options.text ? options.text(value) : bipolar ? (value === center ? '0' : `${value > center ? '+' : '−'}${format(Math.abs(value - center))}`) : format(value);
         readout.textContent = text;
         input.setAttribute('aria-valuetext', text);
     };

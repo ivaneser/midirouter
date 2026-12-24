@@ -1,8 +1,8 @@
 /* === Device Manager — MIDI device management === */
-import { attachMidiKnob } from './midi-knob.js?v=26';
+import { attachMidiKnob } from './midi-knob.js?v=27';
 import { planWidgets, createXYPad, createAdsrGraph } from './synth-widgets.js?v=5';
 import { planNrpnWidgets, createNrpnWidget } from './nrpn-widgets.js?v=24';
-import { planUniversal, createUniversalWidget, createBars, isSlider } from './universal-widgets.js?v=11';
+import { planUniversal, createUniversalWidget, createBars, isSlider } from './universal-widgets.js?v=12';
 import { connectedDevices, uniquePorts } from './connected-devices.js';
 import { groupSynthControls } from './synth-layout.js?v=24';
 import { buildStages } from './synth-stages.js?v=4';
