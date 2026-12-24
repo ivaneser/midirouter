@@ -116,7 +116,9 @@ class MIDIRouterWorker {
     sequencer(target, op, args = {}) {
         return new Promise(resolve => {
             const id = `${Date.now()}-${Math.random()}`;
-            const done = msg => { clearTimeout(timer); this.events.off('device-sequencer', onResult); const { type, id: _, ...result } = msg; resolve(result); };
+            const done = msg => { clearTimeout(timer); this.events.off('device-sequencer', onResult); const { type, id: _, ...result } = msg; resolve(result);
+                if (result.ok && op === 'replace_project') this.controlsRestored?.();   // a new project has settings of its own
+            };
             const onResult = msg => { if (msg.id === id) done(msg); };
             // A whole project is every pattern of every track: it takes much longer than a few patterns.
             const timer = setTimeout(() => done({ ok: false, error: 'the instrument did not finish in time' }), ['replace_project', 'import_project'].includes(op) ? 600000 : 180000);
@@ -140,7 +142,10 @@ class MIDIRouterWorker {
                 this.partTypeRead?.(msg.target, { [msg.part]: msg.value });
                 break;
             case 'device_part_sound':
-                this.partSoundChanged?.(msg.target, msg.part);
+                this.partSoundChanged?.(msg.target, msg.part, true);
+                break;
+            case 'device_controls_moved':
+                for (const { target, channel, cc, value } of msg.controls) this.noteControl(target, channel, cc, value);
                 break;
             case 'device_sequencer_result':
                 this.events.emit('device-sequencer', msg);
@@ -199,7 +204,9 @@ class MIDIRouterWorker {
                     const before = this.dawState?.tracks?.[t]?.clips?.[s];
                     if (!clip.events && before?.sig === clip.sig) clip.events = before.events;
                 }));
+                const restored = this.dawState && this.dawState.deviceControlsRev !== msg.state.deviceControlsRev;
                 this.dawState = msg.state;
+                if (restored) this.controlsRestored?.();
                 break;
 
             case 'daw_progress':
@@ -363,6 +370,7 @@ class MIDIRouterWorker {
         const nrpn = deviceCatalog.forPort(target)?.map.controls_cc?.find(c => c.cc === cc && c.nrpn !== undefined)?.nrpn;
         if (nrpn !== undefined && state.deviceNrpns) state.deviceNrpns = state.deviceNrpns.filter(n => !(deviceChannelKey(n.target) === key && n.channel === channel && n.nrpn === nrpn));
         this._broadcast({ type: 'device-control', target, channel, cc, value });
+        this.controlNoted?.(target, channel, cc, value);
     }
 
     // NRPN writes [{ nrpn, raw }] to one instrument channel. The worker sends and remembers them for the
@@ -498,7 +506,7 @@ router.partTypeRead = (port, values) => {
 const typesAsked = new Set();
 function readPartTypes() {
     const ports = portNames();
-    for (const port of [...typesAsked]) if (!ports.includes(port)) typesAsked.delete(port);
+    for (const port of [...typesAsked]) if (!ports.includes(port)) { typesAsked.delete(port); trackStates.delete(port); }
     for (const port of ports) {
         const parts = switchableParts(port);
         if (!parts.length || typesAsked.has(port)) continue;
@@ -507,44 +515,77 @@ function readPartTypes() {
         setTimeout(() => router.sequencer(port, 'part_types', { parts }).then(result => {
             if (result.ok) router.partTypeRead(port, result.types);
             else { typesAsked.delete(port); console.log(`[DEVICES] Track types of ${port} unknown: ${result.error}`); }
-            if (result.ok) readTrackEffects(port, (fixedTracks(deviceOfPort(port)?.id) ?? []).map((_, i) => i + 1));
+            if (result.ok) readTrackState(port, trackParts(port));
         }), 2000);
     }
 }
 
-// The effects of the instrument's tracks (insertion A and B): read when it is connected and after a track gets another sound,
-// noted when the router sets one, and every page gets them, so the effect's sliders carry their names from the start.
-const trackEffectValues = new Map();   // port -> { part: { sndp: value } }
-const soundValuesMessage = port => ({ type: 'device-sound-values', port, values: trackEffectValues.get(port) ?? {} });
-function noteTrackEffects(port, values) {
-    const known = trackEffectValues.get(port) ?? {};
-    for (const [part, sounds] of Object.entries(values)) known[part] = { ...known[part], ...sounds };
-    trackEffectValues.set(port, known);
-    router._broadcast({ ...soundValuesMessage(port), values });
+// The settings of the instrument's tracks: their effects, the values of their knobs and their presets. Read when it is
+// connected, after a track gets another sound and after its project changed; noted when the router sets one or a knob is moved
+// on the instrument. Every page gets them, so the knobs stand where the instrument has them.
+const trackStates = new Map();   // port -> { values: { part: { sndp: value } }, controls: { part: { cc: value } }, project }
+const trackParts = port => (fixedTracks(deviceOfPort(port)?.id) ?? []).map((_, i) => i + 1);
+const soundValuesMessage = port => ({ type: 'device-sound-values', port, values: trackStates.get(port)?.values ?? {}, controls: trackStates.get(port)?.controls ?? {} });
+function noteTrackState(port, { values = {}, controls = {} }) {
+    const known = trackStates.get(port) ?? { values: {}, controls: {} };
+    trackStates.set(port, known);
+    for (const [kept, news] of [[known.values, values], [known.controls, controls]]) for (const [part, of] of Object.entries(news)) kept[part] = { ...kept[part], ...of };
+    router._broadcast({ type: 'device-sound-values', port, values, controls });
 }
-function readTrackEffects(port, parts, tries = 3) {
-    router.sequencer(port, 'track_effects', { parts }).then(result => {
-        if (result.ok) noteTrackEffects(port, result.values);
+function readTrackState(port, parts, { keepSounds = false, tries = 3 } = {}) {
+    router.sequencer(port, 'track_state', { parts, keepSounds }).then(result => {
+        if (result.ok) noteTrackState(port, result);
         // Busy with another request (a pattern written, a type read): later.
-        else if (tries > 1) setTimeout(() => readTrackEffects(port, parts, tries - 1), 1500);
-        else console.log(`[DEVICES] Track effects of ${port} unknown: ${result.error}`);
+        else if (tries > 1) setTimeout(() => readTrackState(port, parts, { keepSounds, tries: tries - 1 }), 1500);
+        else console.log(`[DEVICES] Track settings of ${port} unknown: ${result.error}`);
     });
 }
-// A new sound brings its own effects: read them once the instrument has loaded it (several changes share one read).
-const effectRereads = new Map();
-router.partSoundChanged = (port, part) => {
-    if (!trackEffectValues.has(port)) return;   // never read: the instrument cannot answer
-    const waiting = effectRereads.get(port) ?? { parts: new Set() };
-    waiting.parts.add(part);
+// A new sound brings its own settings: read them once the instrument has loaded it (several changes share one read).
+// `own`: it was chosen on the instrument, so its preset is read as well.
+const stateRereads = new Map();
+router.partSoundChanged = (port, part, own = false) => {
+    if (!trackStates.has(port)) return;   // never read: the instrument cannot answer
+    const waiting = stateRereads.get(port) ?? { own: new Set(), chosen: new Set() };
+    waiting[own ? 'own' : 'chosen'].add(part);
     clearTimeout(waiting.timer);
-    waiting.timer = setTimeout(() => { effectRereads.delete(port); readTrackEffects(port, [...waiting.parts].sort((a, b) => a - b)); }, 700);
-    effectRereads.set(port, waiting);
+    waiting.timer = setTimeout(() => {
+        stateRereads.delete(port);
+        const own = [...waiting.own].filter(p => !waiting.chosen.has(p));
+        for (const [parts, keepSounds] of [[own, false], [[...waiting.chosen], true]]) if (parts.length) readTrackState(port, parts.sort((a, b) => a - b), { keepSounds });
+    }, 700);
+    stateRereads.set(port, waiting);
 };
+// A control set by the router or moved on the instrument, for the pages opened later and the tools.
+router.controlNoted = (target, channel, cc, value) => {
+    for (const [port, { controls }] of trackStates) if (deviceChannelKey(port) === deviceChannelKey(target)) controls[channel] = { ...controls[channel], [cc]: value };
+};
+// A loaded session sent its own knob values and presets: the others are as the instrument has them.
+router.controlsRestored = () => { for (const port of trackStates.keys()) if (portNames().includes(port)) for (const part of trackParts(port)) router.partSoundChanged(port, part); };
+// Mutes and the project are never told by the instrument: they are asked for while a page is open, and rarely when the answers
+// take long (Bluetooth), so that the notes keep their time.
+const QUIET_MS = 3000;
+async function pollQuietState() {
+    let next = QUIET_MS;
+    for (const port of wss?.clients?.size ? [...trackStates.keys()].filter(port => portNames().includes(port)) : []) {
+        const start = performance.now(), known = trackStates.get(port);
+        const result = await router.sequencer(port, 'quiet_state', { parts: trackParts(port) });
+        next = Math.max(next, (performance.now() - start) * 20);
+        if (!result.ok) continue;
+        const changed = Object.fromEntries(Object.entries(result.controls).filter(([part, values]) => Object.entries(values).some(([cc, value]) => known.controls[part]?.[cc] !== value)));
+        if (Object.keys(changed).length) noteTrackState(port, { controls: changed });
+        if (known.project !== undefined && known.project !== result.project) readTrackState(port, trackParts(port));
+        known.project = result.project;
+    }
+    setTimeout(pollQuietState, Math.min(next, 60000)).unref();
+}
+setTimeout(pollQuietState, QUIET_MS).unref();
 // MIDI the router sends to an instrument: an effect type it sets is noted.
 function noteSentMidi(port, bytes) {
-    if (bytes?.[0] !== 0xf0 || !trackEffectValues.has(port)) return;
+    if (bytes?.[0] !== 0xf0 || !trackStates.has(port)) return;
     const write = effectWrite(bytes);
-    if (write) noteTrackEffects(port, { [write.track + 1]: { [write.sndp]: write.value } });
+    if (!write) return;
+    noteTrackState(port, { values: { [write.track + 1]: { [write.sndp]: write.value } } });
+    router.partSoundChanged(port, write.track + 1);   // another effect has other amounts
 }
 // Change a track's type: the instrument loses its patterns there (a copy is kept) and gets the first preset of the new type.
 async function changePartType(port, part, name) {
@@ -615,6 +656,8 @@ const mcp = createMcpServer({
         return true;
     },
     getDawState: () => router.dawState,
+    // What was read from an instrument for one channel: { cc: value }.
+    readControls: (target, channel) => Object.entries(Object.fromEntries(trackStates)).find(([port]) => deviceChannelKey(port) === deviceChannelKey(target))?.[1].controls[channel] ?? null,
     audio: { status: () => audioCapture.status(), snapshot: seconds => audioCapture.snapshot(seconds), hold: () => audioCapture.hold(), ready: () => audioCapture.ready() },
     // The sound card the router records from (the page's Audio panel Input): what every recording tool hears.
     audioInput: {
@@ -835,7 +878,7 @@ function startServer() {
         ws.send(JSON.stringify({ type: 'device-configs', devices: deviceCatalog.devices() }));
         for (const message of deviceLists()) ws.send(JSON.stringify(message));
         for (const port of portNames()) if (switchableParts(port).length) ws.send(JSON.stringify(partTypeMessage(port)));
-        for (const port of portNames()) if (trackEffectValues.has(port)) ws.send(JSON.stringify(soundValuesMessage(port)));
+        for (const port of portNames()) if (trackStates.has(port)) ws.send(JSON.stringify(soundValuesMessage(port)));
         ws.send(JSON.stringify({ type: 'audio-quality', quality: audioSettings.quality }));
         ws.send(JSON.stringify({ type: 'audio-packing', packing: audioSettings.packing }));
         ws.send(JSON.stringify({ type: 'devices', ...router.getPorts() }));

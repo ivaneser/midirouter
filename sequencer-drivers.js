@@ -15,13 +15,15 @@
 // Who plays is the instrument's transport: running, it plays its own patterns; stopped (the router sends it no Start),
 // it sounds the notes it is sent. No driver function is needed for it.
 // Optional: muteNow(link, track, on), trackSound(link, track) -> the preset the track plays (from 1) or null, enableReplies(link), partType(link, track), setPartType(link, track, value), snapshot(link, track),
-//   trackEffects(link, track), unasked(bytes) -> { partType: { part, value } } | { sound: { part } } | { songMode } | { scene } | null.
+//   trackState(link, track) -> { effects: { sndp }, controls: { cc: value }, sound }, quietState(link, tracks) (what it never tells by
+//   itself), unasked(bytes) -> { control: { part, cc, value } } | { changed: { part } } | { partType: { part, value } } | { sound: { part } } | { songMode } | { scene } | null.
 // A song of scenes (limits.scenes, limits.sceneSteps): readScenes(link) -> { project, songMode, scenes: [{ steps (0: automatic),
 //   patterns, solo, muted, elements }] }, writeScenes(link, scenes, { project, was, keep }), inSongMode(link); while songMode is on the
 //   instrument chooses the patterns of its scenes, except on the tracks that play a song of the DAW.
 // A sampler track (sampler): { pads, channel (from 1), firstNote, status(link), read(link, pads) -> the pads, set(link, pad, values, length), load(link, pad, number),
 //   maxSeconds, sampleRate, send(link, pcm) -> { wave, length } (own audio into the instrument), put(link, pad, { wave, length, name }, values) }.
 import * as p7f1c0c from './device-sequencer.js';
+import * as state7f1c0c from './device-state.js';
 import * as sampler7f1c0c from './device-sampler.js';
 
 export { SequencerError } from './device-sequencer.js';
@@ -44,9 +46,10 @@ const patterns7f1c0c = {
     partType: p7f1c0c.partType,
     setPartType: p7f1c0c.setPartType,
     snapshot: p7f1c0c.snapshot,
-    trackEffects: p7f1c0c.trackEffects,
+    trackState: state7f1c0c.trackState,
+    quietState: state7f1c0c.quietState,
     trackSound: p7f1c0c.trackSound,
-    unasked: p7f1c0c.unasked,
+    unasked: bytes => p7f1c0c.unasked(bytes) ?? state7f1c0c.toldControl(bytes),
     readScenes: p7f1c0c.readScenes,
     inSongMode: p7f1c0c.inSongMode,
     writeScenes: p7f1c0c.writeScenes,

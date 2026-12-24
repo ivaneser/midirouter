@@ -144,7 +144,9 @@ Sessions also save device/channel Program Change selections made through the
 router. Loading a session sends those programs to connected matching outputs and
 updates the preset displays. Matching tolerates changed ALSA client numbers;
 ambiguous or missing outputs are skipped. Preset names are queried again where
-readback is supported. Changes made only on a synth's front panel are not tracked.
+readback is supported. Changes made only on a synth's front panel are not tracked,
+except on an instrument whose driver reads its settings (`trackState` in `sequencer-drivers.js`, addresses in `device-state.js`): its
+knob values, effects, mutes and presets are read when it is connected and followed when they change on it.
 This recalls preset slots, not edits to the sound or bank selections. Older sessions
 without `devicePresets` load normally without sending Program Change.
 

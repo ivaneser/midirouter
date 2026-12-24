@@ -65,6 +65,7 @@ export class DeviceManager {
         this._headerKnobs = [];   // the volume, pan and mute controls in the headers of the parts now shown
         // Last value sent per device+CC, so a re-opened panel shows what the synth was set to.
         this._controlValues = new Map();
+        this._readPorts = new Set();   // instruments whose knob values the router reads
         // NRPN values (raw, 14-bit) per device+channel+NRPN, from sessions and the MCP server. A knob whose
         // control names an NRPN shows it. _nrpnSeen is the last value the server reported, so a repeated
         // state message does not undo a knob moved since.
@@ -291,7 +292,8 @@ export class DeviceManager {
         if (revision === this._controlsRevision) return;
         const first = this._controlsRevision === undefined;
         this._controlsRevision = revision;
-        this._controlValues.clear();
+        // What was read from an instrument stays: a session replaces only the values it has, the rest is read again.
+        for (const key of [...this._controlValues.keys()]) if (![...this._readPorts].some(port => key.startsWith(`${port}:`))) this._controlValues.delete(key);
         for (const { target, channel, cc, value } of controls || []) this._controlValues.set(`${target}:${channel}:${cc}`, value);
         this._syncHeaderKnobs();
         if (!first) this.render();   // closes open panels; reopening shows the loaded values
@@ -1319,9 +1321,13 @@ export class DeviceManager {
         this._showSoundValues(target, channel);
     }
 
-    // Sound values the router read from an instrument ({ part: { sndp: value } }: the effects of its tracks): the controls
-    // show them, and an effect's sliders take the names of that effect.
-    updateSoundValues({ port, values }) {
+    // What the router read from an instrument: `controls` ({ part: { cc: value } }), the positions of its knobs, and `values`
+    // ({ part: { sndp: value } }), the effects of its tracks: the controls show them, and an effect's sliders take the names of that effect.
+    updateSoundValues({ port, values, controls }) {
+        if (controls) this._readPorts.add(port);
+        for (const [channel, ccs] of Object.entries(controls || {})) for (const [cc, value] of Object.entries(ccs)) {
+            if (this._controlValues.get(`${port}:${channel}:${cc}`) !== value) this.applyRemoteControl({ target: port, channel: Number(channel), cc: Number(cc), value });
+        }
         for (const [channel, sounds] of Object.entries(values || {})) {
             for (const [sndp, value] of Object.entries(sounds || {})) if (Number.isInteger(value)) this._sndpValues.set(`${port}:${channel}:${sndp}`, value);
             this._showSoundValues(port, Number(channel));

@@ -26,7 +26,8 @@ const GAP_MS = 2, REPLY_MS = 250, SETTLE_MS = 400, DUMP_REPLIES = 4, TRIES = 4, 
 // Measured on a SEQTRAK over Bluetooth: 128 steps in 3.9 s one by one, 0.35 s with 32 at once, none of 64 at once lost.
 const WINDOW = 32;
 const DRUM_TYPE = 1, MAX_GATE = 16383;
-const HEAD = [0xf0, 0x43], MODEL = [0x7f, 0x1c, 0x0c];
+const HEAD = [0xf0, 0x43];
+export const MODEL = [0x7f, 0x1c, 0x0c];
 
 const to14 = n => [n >> 7, n & 127];
 const from14 = (msb, lsb) => (msb << 7) | lsb;
@@ -80,8 +81,8 @@ export class SequencerLink {
         });
     }
 
-    async read(address) {
-        for (let i = 0; i < TRIES; i++) {
+    async read(address, tries = TRIES) {
+        for (let i = 0; i < tries; i++) {
             const data = await this._ask(address);
             if (data) {
                 if (++this.answered % 64 === 0) this.window = Math.min(this.maxWindow, this.window * 2);
@@ -94,7 +95,8 @@ export class SequencerLink {
     }
 
     // The answers to several requests, in their order, with up to `window` of them on their way at once.
-    async readAll(addresses) {
+    // With `missing` a request that gets no answer gives null instead of ending it all.
+    async readAll(addresses, { missing = false } = {}) {
         const answers = [];
         let next = 0, running = 0;
         await new Promise((resolve, reject) => {
@@ -103,7 +105,11 @@ export class SequencerLink {
                 while (running < this.window && next < addresses.length) {
                     const index = next++;
                     running++;
-                    this.read(addresses[index]).then(data => { answers[index] = data; running--; fill(); }, error => { next = addresses.length; reject(error); });
+                    this.read(addresses[index], missing ? 2 : TRIES).then(data => { answers[index] = data; running--; fill(); }, error => {
+                        if (missing) { answers[index] = null; running--; fill(); return; }
+                        next = addresses.length;
+                        reject(error);
+                    });
                 }
             };
             fill();
@@ -212,8 +218,8 @@ export async function setPartType(link, track, value) {
 // The sound a track plays: its number in the instrument's sound catalog (from 1), or null when the track does not tell
 // (the sampler track gives no answer). CurrentSound (01 1t 33) is that number - 1.
 export async function trackSound(link, track) {
-    try { return (await link.byte([1, 0x10 | track, 0x33])) + 1; }
-    catch (error) { if (error instanceof SequencerError) return null; throw error; }
+    const [data] = await link.readAll([[1, 0x10 | track, 0x33]], { missing: true });
+    return data?.length ? from14(data.length > 1 ? data[0] : 0, data.at(-1)) + 1 : null;
 }
 
 // Everything of a track before a change that deletes its patterns (a new type), to be kept as a copy restorePatterns puts back.

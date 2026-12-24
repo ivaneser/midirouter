@@ -12,6 +12,20 @@ export class VirtualSeqtrak {
             this.mem.set(`49 ${0x30 | t} 0`, [13, 47]);   // insertion B: LP-HP FILTER (1711)
             if (t !== 9) this.mem.set(`1 ${0x10 | t} 51`, [(761 + t) >> 7, (761 + t) & 127]);   // CurrentSound: sound 762 + t (the sampler, track 10, does not tell)
         }
+        // The settings of the tracks, those of the effects as slider positions, and the CC that sets each.
+        this.ccs = new Map();
+        for (let t = 0; t < 11; t++) {
+            for (const [cc, h, m, l, value] of [[7, 0x30, 0x50, 0, 100], [10, 0x30, 0x50, 1, 64], [0, 0x30, 0x50, 0x29, 0], [117, 0x31, 0x10, 3, 64], [118, 0x31, 0x10, 4, 64], [119, 0x31, 0x10, 5, 64],
+                [91, 0x31, 0x10, 0x19, 0], [94, 0x31, 0x10, 0x1a, 0], [25, 0x31, 0x10, 0x1c, 64], [65, 0x31, 0x10, 0x1e, 0], [5, 0x31, 0x10, 0x1f, 0], [26, 0x31, 0x10, 0x23, 1], [73, 0x31, 0x10, 0x2c, 64],
+                [75, 0x31, 0x10, t < 7 || t === 10 ? 0x2d : 0, 64], [0, 0x31, 0x10, t < 7 || t === 10 ? 0 : 0x2d, 64], [74, 0x31, 0x10, 0x36, 64], [71, 0x31, 0x10, 0x37, 64], [21, 0x31, 0x10, 0x48, 64], [20, 0x31, 0x10, 0x4d, 64],
+                [27, 0x31, 0x50, 0, 0], [29, 0x31, 0x50, 8, 3], [107, 1, 0x10, 0x5c, 10 + t], [108, 1, 0x10, 0x5d, 40 + t], [109, 1, 0x10, 0x5e, 100 + t],
+                ...[0x59, 0x5a, 0x5b, 0x5f, 0x60, 0x61].map((low, i) => [0, 1, 0x10, low, 20 * (i + 1)])]) {
+                this.mem.set(`${h} ${m | t} ${l}`, [value]);
+                if (cc) this.ccs.set(`${t} ${cc}`, `${h} ${m | t} ${l}`);
+            }
+            this.mem.set(`49 ${0x50 | t} 20`, [0, 100]);   // the gate of its arpeggio: 100 %
+        }
+        this.mem.set('72 9 0', [4]);
         this.patterns = Array.from({ length: 11 }, () => Array.from({ length: 6 }, () => []));   // raw events of 8 bytes
         this.retrigger = new Map();
         this.mem.set('1 16 23', [0]);
@@ -93,6 +107,8 @@ export class VirtualSeqtrak {
         if ((b[0] & 0xf0) === 0x90 && (b[0] & 15) === 10) this.played.push(b[1]);
         if ((b[0] & 15) < 7 && (b[0] & 0xf0) === 0xb0 && (b[1] === 0 || b[1] === 32)) this.bank[b[1]] = b[2];
         if ((b[0] & 0xf0) === 0xc0 && this.bank[0] === 62) this._factory(b[0] & 15, this.bank[32] << 7 | b[1]);
+        const place = (b[0] & 0xf0) === 0xb0 && (b[1] === 23 ? `48 ${0x50 | b[0] & 15} 41` : this.ccs.get(`${b[0] & 15} ${b[1]}`));
+        if (place) this.mem.set(place, [b[1] === 23 ? (b[2] >= 64 ? 0x7d : 0) : b[2]]);
         if (b[0] !== 0xf0) return;
         if ((b[2] & 0xf0) === 0) return this._receiveContent(b);
         const [h, m, l] = b.slice(6, 9), data = b.slice(9, -1);

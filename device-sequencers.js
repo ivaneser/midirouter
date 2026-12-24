@@ -11,10 +11,11 @@ const folderName = target => deviceName(target).replace(/[^\w-]+/g, '_') || 'dev
 // The sequencers of the connected instruments, one request at a time for each, whatever their protocol: each speaks
 // through its driver (sequencer-drivers.js). Before anything is written, what was there goes to `folder`/<instrument>/<time>.json.
 export class DeviceSequencers {
-    constructor({ daw, folder, protocolOf, send, link, samplesOf = () => [], onPartType = () => {}, onSound = () => {}, onPreset = () => {}, onScene = () => {}, onSongModeLeft = () => {} }) {
-        Object.assign(this, { daw, folder, protocolOf, send, linkOptions: link, samplesOf, onPartType, onSound, onPreset, onScene, onSongModeLeft });
+    constructor({ daw, folder, protocolOf, send, link, samplesOf = () => [], onPartType = () => {}, onSound = () => {}, onControl = () => {}, onPreset = () => {}, onScene = () => {}, onSongModeLeft = () => {} }) {
+        Object.assign(this, { daw, folder, protocolOf, send, linkOptions: link, samplesOf, onPartType, onSound, onControl, onPreset, onScene, onSongModeLeft });
         this.links = new Map();
         this.busy = new Set();
+        this.reading = new Map();   // instrument -> its settings being read: any other request waits for that
         this.padsBefore = new Map();   // instrument and pad -> the sample and settings it had before another sample was put there
         this.songMode = new Set();   // instruments that play their own song: they choose the patterns, except on tracks that play a song of the DAW
     }
@@ -37,6 +38,8 @@ export class DeviceSequencers {
         // Its patterns are those of the scene now.
         if (this.songMode.has(port) && (told?.songMode || told?.scene !== undefined)) this.onScene(port);
         if (told?.sound) this.onSound(port, told.sound.part);   // its effects may have changed with it
+        if (told?.changed) this.onSound(port, told.changed.part);
+        if (told?.control) this.onControl(port, told.control.part, told.control.cc, told.control.value);
         return false;
     }
 
@@ -58,13 +61,16 @@ export class DeviceSequencers {
             send_scenes: () => this._sendScenes(target, driver, needs('writeScenes'), link), import_scenes: () => this._importScenes(target, driver, needs('readScenes'), link), restore_scenes: () => this._restoreScenes(target, needs('writeScenes'), link, args),
             sampler_read: () => this._readSampler(target, needs('sampler'), link, args), sampler_set: () => this._setPad(target, needs('sampler'), link, args),
             sampler_load: () => this._loadSample(target, needs('sampler'), link, args), sampler_undo: () => this._undoSample(target, needs('sampler'), link, args), sampler_send: () => this._sendSample(target, needs('sampler'), link, args),
-            part_types: () => this._partTypes(target, driver, needs('partType'), link, args), track_effects: () => this._trackEffects(needs('trackEffects'), link, args),
+            part_types: () => this._partTypes(target, driver, needs('partType'), link, args), track_state: () => this._trackState(needs('trackState'), link, args), quiet_state: () => this._quietState(needs('quietState'), link, args),
             set_part_type: () => this._setPartType(target, driver, link, args) }[op];
         if (!action) throw new SequencerError(`unknown action "${op}"`);
+        while (this.reading.has(target)) await this.reading.get(target);
         if (this.busy.has(target)) throw new SequencerError('the instrument is still busy with the previous request');
         const link = this._link(target, driver);
         this.busy.add(target);
-        try { return await action(); } finally { this.busy.delete(target); }
+        let read = null;
+        if (op === 'track_state' || op === 'quiet_state') this.reading.set(target, new Promise(resolve => { read = resolve; }));
+        try { return await action(); } finally { this.busy.delete(target); if (read) { this.reading.delete(target); read(); } }
     }
 
     // ---- The sampler track: samples on pads (driver.sampler). Pads count from 1 here, as people do. ----
@@ -450,11 +456,22 @@ export class DeviceSequencers {
         return { restored: name, project: project + 1, scenes: scenes.length };
     }
 
-    // { part: { sndp: effect type } } for the tracks (from 1) asked.
-    async _trackEffects(trackEffects, link, { parts }) {
-        const values = {};
-        for (const part of parts) values[part] = await trackEffects(link, part - 1);
-        return { values };
+    // The settings of the tracks (from 1) asked: { values: { part: { sndp: effect type } }, controls: { part: { cc: value } }, sounds: { part: preset } }.
+    // With `keepSounds` the presets are left out: the DAW has just chosen one, which the instrument may still be loading.
+    async _trackState(trackState, link, { parts, keepSounds = false }) {
+        const values = {}, controls = {}, sounds = {};
+        for (const part of parts) {
+            const state = await trackState(link, part - 1);
+            values[part] = state.effects;
+            controls[part] = state.controls;
+            if (state.sound && !keepSounds) sounds[part] = state.sound;
+        }
+        return { values, controls, sounds };
+    }
+
+    async _quietState(quietState, link, { parts }) {
+        const { project, controls } = await quietState(link, parts.map(part => part - 1));
+        return { project, controls: Object.fromEntries(Object.entries(controls).map(([track, values]) => [Number(track) + 1, values])) };
     }
 
     // Asked when the instrument was connected: whether it is in song mode is learnt with it.

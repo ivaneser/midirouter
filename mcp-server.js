@@ -27,7 +27,7 @@ const SCENES = { type: 'array', maxItems: 16, items: obj({ clips: { type: 'array
 export const TOOLS = [
     { name: 'list_devices', description: 'List connected MIDI outputs with model, receive channel, current preset, the first and last preset that can be selected (presetRange) and whether a control map is available.', inputSchema: obj({}) },
     { name: 'get_device_params', description: 'Control map of a device: every parameter with CC number, range or options, category, description and its current value.', inputSchema: obj({ device: DEVICE, category: { type: 'string', description: 'Only this category (osc, filter, amp, env, fx, mod, ...)' } }, ['device']) },
-    { name: 'get_device_state', description: 'Last values sent to a device (by parameter name) plus its current preset. MIDI has no readback, so this is what the router last sent.', inputSchema: obj({ device: DEVICE, channel: CHANNEL }, ['device']) },
+    { name: 'get_device_state', description: 'Values of a device (by parameter name) plus its current preset. An instrument whose settings the router reads gives its real ones, front-panel changes included; of the others these are the last values sent. The note in the answer tells which.', inputSchema: obj({ device: DEVICE, channel: CHANNEL }, ['device']) },
     { name: 'set_parameter', description: 'Set one parameter by name or CC number. Sliders take the displayed value (signed ranges allowed), dropdowns an option label or index, toggles true/false. The UI knob moves too.', inputSchema: obj({ device: DEVICE, parameter: { type: ['string', 'integer'] }, value: { type: ['number', 'string', 'boolean'] }, channel: CHANNEL }, ['device', 'parameter', 'value']) },
     { name: 'set_parameters', description: 'Set several parameters at once: values maps parameter name (or CC number) to value.', inputSchema: obj({ device: DEVICE, values: { type: 'object', additionalProperties: { type: ['number', 'string', 'boolean'] } }, channel: CHANNEL }, ['device', 'values']) },
     { name: 'get_device_nrpn_params', description: 'NRPN parameter map of a device that has one (every patch parameter, for example operator shapes, full envelopes, matrix sources and destinations), with what its configuration adds: a sound-design guide, FM algorithms (carriers and which operator modulates which through which IM), an init patch. Values are in the synth\'s own units; value is what the router last sent since the preset changed (saved with DAW sessions).', inputSchema: obj({ device: DEVICE, category: { type: 'string', description: 'Only this category (engine, modindex, mixer, operators, envelopes, matrix, lfo, freeenv, stepseq, filter, arp, ...)' } }, ['device']) },
@@ -258,7 +258,7 @@ export function createMcpServer(ctx) {
     };
     const rawValues = (output, channel) => {
         const key = deviceChannelKey(output.id);
-        const values = new Map();
+        const values = new Map(Object.entries(ctx.readControls?.(output.id, channel) ?? {}).map(([cc, value]) => [Number(cc), value]));
         for (const c of ctx.getDawState()?.deviceControls || []) {
             if (deviceChannelKey(c.target) === key && c.channel === channel) values.set(c.cc, c.value);
         }
@@ -361,7 +361,7 @@ export function createMcpServer(ctx) {
                 const value = decodeNrpnValue(c, raws);
                 if (value !== undefined) nrpn[c.name] = value;
             }
-            return { device: output.name, channel: ch, preset: currentPreset(output, ch)?.preset ?? null, presetName: currentPreset(output, ch)?.name ?? null, values, ...(Object.keys(nrpn).length ? { nrpnValues: nrpn } : {}), note: 'Values are what the router last sent; front-panel changes are not visible.' };
+            return { device: output.name, channel: ch, preset: currentPreset(output, ch)?.preset ?? null, presetName: currentPreset(output, ch)?.name ?? null, values, ...(Object.keys(nrpn).length ? { nrpnValues: nrpn } : {}), note: ctx.readControls?.(output.id, ch) ? 'Values are as the instrument has them, front-panel changes included.' : 'Values are what the router last sent; front-panel changes are not visible.' };
         },
         get_device_nrpn_params({ device, category }) {
             const output = resolve(device);

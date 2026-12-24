@@ -45,6 +45,7 @@ const MIDI_DEBUG = process.env.MIDI_DEBUG === '1';
 // and the audio metronome, so the worker can run in tests without devices.
 // Pause between the sounds of a restored session so a busy synth does not drop one.
 const PRESET_RESTORE_GAP_MS = 300;
+const CONTROL_GAP_MS = 40;   // between the values of a knob that is turned on an instrument
 const SCENE_LEAD_MS = 700;    // the next scene of the scenes' song is queued this long before the one that plays ends
 const PATTERN_LEAD_MS = 20;   // an instrument's pattern change goes this long before the clip switch (_queueDevicePattern)
 // A patch dump of ~1000 CCs takes about 2.5 s; it is complete once the synth has been quiet this long.
@@ -2840,6 +2841,9 @@ class MIDIRouterWorker {
         const status = bytes[0];
         const type = (status & 0xf0) >> 4;
         const channel = type >= 8 ? (status & 0x0f) + 1 : 1;
+        // Changed on the panel of an instrument whose settings are read: a knob (CC), or another sound (Program Change).
+        if (type === 11 && this._sequencerHub().driver(deviceName)?.trackState) this._deviceMoved(deviceName, channel, bytes[1], bytes[2]);
+        else if (type === 12 && this._sequencerHub().driver(deviceName)?.trackState) parentPort?.postMessage({ type: 'device_part_sound', target: deviceName, part: channel });
 
         const label = {
             '9': `noteOn   ch${channel} n${bytes[1]} v${bytes[2]}`,
@@ -3834,6 +3838,7 @@ class MIDIRouterWorker {
     // Saved with the session so loading it brings the sound back.
     _rememberDeviceControl(target, channel, cc, value) {
         this._forgetNrpnOfCc(target, channel, cc);
+        (this._controlMoves ??= new Map()).set(`${deviceChannelKey(target)}:${channel}:${cc}`, performance.now());
         this._deviceControls ??= new Map();
         this._deviceControls.set(`${deviceChannelKey(target)}:${channel}:${cc}`, { target, channel, cc, value });
     }
@@ -3911,6 +3916,7 @@ class MIDIRouterWorker {
             onScene: target => this._sceneChanged(target),
             onSongModeLeft: target => this._songModeLeft(target),
             onSound: (target, part) => parentPort?.postMessage({ type: 'device_part_sound', target, part }),
+            onControl: (target, channel, cc, value) => this._deviceMoved(target, channel, cc, value),
             // An imported track's sound: remembered as the preset of its channel, with its name, as a choice in the list is.
             onPreset: (target, channel, preset) => {
                 const name = this._deviceCatalog().forPort(target)?.presets?.presets?.[String(preset)]?.name;
@@ -3923,12 +3929,51 @@ class MIDIRouterWorker {
     async _sequencerRequest(msg) {
         const reply = result => parentPort?.postMessage({ type: 'device_sequencer_result', id: msg.id, ...result });
         try {
-            reply({ ok: true, ...await this._sequencerHub().run(msg.target, msg.op, msg.args || {}) });
+            const asked = performance.now();
+            const result = await this._sequencerHub().run(msg.target, msg.op, msg.args || {});
+            if (result.controls) this._deviceStateRead(msg.target, result, asked);
+            reply({ ok: true, ...result });
         } catch (error) {
             if (!(error instanceof SequencerError)) console.error('[SEQUENCER]', error);
             reply({ ok: false, error: error.message });
         }
-        if (!msg.op.startsWith('sampler_')) this._broadcastState();   // the pads are not part of the DAW
+        if (!msg.op.startsWith('sampler_') && msg.op !== 'quiet_state') this._broadcastState();   // the pads are not part of the DAW
+    }
+
+    // A knob moved on the instrument itself: remembered and shown like one moved on the page. A knob sends many values a
+    // second, so only the newest of a control goes on, every CONTROL_GAP_MS.
+    _deviceMoved(target, channel, cc, value) {
+        const control = this._deviceCatalog().mapFor(target)?.controls?.find(c => c.cc === cc);
+        if (!control) return;
+        this._movedControls ??= new Map();
+        const at = control.channel ?? channel;
+        this._movedControls.set(`${target}:${at}:${cc}`, { target, channel: at, cc, value });
+        (this._controlMoves ??= new Map()).set(`${deviceChannelKey(target)}:${at}:${cc}`, performance.now());
+        this._movedTimer ??= setTimeout(() => {
+            this._movedTimer = null;
+            const controls = [...this._movedControls.values()];
+            this._movedControls.clear();
+            for (const c of controls) this._rememberDeviceControl(c.target, c.channel, c.cc, c.value);
+            parentPort?.postMessage({ type: 'device_controls_moved', controls });
+        }, CONTROL_GAP_MS);
+    }
+
+    // What was read from an instrument replaces what is remembered of it: its presets (`sounds`) and the values of knobs moved
+    // earlier. Knobs nobody moved are not remembered: a session keeps only those that were. A knob moved while the reading
+    // (begun at `asked`) went on has a newer value than the one read, which is taken out of `controls`.
+    _deviceStateRead(target, { controls, sounds = {} }, asked) {
+        const catalog = this._deviceCatalog().forPort(target)?.presets?.presets;
+        for (const [part, preset] of Object.entries(sounds)) {
+            const channel = Number(part), known = this._devicePrograms?.get(`${deviceChannelKey(target)}:${channel}`);
+            if (known?.program === preset - 1) continue;
+            this._forgetDeviceControls(target, channel);
+            this._rememberDeviceProgram(target, channel, preset - 1, catalog?.[String(preset)]?.name);
+        }
+        for (const [part, values] of Object.entries(controls)) for (const [cc, value] of Object.entries(values)) {
+            const key = `${deviceChannelKey(target)}:${part}:${cc}`, known = this._deviceControls?.get(key);
+            if (this._controlMoves?.get(key) >= asked) delete values[cc];
+            else if (known) known.value = value;
+        }
     }
 
     _deviceCatalog() { return this._catalog ??= new DeviceCatalog(devicesFolder()); }

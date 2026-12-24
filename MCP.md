@@ -17,7 +17,7 @@ Requests with a foreign `Origin` header are rejected.
 |---|---|
 | `list_devices` | Connected outputs: model, channel, current preset, control count |
 | `get_device_params` | Control map with CC, range/options, description, value zones, current value |
-| `get_device_state` | Values last sent to the device plus its preset (MIDI has no readback) |
+| `get_device_state` | Values of the device plus its preset: read from an instrument with a sequencer the router knows, otherwise the last ones sent |
 | `set_parameter` / `set_parameters` | Set parameters by name or CC; open UI knobs follow |
 | `send_cc` | Raw Control Change outside the control map (part volume 7, pan 10) |
 | `send_sysex` | Raw System Exclusive (data bytes; F0/F7 added), e.g. Blofeld effect types |
