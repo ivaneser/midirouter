@@ -108,7 +108,7 @@ DEVICE-MAPPING.md. The files in `library/` are complete examples (`export_device
 | `patterns` (on `Arp Pattern`) | Rhythms as 16-step bit masks, bit 0 = first step; further values are patterns stored on the device. |
 | `sketches` (on `Filter Type`) | The curve drawn for each option: `lp`, `hp`, `bp`, `band`, `notch`, `peak`, `low`, `high`, `tilt`, `allpass`, `sat`, `fold`, `wrap`, `crush`, `reso`, `flat`, `off`, `other`. |
 | `sequencer` | The protocol of the instrument's own sequencer, when the router can export DAW clips into its patterns and import them back: `"patterns-7f1c0c"`, the SEQTRAK's (device-sequencer.js). Each protocol has a driver in sequencer-drivers.js; see *Sequencer drivers* below. |
-| `samples` | The factory samples of the instrument's sampler track, `[{ "name": "Shaker 19", "group": "Shaker" }]` in the order of their numbers (from 1). With a `sequencer` protocol whose driver has a `sampler`, the page shows the section **Sampler** and MCP the tool `device_sampler`. |
+| `samples` | The factory samples of the instrument's sampler track, `[{ "name": "Shaker 19", "group": "Shaker" }]` in the order of their numbers (from 1). With a `sequencer` protocol whose driver has a `sampler`, the page shows the pads in the card of the sampler track (the track without `presets`), and MCP has the tool `device_sampler`. |
 | `ccFunctions` | The CCs of `volume`, `pan`, `cutoff`, `resonance`, for controllers whose profile names such functions (`ccFunctions` in `controller_profiles/`). |
 
 ## Preset selection (`map.presetName`)

@@ -58,6 +58,9 @@ export class DeviceManager {
         this.inputs = [];   // [{id, name}]
         this.outputs = [];  // [{id, name}]
         this.onStateChange = null;
+        this.sampler = null;         // the pads of a sampler track (sampler.js): { panel, show(name) }
+        this._samplerCards = new Map();   // instrument -> opens the card of its sampler track
+        this._samplerOpen = null;    // the instrument in whose card that panel is
         this._synthControlCache = new Map();
         this._headerKnobs = [];   // the volume, pan and mute controls in the headers of the parts now shown
         // Last value sent per device+CC, so a re-opened panel shows what the synth was set to.
@@ -608,6 +611,9 @@ export class DeviceManager {
 
         deviceList.innerHTML = '';
         this._headerKnobs = [];
+        const samplerWas = this._samplerOpen;   // stays open when the list is drawn anew: a sample may be on its way
+        this._samplerOpen = null;
+        this._samplerCards.clear();
         for (const dev of this.getAllDevices()) {
 
             const el = document.createElement('div');
@@ -640,6 +646,7 @@ export class DeviceManager {
             }
             deviceList.appendChild(el);
         }
+        if (samplerWas) (this._samplerCards.get(samplerWas) ?? (() => this.sampler.show(null)))();
         // Instruments that are not plugged in wait in a list of their own: they can be exported or removed there.
         const used = new Set(this.getAllDevices().filter(d => d.output).map(d => deviceOfPort(d.name)?.id));
         const absent = registeredDevices().filter(d => !used.has(d.id));
@@ -719,6 +726,7 @@ export class DeviceManager {
             partName.setAttribute('aria-expanded', 'false');
             partName.addEventListener('click', () => this._toggleDevicePanel(dev, card, partName, part));
             card.appendChild(partName);
+            if (this._isSampler(dev, part)) this._samplerCards.set(dev.name, () => this._toggleDevicePanel(dev, card, partName, part));
             if (fixed?.[part - 1].types) card.appendChild(this._partTypeSwitch(dev, part, trackName));
             this._appendHeaderKnobs(card, dev, part, partName.textContent);
             this._appendUnitControls(card, dev, part);
@@ -1036,12 +1044,23 @@ export class DeviceManager {
         el.appendChild(channel);
     }
 
+    // The sampler track of an instrument: the one whose sounds are not chosen by preset.
+    _isSampler(device, part) {
+        const track = this.sampler && deviceOfPort(device.name)?.sampler ? fixedPart(device.name, part) : null;
+        return Boolean(track && !track.presets);
+    }
+
     // scope 'project': only the controls of the whole instrument (those that name their channel); an instrument with fixed
     // tracks shows them in a card of their own, not in every track.
     async _toggleDevicePanel(device, itemElement, nameButton, part, scope) {
         const current = itemElement.querySelector('.synth-controls');
         if (current) {
             current.remove();
+            if (this._samplerOpen === device.name && this._isSampler(device, part)) {
+                this._samplerOpen = null;
+                this.sampler.panel.remove();
+                this.sampler.show(null);
+            }
             nameButton.setAttribute('aria-expanded', 'false');
             return;
         }
@@ -1053,6 +1072,11 @@ export class DeviceManager {
         panel.dataset.deviceId = device.id;
         panel.dataset.unitKey = this.unitKey(device, part);
         if (part) panel.dataset.part = String(part);
+        if (this._isSampler(device, part)) {
+            this._samplerOpen = device.name;
+            itemElement.appendChild(this.sampler.panel);
+            this.sampler.show(device.name);
+        }
         itemElement.appendChild(panel);
         nameButton.setAttribute('aria-expanded', 'true');
 

@@ -24,16 +24,17 @@ export function movePoint(pad, key, value) {
 }
 
 /** `send(message)` sends to the router, `play(target, channel, note, on)` plays a pad, `samplesOf(target)` resolves with the
- *  list of samples of an instrument. Returns { devices(names), handle(message), connected(on), playing(on) }. */
-export function setupSampler({ send, play, samplesOf, nameOf = String, onChange = () => {}, doc = document }) {
+ *  list of samples of an instrument. Returns { panel, show(name), devices(names), handle(message), connected(on), playing(on) }:
+ *  the panel is put into the card of the sampler track by the list of devices (device-manager.js), which tells whose it is. */
+export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc = document }) {
     const el = id => doc.getElementById(id);
-    const section = el('sampler-section'), padBox = el('sampler-pads'), editor = el('sampler-editor'), status = el('sampler-status'), chooser = el('sampler-device');
+    const panel = el('sampler-panel'), padBox = el('sampler-pads'), editor = el('sampler-editor'), status = el('sampler-status'), refresh = el('sampler-refresh');
     const make = (tag, props = {}, ...children) => { const node = Object.assign(doc.createElement(tag), props); node.append(...children); return node; };
-    let online = false, running = false, targets = [], target = null, channel = 11, pads = [], samples = [], chosen = 1;
+    let online = false, running = false, shown = false, target = null, channel = 11, pads = [], samples = [], chosen = 1;
     // One request at a time; values moved meanwhile wait together and go in the next one.
     let busy = null, timer = null, retry = null, waiting = new Map(), again = false, hear = null;
 
-    const open = () => section.open && online && target;
+    const open = () => shown && online && target;
     const pad = () => pads.find(p => p.pad === chosen);
     const tell = (text, bad = false) => { status.textContent = text; status.classList.toggle('error', bad); };
     function request(op, args) {
@@ -108,26 +109,27 @@ export function setupSampler({ send, play, samplesOf, nameOf = String, onChange 
     const oneShot = button('One shot', 'On: a note plays the sample to its end. Off: only while it is held', () => { set({ oneShot: !pad().oneShot }); render(); });
     const whole = button('Whole sample', 'Play the sample from its beginning to its end', () => { set({ start: 0, end: pad().length - 1 }); render(); });
     const title = make('h3');
-    const region = make('div', { className: 'sampler-region' }, make('i'));
+    // The sample as a bar; its two round handles cut it at the beginning and at the end.
+    const handle = (key, label) => slider(key, label, 0, 1, BLOCK, seconds, v => { set(movePoint(pad(), key, v)); drawRegion(); });
+    handle('start', 'Start'); handle('end', 'End');
+    const region = make('div', { className: 'sampler-region' }, make('i'), inputs.get('start').input, inputs.get('end').input);
     editor.append(title,
         make('div', { className: 'sampler-choice' }, previous, list, following, undo, mute, loop, oneShot),
         region,
+        make('div', { className: 'sampler-points' }, inputs.get('start').output, whole, inputs.get('end').output),
         make('div', { className: 'sampler-sliders' },
-            slider('start', 'Start', 0, 1, BLOCK, seconds, v => { set(movePoint(pad(), 'start', v)); drawRegion(); }), slider('end', 'End', 0, 1, BLOCK, seconds, v => { set(movePoint(pad(), 'end', v)); drawRegion(); }),
-            ...SLIDERS.map(([key, label, min, max, by, text]) => slider(key, label, min, max, by, text, v => set({ [key]: v })))),
-        whole);
-    el('sampler-refresh').addEventListener('click', read);
-    section.addEventListener('toggle', () => { if (section.open) read(); });
-    chooser.addEventListener('change', () => select(chooser.value));
+            ...SLIDERS.map(([key, label, min, max, by, text]) => slider(key, label, min, max, by, text, v => set({ [key]: v })))));
+    refresh.addEventListener('click', read);
 
     function drawRegion() {
         const p = pad(), part = at => `${Math.min(100, at / Math.max(1, p.length) * 100)}%`;
         region.firstChild.style.left = part(p.start);
         region.firstChild.style.right = `calc(100% - ${part(p.end + 1)})`;
+        inputs.get('start').input.style.zIndex = p.start > p.length / 2 ? 2 : 1;   // where both meet at the end, the one that can still move is on top
+        inputs.get('end').input.style.zIndex = p.start > p.length / 2 ? 1 : 2;
         region.title = `${seconds(p.end + 1 - p.start)} of ${seconds(p.length)}`;
     }
     function render() {
-        section.hidden = !targets.length;
         if (padBox.childElementCount !== pads.length) padBox.replaceChildren(...pads.map(padButton));
         [...padBox.children].forEach((node, i) => {
             const p = pads[i];
@@ -141,7 +143,7 @@ export function setupSampler({ send, play, samplesOf, nameOf = String, onChange 
         onChange();
         const p = pad();
         editor.hidden = !p;
-        el('sampler-refresh').disabled = Boolean(busy) || !online;
+        refresh.disabled = Boolean(busy) || !online;
         if (!p) return;
         title.textContent = `Pad ${p.pad} · ${p.empty ? 'empty' : p.name}`;
         const own = p.sample ? [] : [make('option', { value: '', textContent: p.empty ? 'Choose a sample' : `${p.name} (own)` })];
@@ -182,17 +184,20 @@ export function setupSampler({ send, play, samplesOf, nameOf = String, onChange 
         read();
     }
 
+    panel.remove();   // it waits here until a sampler track is opened
+    panel.hidden = false;
     return {
-        /** The connected instruments with a sampler. */
-        devices(names) {
-            if (names.join('\n') === targets.join('\n')) return;
-            targets = names;
-            chooser.replaceChildren(...names.map(name => make('option', { value: name, textContent: nameOf(name) })));
-            chooser.hidden = names.length < 2;
-            select(names.includes(target) ? target : names[0] ?? null);
-            chooser.value = target ?? '';
-            render();
+        panel,
+        /** The panel is open in the card of this instrument; null: it is closed (what is being sent goes on). */
+        show(name) {
+            const before = shown;
+            shown = Boolean(name);
+            if (!name) return;
+            if (name !== target) select(name);
+            else if (!before) read();
         },
+        /** The connected instruments with a sampler: one that is gone is forgotten. */
+        devices(names) { if (target && !names.includes(target)) select(null); },
         handle(msg) {
             if (msg.target !== target) return;
             if (msg.done && msg.mine && busy) {   // some of the pieces are there

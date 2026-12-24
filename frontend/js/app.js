@@ -1,17 +1,17 @@
 /* === MIDI Router — auto-connect all to all === */
 
-import { DeviceManager } from './device-manager.js?v=128';
+import { DeviceManager } from './device-manager.js?v=129';
 import { DAWUI } from './daw-ui.js?v=102';
 import { ConfigEditor } from './config-editor.js';
 import { PianoRoll } from './piano-roll.js?v=61';
 import { AudioListener, sliderToGain } from './audio-listener.js?v=15';
 import { attachMidiKnob } from './midi-knob.js?v=26';
 import { MidiKeyboard } from './midi-keyboard.js?v=58';
-import { SectionOrder } from './section-order.js?v=6';
+import { SectionOrder } from './section-order.js?v=7';
 import { setupBluetooth } from './bluetooth.js?v=4';
 import { setupScenes } from './scenes.js?v=4';
-import { setupSampler } from './sampler.js?v=1';
-import { setupOwnSamples } from './own-samples.js?v=1';
+import { setupSampler } from './sampler.js?v=2';
+import { setupOwnSamples } from './own-samples.js?v=2';
 import { deviceOfPort } from './synth-catalog.js?v=37';
 import { setupMcp } from './mcp.js?v=5';
 
@@ -64,7 +64,6 @@ const scenes = setupScenes({ trackName: channel => dawUI._channelTrackName(chann
 let ownSamples = null, dawTempo = 120;
 const sampler = setupSampler({
     send: message => { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message)); },
-    nameOf: name => name.split(':')[0],
     onChange: () => ownSamples?.render(),
     samplesOf: async name => (await (await fetch(`/device_maps/${deviceOfPort(name)?.id}.json`)).json()).samples ?? [],
     play: (name, channel, note, on) => {
@@ -73,6 +72,7 @@ const sampler = setupSampler({
     },
 });
 ownSamples = setupOwnSamples({ sampler, tempo: () => dawTempo, send: message => { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message)); } });
+deviceManager.sampler = sampler;
 const showSamplers = () => sampler.devices(deviceManager.outputs.map(o => o.name).filter(name => deviceOfPort(name)?.sampler));
 const sectionOrder = new SectionOrder(document.getElementById('app'), order => send({ type: 'set-ui-layout', order }));
 

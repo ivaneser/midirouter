@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#101418">
     <meta name="color-scheme" content="dark">
     <title>MIDI Router · Session</title>
-    <link rel="stylesheet" href="/css/style.css?v=157">
+    <link rel="stylesheet" href="/css/style.css?v=158">
 </head>
 <body>
     <div id="app">
@@ -82,21 +82,6 @@
                     <button type="button" id="scenes-song" class="device-config-button" aria-pressed="false" title="On: the scenes play one after another by themselves, and the songs of the tracks are off. Off: scenes are started by hand, and those songs come back" disabled>Song</button>
                 </div>
                 <div id="scenes-scroll" class="scenes-scroll" hidden><table id="scenes-table" class="scenes-table"></table></div>
-            </div>
-        </details>
-
-        <!-- Sampler: the pads of a sampler track inside a connected instrument -->
-        <details id="sampler-section" class="collapsible-panel" hidden>
-            <summary class="collapsible-header"><span class="arrow">▶</span>Sampler</summary>
-            <div class="config-panel-content">
-                <div class="scenes-toolbar">
-                    <select id="sampler-device" aria-label="Instrument" hidden></select>
-                    <button type="button" id="sampler-refresh" class="device-config-button" title="Read the pads from the instrument again, after changes on its own panel">Read again</button>
-                    <span id="sampler-status" class="sampler-status" role="status"></span>
-                </div>
-                <div id="sampler-pads" class="sampler-pads"></div>
-                <div id="sampler-editor" class="sampler-editor" hidden></div>
-                <div id="own-samples" class="sampler-editor"></div>
             </div>
         </details>
 
@@ -199,6 +184,16 @@
                 <p class="tab-hint">Connected MIDI instruments and controls. Devices update automatically.</p>
                 <div class="port-section">
                     <div class="device-list" id="device-list"></div>
+                </div>
+                <!-- The pads of an instrument's sampler track: js/sampler.js puts this into the card of that track -->
+                <div id="sampler-panel" class="sampler-panel" hidden>
+                    <div class="scenes-toolbar">
+                        <button type="button" id="sampler-refresh" class="device-config-button" title="Read the pads from the instrument again, after changes on its own panel">Read again</button>
+                        <span id="sampler-status" class="sampler-status" role="status"></span>
+                    </div>
+                    <div id="sampler-pads" class="sampler-pads"></div>
+                    <div id="sampler-editor" class="sampler-editor" hidden></div>
+                    <div id="own-samples" class="sampler-editor"></div>
                 </div>
                 <details id="bluetooth" class="bluetooth" hidden>
                     <summary class="bluetooth-title"><h4>Bluetooth MIDI</h4><span id="bluetooth-connected" class="bluetooth-state" title="Connected now"></span><button type="button" id="bluetooth-find" class="device-config-button" title="Search for Bluetooth MIDI instruments for half a minute">Find</button></summary>
@@ -398,8 +393,8 @@
 
                 <h4>🥁 Sampler</h4>
                 <ul>
-                    <li>Shown while an instrument with a sampler track the router knows (SEQTRAK: 7 pads) is connected. <strong>Press a pad</strong> to hear it and open its settings; every change is heard on the instrument at once. <strong>Read again</strong> shows changes made on the instrument itself.</li>
-                    <li><strong>The list and ‹ ›</strong> — put a factory sample on the pad. <strong>Undo</strong> brings back the sample before it, with its settings. <strong>One shot</strong>: a note plays the sample to its end; without it only while the note is held.</li>
+                    <li>Devices → the instrument → its <strong>Sampler</strong> track (SEQTRAK: 7 pads). <strong>Press a pad</strong> to hear it and open its settings; every change is heard on the instrument at once. <strong>Read again</strong> shows changes made on the instrument itself.</li>
+                    <li><strong>The list and ‹ ›</strong> — put a factory sample on the pad. <strong>Undo</strong> brings back the sample before it, with its settings. The two round handles on the bar <strong>cut the sample</strong> at its beginning and end; <strong>Whole sample</strong> takes that back. <strong>One shot</strong>: a note plays the sample to its end; without it only while the note is held.</li>
                     <li><strong>Own samples</strong> — <strong>Upload</strong> brings an audio file (up to 3 minutes, kept as mono); <strong>Record</strong> takes what the router hears, from the first sound until 1.5 seconds of silence or <strong>Stop</strong>. They stay on the router.</li>
                     <li><strong>Cutting</strong> — by <em>Hits</em>, <em>Equal parts</em> or <em>Beats</em> at a tempo. Press a piece in the picture to hear it here, then send it to the chosen pad, or the pieces to the pads from the chosen one on. A pad holds up to 16 seconds.</li>
                     <li>Stop the DAW and the instrument before sending own samples. <strong>Save the project on the instrument</strong> afterwards: without it the pads are lost when it is switched off.</li>
@@ -460,6 +455,6 @@
         <span data-stat="disk" title="Disk used"></span>
     </footer>
 
-    <script type="module" src="/js/app.js?v=172"></script>
+    <script type="module" src="/js/app.js?v=173"></script>
 </body>
 </html>

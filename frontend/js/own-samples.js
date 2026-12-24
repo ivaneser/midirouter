@@ -21,7 +21,7 @@ export function wavFile(pcm) {
 export function setupOwnSamples({ send, sampler, tempo = () => 120, doc = document }) {
     const make = (tag, props = {}, ...children) => { const node = Object.assign(doc.createElement(tag), props); node.append(...children); return node; };
     const button = (text, label, onClick) => { const node = make('button', { type: 'button', textContent: text, title: label }); node.setAttribute('aria-label', label); node.addEventListener('click', onClick); return node; };
-    const box = doc.getElementById('own-samples');
+    const box = sampler.panel.querySelector('#own-samples');
     let samples = [], name = '', pcm = null, slices = [], chosen = 0, recording = false, context = null, source = null;
 
     const list = make('select');

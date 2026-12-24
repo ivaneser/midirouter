@@ -753,6 +753,7 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .device-part-type { font-size: 0.8em; padding: 0.1em 0.2em; max-width: 6.5em; }
 
 /* === Sampler: the pads of an instrument, the chosen pad, own samples === */
+.device-item > .sampler-panel { flex: 1 1 100%; grid-column: 1 / -1; min-width: 0; margin-top: 12px; padding-top: 16px; border-top: 1px solid var(--line); }
 .sampler-status { color: var(--muted); font-size: .8125rem; }
 .sampler-status.error { color: var(--red); }
 .sampler-pads { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 8px; }
@@ -767,11 +768,21 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .sampler-editor[hidden], .sample-wave[hidden], .sample-cutter[hidden], .sample-cutter [hidden] { display: none; }
 .sampler-editor h3 { margin: 0 0 10px; font-size: .875rem; overflow-wrap: anywhere; }
 .sampler-choice, .sample-cutter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.sampler-choice select { flex: 0 1 260px; min-width: 0; }
-.sampler-choice button, .sampler-choice select, .sample-cutter button, .sample-cutter select, .sample-cutter input, .sampler-editor > button { min-height: 36px; padding: 4px 10px; font-size: .75rem; font-weight: 500; }
+.sampler-choice select { flex: 1 1 140px; max-width: 260px; min-width: 0; }
+.sampler-choice button, .sampler-choice select, .sample-cutter button, .sample-cutter select, .sample-cutter input, .sampler-points button { min-height: 36px; padding: 4px 10px; font-size: .75rem; font-weight: 500; }
 .sampler-choice button.on { border-color: var(--accent); color: var(--accent); }
-.sampler-region { position: relative; height: 8px; margin: 14px 0 12px; border-radius: 4px; background: var(--surface); overflow: hidden; }
+.sampler-region { position: relative; height: 12px; margin: 26px 11px 14px; border-radius: 4px; background: #3a4853; }
 .sampler-region i { position: absolute; top: 0; bottom: 0; background: var(--accent); }
+/* Two sliders over the bar: only their handles take the pointer. They stand out by half a handle, so that its middle is the point. */
+.sampler-region input { position: absolute; left: -11px; top: 50%; width: calc(100% + 22px); height: 36px; margin: 0; padding: 0; transform: translateY(-50%); appearance: none; -webkit-appearance: none; background: none; border: 0; pointer-events: none; }
+.sampler-region input::-webkit-slider-runnable-track { height: 22px; background: none; border: 0; }
+.sampler-region input::-moz-range-track { height: 22px; background: none; border: 0; }
+.sampler-region input::-moz-range-progress { background: none; }
+.sampler-region input::-webkit-slider-thumb { appearance: none; -webkit-appearance: none; box-sizing: border-box; width: 22px; height: 22px; margin: 0; border-radius: 50%; border: 3px solid var(--accent); background: #10161b; box-shadow: none; pointer-events: auto; cursor: ew-resize; touch-action: none; }
+.sampler-region input::-moz-range-thumb { box-sizing: border-box; width: 22px; height: 22px; border-radius: 50%; border: 3px solid var(--accent); background: #10161b; pointer-events: auto; cursor: ew-resize; }
+.sampler-region input:focus { outline: none; }
+.sampler-region input:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--text); outline-offset: 2px; }
+.sampler-points { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; font-size: .75rem; font-variant-numeric: tabular-nums; }
 .sampler-sliders { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 4px 24px; margin-bottom: 10px; }
 .sampler-sliders label { display: grid; grid-template-columns: 60px minmax(0, 1fr) 62px; align-items: center; gap: 8px; min-height: 36px; font-size: .75rem; color: var(--muted); }
 .sampler-sliders output { color: var(--text); text-align: right; font-variant-numeric: tabular-nums; }

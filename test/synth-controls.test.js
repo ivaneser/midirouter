@@ -856,6 +856,24 @@ test('SEQTRAK shows its eleven fixed tracks, each with its own controls, channel
         manager.refreshPresetLabels();
         assert.equal(select(8).title, '1753 · A name longer than the list is wide', 'the whole name on hover');
         assert.equal(select(11), undefined, 'the sampler has no presets to pick');
+
+        // The pads of the sampler sit in the card of that track, and stay open when the list is drawn anew.
+        const shown = [], panel = new TestElement('div');
+        manager.sampler = { panel, show: name => shown.push(name) };
+        const holders = () => findAll(deviceList, el => el.className === 'device-item device-part connected').filter(card => card.children.includes(panel)).map(card => card.children[0].textContent);
+        const click = n => findAll(deviceList, el => el.className === 'device-item device-part connected')[n - 1].children[0].click();
+        manager.render();
+        await click(1);
+        assert.deepEqual([holders(), shown], [[], []], 'not in another track');
+        await click(11);
+        assert.deepEqual([holders(), shown], [['Sampler'], ['SEQTRAK:SEQTRAK MIDI 1 40:0']]);
+        manager.render();
+        assert.deepEqual([holders(), shown.includes(null)], [['Sampler'], false]);
+        await click(11);
+        assert.deepEqual([holders(), shown.at(-1)], [[], null]);
+        await click(11);
+        manager.updatePorts([], []);
+        assert.equal(shown.at(-1), null, 'the instrument is gone');
     } finally {
         globalThis.document = previous.document;
         globalThis.window = previous.window;
