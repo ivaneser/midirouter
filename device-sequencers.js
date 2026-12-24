@@ -11,10 +11,11 @@ const folderName = target => deviceName(target).replace(/[^\w-]+/g, '_') || 'dev
 // The sequencers of the connected instruments, one request at a time for each, whatever their protocol: each speaks
 // through its driver (sequencer-drivers.js). Before anything is written, what was there goes to `folder`/<instrument>/<time>.json.
 export class DeviceSequencers {
-    constructor({ daw, folder, protocolOf, send, link, onPartType = () => {}, onSound = () => {}, onPreset = () => {}, onScene = () => {}, onSongModeLeft = () => {} }) {
-        Object.assign(this, { daw, folder, protocolOf, send, linkOptions: link, onPartType, onSound, onPreset, onScene, onSongModeLeft });
+    constructor({ daw, folder, protocolOf, send, link, samplesOf = () => [], onPartType = () => {}, onSound = () => {}, onPreset = () => {}, onScene = () => {}, onSongModeLeft = () => {} }) {
+        Object.assign(this, { daw, folder, protocolOf, send, linkOptions: link, samplesOf, onPartType, onSound, onPreset, onScene, onSongModeLeft });
         this.links = new Map();
         this.busy = new Set();
+        this.padsBefore = new Map();   // instrument and pad -> the sample and settings it had before another sample was put there
         this.songMode = new Set();   // instruments that play their own song: they choose the patterns, except on tracks that play a song of the DAW
     }
 
@@ -55,6 +56,8 @@ export class DeviceSequencers {
         const action = { status: () => driver.status(link), enable_replies: () => needs('enableReplies')(link), read: () => this._read(driver, link, args), write: () => this._write(target, driver, link, args),
             send_tracks: () => this._sendTracks(target, driver, link, args), replace_project: () => this._replaceProject(target, driver, link, args), import_tracks: () => this._importTracks(target, driver, link, args), import_project: () => this._importProject(target, driver, link, args), restore: () => this._restore(target, driver, link, args),
             send_scenes: () => this._sendScenes(target, driver, needs('writeScenes'), link), import_scenes: () => this._importScenes(target, driver, needs('readScenes'), link), restore_scenes: () => this._restoreScenes(target, needs('writeScenes'), link, args),
+            sampler_read: () => this._readSampler(target, needs('sampler'), link, args), sampler_set: () => this._setPad(target, needs('sampler'), link, args),
+            sampler_load: () => this._loadSample(target, needs('sampler'), link, args), sampler_undo: () => this._undoSample(target, needs('sampler'), link, args), sampler_send: () => this._sendSample(target, needs('sampler'), link, args),
             part_types: () => this._partTypes(target, driver, needs('partType'), link, args), track_effects: () => this._trackEffects(needs('trackEffects'), link, args),
             set_part_type: () => this._setPartType(target, driver, link, args) }[op];
         if (!action) throw new SequencerError(`unknown action "${op}"`);
@@ -62,6 +65,93 @@ export class DeviceSequencers {
         const link = this._link(target, driver);
         this.busy.add(target);
         try { return await action(); } finally { this.busy.delete(target); }
+    }
+
+    // ---- The sampler track: samples on pads (driver.sampler). Pads count from 1 here, as people do. ----
+
+    // How long each sample of the instrument's list is: it tells only where a pad ends, so the furthest end ever seen counts.
+    _sampleLengths(target) {
+        this.lengths ??= new Map();
+        const name = folderName(target);
+        if (!this.lengths.has(name)) {
+            let known = {};
+            try { known = JSON.parse(readFileSync(join(this.folder, `${name}-samples.json`), 'utf8')); } catch { /* none yet */ }
+            this.lengths.set(name, known);
+        }
+        return this.lengths.get(name);
+    }
+
+    _isOwn(target, wave) { return wave >= this.samplesOf(target).length; }
+
+    // Own samples get other numbers when the instrument was off, so nothing is remembered of them: an untouched loop length is their length.
+    _lengthOf(target, pad) {
+        const known = this._isOwn(target, pad.wave) ? 0 : this._sampleLengths(target)[pad.wave] ?? 0;
+        return pad.empty ? 0 : Math.max(known, pad.end + 1, pad.loopLength + 1);
+    }
+
+    // The pads as the page and the tools get them: with the number of the sample in the instrument's list (null: an own one).
+    _padsOf(target, pads) {
+        const lengths = this._sampleLengths(target);
+        let longer = false;
+        const found = pads.map(pad => {
+            const { wave, ...shown } = pad, length = this._lengthOf(target, pad), own = this._isOwn(target, wave);
+            if (!pad.empty && !own && lengths[wave] !== length) { lengths[wave] = length; longer = true; }
+            return { ...shown, sample: pad.empty || own ? null : wave + 1, length, canUndo: this.padsBefore.has(`${target}:${pad.pad}`) };
+        });
+        if (longer) {
+            mkdirSync(this.folder, { recursive: true });
+            writeFileSync(join(this.folder, `${folderName(target)}-samples.json`), JSON.stringify(lengths));
+        }
+        return found;
+    }
+
+    async _readSampler(target, sampler, link, { pad } = {}) {
+        const pads = this._padsOf(target, await sampler.read(link, pad === undefined ? undefined : [pad - 1]));
+        return { channel: sampler.channel, pads, ...(await sampler.status(link)) };
+    }
+
+    async _setPad(target, sampler, link, { pad, values }) {
+        const [was] = await sampler.read(link, [pad - 1]);
+        return { pads: this._padsOf(target, [await sampler.set(link, pad - 1, values, this._lengthOf(target, was))]) };
+    }
+
+    // What a pad had is kept until the next sample goes on it (undo).
+    async _replaceSample(target, sampler, link, pad, put) {
+        const [was] = await sampler.read(link, [pad - 1]), { freeSamples } = await sampler.status(link);
+        const now = await put();
+        const key = `${target}:${pad}`;
+        if (was.empty) this.padsBefore.delete(key); else this.padsBefore.set(key, { ...was, length: this._lengthOf(target, was), freeSamples });
+        return { pads: this._padsOf(target, [now]), replaced: was.empty ? null : was.name };
+    }
+
+    async _loadSample(target, sampler, link, { pad, sample }) {
+        const count = this.samplesOf(target).length;
+        if (!Number.isInteger(sample) || sample < 1 || sample > count) throw new SequencerError(`the samples are 1-${count}`);
+        return this._replaceSample(target, sampler, link, pad, () => sampler.load(link, pad - 1, sample));
+    }
+
+    // Own audio (pcm: Int16Array, mono, at the rate of the sampler) goes into the instrument and on a pad.
+    async _sendSample(target, sampler, link, { pad, name, pcm, values = {} }) {
+        if (this.daw.playing) throw new SequencerError('Stop the DAW first: the instrument plays nothing while it receives a sample');
+        const result = await this._replaceSample(target, sampler, link, pad, async () => sampler.put(link, pad - 1, { ...await sampler.send(link, pcm), name }, values));
+        return { ...result, ...(await sampler.status(link)) };
+    }
+
+    async _undoSample(target, sampler, link, { pad }) {
+        const key = `${target}:${pad}`, was = this.padsBefore.get(key);
+        if (!was) throw new SequencerError(`nothing is kept of pad ${pad}`);
+        const values = Object.fromEntries(['level', 'pan', 'pitch', 'fine', 'attack', 'release', 'eqLow', 'eqHigh', 'start', 'end', 'loopLength', 'loop', 'oneShot', 'muted'].map(k => [k, was[k]]));
+        let now;
+        if (this._isOwn(target, was.wave)) {
+            // More room than then: the instrument was switched off or cleaned up, and the number may belong to another sample or to none.
+            if ((await sampler.status(link)).freeSamples > was.freeSamples) { this.padsBefore.delete(key); throw new SequencerError(`"${was.name}" is not in the instrument any more`); }
+            now = await sampler.put(link, pad - 1, was, values);
+        } else {
+            await sampler.load(link, pad - 1, was.wave + 1);
+            now = await sampler.set(link, pad - 1, values, was.length);
+        }
+        this.padsBefore.delete(key);
+        return { pads: this._padsOf(target, [now]) };
     }
 
     async _read(driver, link, { track, patterns }) {

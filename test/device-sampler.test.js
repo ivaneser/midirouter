@@ -1,0 +1,217 @@
+import { DEVICES } from '../testing/devices.js';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { EventEmitter } from 'node:events';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DAWEngine } from '../daw.js';
+import { DeviceCatalog } from '../device-catalog.js';
+import { DeviceSequencers } from '../device-sequencers.js';
+import { readDeviceConfig } from '../device-config.js';
+import { createMcpServer } from '../mcp-server.js';
+import { wavOf } from '../audio-record.js';
+import { SampleStore, handleSamplesRequest, readWav, recordSample, sendToPads } from '../samples.js';
+import { RATE, analyze, commonGain, cutPiece, findHits, sliceAudio } from '../frontend/js/sample-slice.js';
+import { movePoint, samplesByGroup } from '../frontend/js/sampler.js';
+import { VirtualSeqtrak } from '../testing/virtual-seqtrak.js';
+
+const PORT = 'SEQTRAK:SEQTRAK MIDI 1 40:0';
+const catalog = new DeviceCatalog(DEVICES);
+const samples = catalog.exportDevice('yamaha_seqtrak').map.samples;
+const folderFor = t => { const folder = mkdtempSync(join(tmpdir(), 'sampler-')); t.after(() => rmSync(folder, { recursive: true, force: true })); return folder; };
+const tone = (seconds, hz = 440, loud = 8000) => Int16Array.from({ length: Math.round(seconds * RATE) }, (_, i) => loud * Math.sin(2 * Math.PI * hz * i / RATE));
+const hitsAt = (times, seconds, loud = () => 20000) => {
+    const pcm = new Int16Array(Math.round(seconds * RATE));
+    times.forEach((at, n) => { const from = Math.round(at * RATE); for (let i = 0; i < 6000 && from + i < pcm.length; i++) pcm[from + i] = loud(n) * Math.exp(-i / 1200) * Math.sin(i * 0.3 + 1.5); });
+    return pcm;
+};
+
+function setup(t) {
+    const folder = folderFor(t), synth = new VirtualSeqtrak(), daw = new DAWEngine();
+    const make = () => new DeviceSequencers({ daw, folder, protocolOf: () => 'patterns-7f1c0c', samplesOf: () => samples, send: (_, bytes) => synth.receive(Array.from(bytes)), link: { replyMs: 5, gapMs: 0, settleMs: 0 } });
+    const sequencers = make();
+    synth.reply = bytes => setImmediate(() => sequencers.receive(PORT, bytes));
+    return { synth, daw, folder, run: (op, args = {}) => sequencers.run(PORT, op, args) };
+}
+
+test('the pads are read, also when a dump is lost, and get the samples and values they are given', async t => {
+    const { synth, run } = setup(t);
+    synth.lose = 5;
+    const { pads, channel, memoryMb, freeSamples } = await run('sampler_read');
+    assert.deepEqual([pads.length, channel, memoryMb, freeSamples], [7, 11, 510, 1648]);
+    assert.deepEqual([pads[2].name, pads[2].sample, pads[2].note, pads[2].start, pads[2].length, pads[2].oneShot], ['Sample 21', 21, 62, 0, 16320, false]);
+
+    const { pads: [loaded], replaced } = await run('sampler_load', { pad: 3, sample: 373 });
+    assert.deepEqual([loaded.sample, loaded.canUndo, replaced], [373, true, 'Sample 21']);
+    const values = { level: 90, pan: -20, pitch: -12, eqLow: 6, start: 1000, end: 9000, loop: true, oneShot: true, muted: true };
+    const { pads: [set] } = await run('sampler_set', { pad: 3, values });
+    assert.deepEqual(Object.fromEntries(Object.keys(values).map(k => [k, set[k]])), { ...values, start: 992, end: 9007 }, 'points stand on blocks of 16');
+    assert.equal(set.length, loaded.length, 'the sample is as long as before');
+    // The same values once more change nothing: the instrument would move an end it has already.
+    assert.deepEqual((await run('sampler_set', { pad: 3, values })).pads[0], set);
+    const { pads: [moved] } = await run('sampler_set', { pad: 3, values: { start: 12000, end: 15000 } });
+    assert.deepEqual([moved.start, moved.end], [12000, 15007]);
+
+    await assert.rejects(run('sampler_set', { pad: 3, values: { level: 200 } }), /level must be 0 to 127/);
+    await assert.rejects(run('sampler_set', { pad: 3, values: { volume: 1 } }), /a pad has no "volume"/);
+    await assert.rejects(run('sampler_set', { pad: 8, values: {} }), /the pads are 1-7/);
+    await assert.rejects(run('sampler_load', { pad: 1, sample: 393 }), /the samples are 1-392/);
+    const { pads: [back] } = await run('sampler_undo', { pad: 3 });
+    assert.deepEqual([back.sample, back.name, back.pan, back.muted, back.canUndo], [21, 'Sample 21', 0, false, false]);
+});
+
+test('own audio arrives as it was sent, described so that the instrument can play it', async t => {
+    const { synth, daw, run } = setup(t), pcm = tone(0.5001);
+    const { pads: [pad], freeSamples } = await run('sampler_send', { pad: 7, name: 'Мой звук', pcm });
+    const wave = synth.waves.get(392);
+    assert.ok(wave.playable, 'the values without which a SEQTRAK hangs are there');
+    assert.deepEqual([wave.rate, wave.length % 64, wave.audio.length], [RATE, 0, wave.length * 2]);
+    assert.ok(pcm.every((v, i) => wave.audio.readInt16LE(i * 2) === v));
+    assert.deepEqual([pad.name, pad.sample, pad.length, pad.oneShot, pad.canUndo, freeSamples], ['Мой звук', null, wave.length, true, true, 1647]);
+    assert.deepEqual(synth.mem.get('1 16 1'), [0], 'content mode is off again');
+
+    // An own sample can be put back too, as long as it is in the instrument.
+    await run('sampler_load', { pad: 7, sample: 5 });
+    assert.equal((await run('sampler_undo', { pad: 7 })).pads[0].name, 'Мой звук');
+    await run('sampler_load', { pad: 7, sample: 5 });
+    synth.mem.set('1 16 13', [12, 112]);   // it was switched off
+    await assert.rejects(run('sampler_undo', { pad: 7 }), /not in the instrument any more/);
+    assert.equal((await run('sampler_read', { pad: 7 })).pads[0].sample, 5);
+
+    synth.refuseContent = true;
+    await assert.rejects(run('sampler_send', { pad: 1, name: 'x', pcm }), /refused the sample \(code 7\)/);
+    assert.deepEqual(synth.mem.get('1 16 1'), [0]);
+    assert.equal((await run('sampler_read', { pad: 1 })).pads[0].sample, 1, 'the pad keeps what it had');
+    synth.refuseContent = false;
+    await assert.rejects(run('sampler_send', { pad: 1, name: 'x', pcm: new Int16Array(17 * RATE) }), /up to 16 seconds/);
+    daw.playing = true;
+    await assert.rejects(run('sampler_send', { pad: 1, name: 'x', pcm }), /Stop the DAW/);
+});
+
+test('hits are found where they are, and the pieces follow the method', () => {
+    const times = [0.25, 0.75, 1.0, 1.5, 1.625], pcm = hitsAt(times, 2.2, n => (n === 2 ? 2500 : 20000));
+    const found = findHits(pcm);
+    assert.equal(found.length, 5);
+    found.forEach((hit, i) => assert.ok(Math.abs(hit.at / RATE - times[i]) < 0.004, `${hit.at / RATE} for ${times[i]}`));
+    assert.deepEqual(analyze(pcm).hits.length, 5);
+    const strongest = sliceAudio(pcm, { method: 'hits', count: 4 });
+    assert.equal(strongest.length, 4);
+    assert.ok(strongest[1].to > 1.4 * RATE, 'the quiet hit stays inside the piece before it');
+    assert.deepEqual(sliceAudio(pcm, { method: 'equal', count: 4 }).map(s => s.from), [0, 24255, 48510, 72765]);
+    const beats = sliceAudio(pcm, { method: 'beats', bpm: 120, beats: 1 });
+    assert.ok(beats.every((s, i) => Math.abs(s.from / RATE - 0.25 - i * 0.5) < 0.006));
+    assert.deepEqual(sliceAudio(pcm, { method: 'at', at: [[0.5, 0.9], [1, 1.2]] }), [{ from: 22050, to: 39690 }, { from: 44100, to: 52920 }]);
+    assert.throws(() => sliceAudio(pcm, { method: 'at', at: [5] }), /at must be 0 to/);
+    assert.throws(() => sliceAudio(pcm, { method: 'beats' }), /bpm/);
+    assert.deepEqual(findHits(new Int16Array(RATE)), []);
+    // Pieces stay as loud to each other as they were, and do not click where they were cut.
+    const gain = commonGain(pcm, strongest), [first] = strongest.map(s => cutPiece(pcm, s, { gain }));
+    assert.equal(Math.abs(first.at(-1)), 0);
+    assert.ok(Math.max(...first.map(Math.abs)) <= 29204);
+});
+
+test('WAV files of all kinds become mono, 44100; the store keeps them under their names', async t => {
+    const store = new SampleStore(join(folderFor(t), 'samples'));
+    assert.deepEqual(store.list(), []);
+    const stereo = Int16Array.from({ length: 48000 * 2 }, (_, i) => (i % 2 ? 0 : 16000 * Math.sin(2 * Math.PI * 1000 * (i >> 1) / 48000)));
+    const kept = await store.import('Тон 1.wav', wavOf(Buffer.from(stereo.buffer), 48000, 2));
+    assert.deepEqual(kept, { name: 'Тон 1', seconds: 1 });
+    const pcm = store.read('Тон 1');
+    let crossings = 0, worst = 0;
+    for (let i = 1; i < pcm.length; i++) if (pcm[i - 1] < 0 && pcm[i] >= 0) crossings++;
+    for (let i = 100; i < pcm.length - 100; i++) worst = Math.max(worst, Math.abs(pcm[i] - 8000 * Math.sin(2 * Math.PI * 1000 * i / RATE)));
+    assert.ok(Math.abs(crossings - 1000) <= 1 && worst < 80, `${crossings} ${worst}`);
+    assert.deepEqual(store.list(), [{ name: 'Тон 1', seconds: 1 }]);
+    await assert.rejects(store.import('Тон 1', wavOf(Buffer.alloc(200), RATE, 1)), /already/);
+    for (const name of ['../x', '', '.hidden', 'a/b', 'x'.repeat(41), undefined]) assert.throws(() => store.file(name), /needs a name/);
+    assert.throws(() => readWav(Buffer.from('ID3 not a wav file at all, but long enough to be looked at')), /not a WAV/);
+    const float = Buffer.concat([wavOf(Buffer.alloc(0), RATE, 1), Buffer.from(Float32Array.of(0.5, -0.25).buffer)]);
+    float.writeUInt16LE(3, 20); float.writeUInt16LE(32, 34); float.writeUInt32LE(8, 40);
+    const read = readWav(float);
+    assert.deepEqual([read.frames, read.at(0), read.at(1)], [2, 0.5, -0.25]);
+    store.remove('Тон 1');
+    assert.throws(() => store.read('Тон 1'), /there is no sample/);
+});
+
+test('what the router hears becomes a sample, without the silence around it', async t => {
+    const store = new SampleStore(folderFor(t)), capture = Object.assign(new EventEmitter(), { sampleRate: RATE, channels: 2, frameBytes: 4, onDemand: true, snapshot: () => Buffer.alloc(0), ready: async () => ({ state: 'live' }), held: 0, hold() { this.held++; return () => { this.held--; }; } });
+    const play = seconds => { const mono = tone(seconds); capture.emit('chunk', Buffer.from(Int16Array.from({ length: mono.length * 2 }, (_, i) => mono[i >> 1]).buffer)); };
+    const recording = recordSample(store, capture, 'Take 1', { maxSeconds: 5, quietFor: 0.2 });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    capture.emit('chunk', Buffer.alloc(RATE)); play(0.5); capture.emit('chunk', Buffer.alloc(RATE * 2));
+    const { seconds } = await recording;
+    assert.ok(seconds >= 0.5 && seconds < 0.6, String(seconds));
+    assert.equal(capture.held, 0);
+    await assert.rejects(recordSample(store, capture, 'Take 1'), /already/);
+    capture.ready = async () => ({ state: 'error', error: 'no card' });
+    await assert.rejects(recordSample(store, capture, 'Take 2'), /no card/);
+    assert.equal(capture.held, 0);
+});
+
+test('samples over HTTP: list, keep, fetch, delete; not from another page', async t => {
+    const store = new SampleStore(folderFor(t));
+    let told = 0;
+    const server = createServer((req, res) => handleSamplesRequest(req, res, { store, changed: () => told++ }));
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => server.close());
+    const at = `http://127.0.0.1:${server.address().port}/samples`, wav = wavOf(Buffer.from(tone(0.1).buffer), RATE, 1);
+    const put = (query, options) => fetch(`${at}?${query}`, { method: 'POST', body: wav, ...options });
+    assert.equal((await put('name=Kick', { headers: { Origin: 'http://evil.example' } })).status, 403);
+    assert.deepEqual(await (await put('name=Kick')).json(), { ok: true, name: 'Kick', seconds: 0.1 });
+    assert.equal((await put('name=Kick')).status, 400);
+    assert.equal((await put('name=Kick&replace=1')).status, 200);
+    assert.deepEqual(await (await fetch(at)).json(), { samples: [{ name: 'Kick', seconds: 0.1 }] });
+    assert.deepEqual(Buffer.from(await (await fetch(`${at}?name=Kick`)).arrayBuffer()), wav);
+    assert.equal((await fetch(`${at}?name=Kick`, { method: 'DELETE' })).status, 200);
+    assert.equal((await fetch(`${at}?name=Kick`)).status, 400);
+    assert.equal(told, 3);
+});
+
+test('an LLM finds, sets, cuts and sends samples', async t => {
+    const { synth, run } = setup(t), store = new SampleStore(join(folderFor(t), 'samples')), told = [];
+    const sequencer = (_, op, args) => run(op, args).then(result => ({ ok: true, ...result }), error => ({ ok: false, error: error.message }));
+    const server = createMcpServer({
+        catalog, getOutputs: () => [{ id: PORT, name: PORT }], getChannel: (name, part) => part || 1, getParts: () => [], getDawState: () => ({ tracks: [] }), presetName: () => null, sequencer,
+        samples: store, samplesChanged: () => told.push('samples'), padsChanged: (...args) => told.push(args[1]), sendToPads: (target, what) => sendToPads({ store, sequencer }, target, what),
+    });
+    const call = async args => {
+        const { result } = (await server.handlePost({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'device_sampler', arguments: args } })).body;
+        return result.isError ? result.content[0].text : JSON.parse(result.content[0].text);
+    };
+    const device = 'SEQTRAK';
+    assert.equal((await call({ device, action: 'read' })).pads.length, 7);
+    const { samples: found } = await call({ device, action: 'find', query: 'shaker' });
+    assert.ok(found.length > 3 && found.every(s => /shaker/i.test(`${s.name} ${s.group}`)));
+    assert.equal((await call({ device, action: 'load', pad: 2, sample: found[0].sample })).pads[0].sample, found[0].sample);
+    const { pads: [half] } = await call({ device, action: 'set', pad: 2, values: { end: 0.1 } });
+    assert.ok(Math.abs(half.end - 0.1) < 0.001);
+    assert.match(await call({ device, action: 'load', pad: 9, sample: 1 }), /pad must be 1-7/);
+
+    const wav_base64 = wavOf(Buffer.from(hitsAt([0.1, 0.6, 1.1], 1.6).buffer), RATE, 1).toString('base64');
+    assert.deepEqual(await call({ action: 'import', name: 'Loop', wav_base64 }), { name: 'Loop', seconds: 1.6 });
+    assert.equal((await call({ action: 'analyze', name: 'Loop' })).hits.length, 3);
+    assert.equal((await call({ action: 'slice', name: 'Loop', method: 'hits' })).pieces.length, 3);
+    assert.match(await call({ device, action: 'slice', name: 'Loop', method: 'hits', pad: 6 }), /3 pieces do not fit/);
+    const sent = await call({ device, action: 'slice', name: 'Loop', method: 'hits', pad: 5, values: { oneShot: false } });
+    assert.deepEqual(sent.pads.map(p => [p.pad, p.name, p.own, p.oneShot]), [[5, 'Loop 1', true, false], [6, 'Loop 2', true, false], [7, 'Loop 3', true, false]]);
+    assert.equal(synth.waves.size, 395);
+    const one = await call({ device, action: 'send', name: 'Loop', pad: 1, from: 0.6, to: 0.8, title: 'Hit' });
+    assert.deepEqual([one.pads[0].name, Math.round(one.pads[0].length * 100)], ['Hit', 20]);
+    assert.match(await call({ device, action: 'send', name: 'Loop', pad: 1, from: 2 }), /inside the sample/);
+    assert.deepEqual(await call({ action: 'delete', name: 'Loop' }), { deleted: 'Loop' });
+    assert.deepEqual(await call({ action: 'list' }), { samples: [] });
+    assert.deepEqual(told, ['sampler_load', 'sampler_set', 'samples', 'samples']);
+});
+
+test('the file of an instrument may list its samples; the page groups them and keeps the points apart', () => {
+    assert.equal(samples.length, 392);
+    const file = catalog.exportDevice('yamaha_seqtrak');
+    assert.throws(() => readDeviceConfig({ ...file, map: { ...file.map, samples: [{ group: 'x' }] } }), /samples must be a list/);
+    assert.deepEqual(samplesByGroup([{ name: 'a', group: 'G' }, { name: 'b' }, { name: 'c', group: 'G' }]), [['G', [[1, 'a'], [3, 'c']]], ['Samples', [[2, 'b']]]]);
+    const pad = { start: 160, end: 1599, length: 3200 };
+    assert.deepEqual(movePoint(pad, 'start', 5000), { start: 1584 });
+    assert.deepEqual(movePoint(pad, 'end', 0), { end: 175 });
+    assert.deepEqual(movePoint(pad, 'end', 9999), { end: 3199 });
+});

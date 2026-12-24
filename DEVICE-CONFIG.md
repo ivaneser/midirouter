@@ -108,6 +108,7 @@ DEVICE-MAPPING.md. The files in `library/` are complete examples (`export_device
 | `patterns` (on `Arp Pattern`) | Rhythms as 16-step bit masks, bit 0 = first step; further values are patterns stored on the device. |
 | `sketches` (on `Filter Type`) | The curve drawn for each option: `lp`, `hp`, `bp`, `band`, `notch`, `peak`, `low`, `high`, `tilt`, `allpass`, `sat`, `fold`, `wrap`, `crush`, `reso`, `flat`, `off`, `other`. |
 | `sequencer` | The protocol of the instrument's own sequencer, when the router can export DAW clips into its patterns and import them back: `"patterns-7f1c0c"`, the SEQTRAK's (device-sequencer.js). Each protocol has a driver in sequencer-drivers.js; see *Sequencer drivers* below. |
+| `samples` | The factory samples of the instrument's sampler track, `[{ "name": "Shaker 19", "group": "Shaker" }]` in the order of their numbers (from 1). With a `sequencer` protocol whose driver has a `sampler`, the page shows the section **Sampler** and MCP the tool `device_sampler`. |
 | `ccFunctions` | The CCs of `volume`, `pan`, `cutoff`, `resonance`, for controllers whose profile names such functions (`ccFunctions` in `controller_profiles/`). |
 
 ## Preset selection (`map.presetName`)
@@ -141,6 +142,7 @@ A driver only speaks the instrument's protocol:
 | `restorePatterns(link, copy)` | Puts that copy back. |
 | `problem(clips)` | Why these clips cannot go into one track, or null. |
 | `selectNow(link, track, pattern)` | Switches the playing pattern at once; the DAW times it. |
+| `sampler` | Optional, for a sampler track: `{ pads, channel, firstNote, maxSeconds, sampleRate, status, read, set, load, send, put }`, described in `sequencer-drivers.js`; `device-sampler.js` is the SEQTRAK's. |
 
 Optional: `enableReplies`, `partType` / `setPartType` / `snapshot` (tracks that change their type), `trackEffects`, and `unasked(bytes)` (what the instrument reports on its own).
 

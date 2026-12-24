@@ -27,8 +27,8 @@ export class DeviceCatalog {
             const id = /^([\w-]+)\.json$/.exec(name)?.[1];
             if (!id) continue;
             try {
-                const { device, sequencer } = this._read(this._path(id));   // only the header stays in memory
-                if (Array.isArray(device?.match)) found.push({ ...device, id, ...(sequencer ? { sequencer } : {}) });
+                const { device, sequencer, samples } = this._read(this._path(id));   // only the header stays in memory
+                if (Array.isArray(device?.match)) found.push({ ...device, id, ...(sequencer ? { sequencer } : {}), ...(samples ? { sampler: true } : {}) });
             } catch (error) { console.error(`[DEVICES] ${name} cannot be read: ${error.message}`); }
         }
         registerDevices(found.sort((a, b) => (b.importedAt ?? 0) - (a.importedAt ?? 0)));

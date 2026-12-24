@@ -21,7 +21,7 @@ const centreOf = drum => (drum ? CENTRE : 0);
 // the time. A chance becomes the nearest level. Event lists (synths, DX, sampler) have no chance.
 export const LEVEL_CHANCE = [100, 88, 75, 63, 50, 38, 25, 13];
 const levelOf = chance => LEVEL_CHANCE.reduce((best, value, level) => (Math.abs(value - chance) < Math.abs(LEVEL_CHANCE[best] - chance) ? level : best), 0);
-const GAP_MS = 2, REPLY_MS = 250, TRIES = 4, MAX_EVENTS = 1024;
+const GAP_MS = 2, REPLY_MS = 250, SETTLE_MS = 400, DUMP_REPLIES = 4, TRIES = 4, MAX_EVENTS = 1024, TRANSFER_MS = 10000;
 // Requests on their way at once: over Bluetooth an answer takes about 40 ms, and one by one a drum pattern took seconds.
 // Measured on a SEQTRAK over Bluetooth: 128 steps in 3.9 s one by one, 0.35 s with 32 at once, none of 64 at once lost.
 const WINDOW = 32;
@@ -34,18 +34,26 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 // One instrument's request and reply channel. `send(bytes)` puts a message on its port; feed it what arrives with receive().
 export class SequencerLink {
-    constructor(send, { replyMs = REPLY_MS, gapMs = GAP_MS, window = WINDOW } = {}) {
+    constructor(send, { replyMs = REPLY_MS, gapMs = GAP_MS, settleMs = SETTLE_MS, window = WINDOW } = {}) {
         this.send = send;
         this.replyMs = replyMs;
         this.gapMs = gapMs;
+        this.settleMs = settleMs;   // after a change that nothing tells the end of
         this.window = this.maxWindow = window;
         this.answered = 0;   // in a row
         this.pending = new Map();   // address -> the request waiting for its answer
         this.expected = new Set();
+        this.dumping = null;
+        this.accepting = null;   // the part of a content on its way (transfer) that waits to be accepted
     }
 
     // True when the message answers the request that is waiting.
     receive(bytes) {
+        if (this.dumping && bytes.length >= 13 && (bytes[2] & 0xf0) === 0 && bytes[1] === 0x43 && bytes[7] === MODEL[2]) return this._dumped(bytes);
+        if (this.accepting && bytes.length >= 20 && (bytes[2] & 0xf0) === 0 && bytes[1] === 0x43 && bytes[7] === MODEL[2] && bytes[8] === 1 && bytes[9] >= 0x20 && bytes[9] <= 0x22) {
+            this.accepting(bytes.slice(11, -2));
+            return true;
+        }
         for (const wait of this.expected) {
             if (bytes.length >= 10 && bytes[2] === 0x10 && wait.address.every((b, i) => bytes[6 + i] === b) && wait.first.every((b, i) => bytes[9 + i] === b)) {
                 this.expected.delete(wait);
@@ -101,6 +109,40 @@ export class SequencerLink {
             fill();
         });
         return answers;
+    }
+
+    // Everything the instrument sends for a dump request to `header` (11 mm nn) until its footer (12 mm nn): the data of the
+    // blocks at the `addresses`, in their order. A block with a wrong checksum counts as lost, and all is asked again.
+    async dump(header, addresses) {
+        for (let i = 0; i < TRIES; i++) {
+            const blocks = await new Promise(resolve => {
+                const done = () => { clearTimeout(this.dumping.timer); const { blocks } = this.dumping; this.dumping = null; resolve(blocks); };
+                this.dumping = { footer: [header[0] + 1, ...header.slice(1)].join(), blocks: new Map(), done, timer: setTimeout(done, DUMP_REPLIES * this.replyMs) };
+                this.send([...HEAD, 0x20, ...MODEL, ...header, 0xf7]);
+            });
+            const found = addresses.map(address => blocks.get(address.join()));
+            if (found.every(Boolean)) return found;
+        }
+        throw new SequencerError('The instrument does not send its settings. Check that it is on and that its USB MIDI setting "Transmit System Exclusive" is on (enable_replies switches it on)');
+    }
+
+    _dumped(bytes) {
+        const key = bytes.slice(8, 11).join();
+        if (bytes.slice(7, -1).reduce((sum, b) => sum + b, 0) % 128 === 0) this.dumping.blocks.set(key, bytes.slice(11, -2));
+        if (key === this.dumping.footer) this.dumping.done();
+        return true;
+    }
+
+    // One part of a content (a sample, a waveform) sent as a bulk message: resolves with what the instrument answers it with,
+    // { result (0: taken), assigned (the number it gave the content) }. A part is never sent twice: it may have been taken.
+    transfer(address, data) {
+        const body = [MODEL[2], ...address, ...data], sum = body.reduce((n, b) => n + b, 0) % 128;
+        return new Promise((resolve, reject) => {
+            const done = answer => { clearTimeout(timer); this.accepting = null; resolve({ result: answer[0], assigned: from14(answer[6], answer[7]) }); };
+            const timer = setTimeout(() => { this.accepting = null; reject(new SequencerError('The instrument stopped answering while it received the sample')); }, TRANSFER_MS);
+            this.accepting = done;
+            this.send([...HEAD, 0, MODEL[0], MODEL[1], ...to14(body.length), ...body, (128 - sum) % 128, 0xf7]);
+        });
     }
 
     async byte(address) {
@@ -204,7 +246,7 @@ export async function enableReplies(link) {
     return { enabled: await link.byte(AT.replies) === 1 };
 }
 
-async function assertStill(link) {
+export async function assertStill(link) {
     if (await link.byte(AT.playing)) throw new SequencerError('The sequencer of the instrument is running: stop it first');
     if (await link.byte(AT.recording) || await link.byte(AT.sampling)) throw new SequencerError('The instrument is recording: stop it first');
 }

@@ -7,9 +7,12 @@ import { PianoRoll } from './piano-roll.js?v=61';
 import { AudioListener, sliderToGain } from './audio-listener.js?v=15';
 import { attachMidiKnob } from './midi-knob.js?v=26';
 import { MidiKeyboard } from './midi-keyboard.js?v=58';
-import { SectionOrder } from './section-order.js?v=5';
+import { SectionOrder } from './section-order.js?v=6';
 import { setupBluetooth } from './bluetooth.js?v=4';
 import { setupScenes } from './scenes.js?v=4';
+import { setupSampler } from './sampler.js?v=1';
+import { setupOwnSamples } from './own-samples.js?v=1';
+import { deviceOfPort } from './synth-catalog.js?v=37';
 import { setupMcp } from './mcp.js?v=5';
 
 // Auto-detect WebSocket URL from current page location
@@ -58,6 +61,19 @@ const configEditor = new ConfigEditor({
 const bluetooth = setupBluetooth({ send: message => { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message)); } });
 const mcpSection = setupMcp({ send: message => { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message)); }, restarting: reconnectLater });
 const scenes = setupScenes({ trackName: channel => dawUI._channelTrackName(channel), send: message => { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message)); } });
+let ownSamples = null, dawTempo = 120;
+const sampler = setupSampler({
+    send: message => { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message)); },
+    nameOf: name => name.split(':')[0],
+    onChange: () => ownSamples?.render(),
+    samplesOf: async name => (await (await fetch(`/device_maps/${deviceOfPort(name)?.id}.json`)).json()).samples ?? [],
+    play: (name, channel, note, on) => {
+        const ids = deviceManager.outputs.filter(o => o.name === name).map(o => o.id);
+        if (ids.length) deviceManager.sendPerformance(ids, [(on ? 0x90 : 0x80) | channel - 1, note, on ? 100 : 0]);
+    },
+});
+ownSamples = setupOwnSamples({ sampler, tempo: () => dawTempo, send: message => { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message)); } });
+const showSamplers = () => sampler.devices(deviceManager.outputs.map(o => o.name).filter(name => deviceOfPort(name)?.sampler));
 const sectionOrder = new SectionOrder(document.getElementById('app'), order => send({ type: 'set-ui-layout', order }));
 
 // Global references for other modules
@@ -95,6 +111,8 @@ function connect() {
         send({ type: 'get-devices' });
         mcpSection.connected();
         scenes.connected(true);
+        sampler.connected(true);
+        ownSamples.refresh();
         // Request configuration
         send({ type: 'get-config' });
         // Request DAW state (clips, grid) — must be AFTER WS connection
@@ -109,6 +127,8 @@ function connect() {
         showConnection('offline');
         mcpSection.disconnected();
         scenes.connected(false);
+        sampler.connected(false);
+        ownSamples.disconnected();
         log('Disconnected');
         window.app.ws = null;
     };
@@ -145,6 +165,8 @@ function reconnectLater() {
         midiKeyboard.releaseAll();
         mcpSection.disconnected();
         scenes.connected(false);
+        sampler.connected(false);
+        ownSamples.disconnected();
         connect();
     }, 1000);
 }
@@ -374,6 +396,10 @@ function handleMessage(msg) {
     if (msg.type === 'daw_state' && msg.payload) showAudioMonitor(msg.payload);
     if (msg.type === 'daw_state') pianoRoll.update(msg.payload);
     if (msg.type === 'daw_state') scenes.update(msg.payload);
+    if (msg.type === 'device-sampler') return sampler.handle(msg);
+    if (msg.type === 'samples') return ownSamples.update(msg.samples);
+    if (msg.type === 'sample-recorded') return ownSamples.recorded(msg);
+    if (msg.type === 'daw_state') { sampler.playing(!!msg.payload?.playing); dawTempo = msg.payload?.tempo ?? dawTempo; }
     if (msg.type === 'daw_state' && msg.payload?.deviceControls) deviceManager.updateDeviceControls(msg.payload.deviceControls, msg.payload.deviceControlsRev);
     if (msg.type === 'daw_state' && msg.payload?.deviceNrpns) deviceManager.updateDeviceNrpns(msg.payload.deviceNrpns);
     if (msg.type === 'daw_state' && msg.payload?.devicePresets) deviceManager.updateDevicePresets(msg.payload.devicePresets);
@@ -435,9 +461,11 @@ function handleMessage(msg) {
             break;
         case 'device-configs':
             deviceManager.setDeviceConfigs(msg.devices || []);
+            showSamplers();
             break;
         case 'devices':
             deviceManager.updatePorts(msg.inputs || [], msg.outputs || []);
+            showSamplers();
             midiKeyboard.updatePorts();
             // Refresh the clock source dropdown so hot-plugged inputs appear.
             dawUI.refreshClockSourceSelect();

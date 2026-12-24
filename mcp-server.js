@@ -1,3 +1,5 @@
+import { MAX_SECONDS, SampleError } from './samples.js';
+import { RATE, analyze, sliceAudio } from './frontend/js/sample-slice.js';
 import { buildSysexParamBytes, controlsForPart, deviceOfPort, fixedPart, fixedTracks, partCount } from './frontend/js/synth-catalog.js';
 import { deviceChannelKey, validMidiChannel } from './frontend/js/device-channels.js';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -73,6 +75,16 @@ export const TOOLS = [
     { name: 'daw_stop_clip', description: 'Stop the clip playing on a track.', inputSchema: obj({ track: { type: 'integer', minimum: 0, maximum: 15 } }, ['track']) },
     { name: 'daw_track', description: 'Track controls: add_track, remove_track, add_clip (append a clip to the track), arm, mute or solo (arm/mute/solo toggle).', inputSchema: obj({ action: { enum: ['add_track', 'remove_track', 'add_clip', 'arm', 'mute', 'solo'] }, track: { type: 'integer', minimum: 0, maximum: 15 } }, ['action']) },
     { name: 'daw_set_loop_bars', description: 'Master loop length in bars (1-64); every clip then repeats for exactly this long.', inputSchema: obj({ bars: { type: 'integer', minimum: 1, maximum: 64 } }, ['bars']) },
+    { name: 'device_sampler', description: 'The sampler track inside an instrument (list_devices shows sampler: { pads, channel, firstNote } where there is one) and the own samples of the router. The pads: "read" them (sample, level, pan, pitch, points and so on; own: a sample of the user); "find" factory samples by words in query (name or group), "load" one by its number on a pad; "set" values of a pad; "undo" the last sample put on a pad. The own samples (mono, up to 3 minutes each, cut here): "list"; "record" what the router hears, from the first sound until 1.5 s of silence (start the sound within max_seconds, for example with play_notes in a parallel call, or ask the user to play); "import" a WAV file as wav_base64 (large files: POST the WAV to http://<router>:3000/samples?name=<name>); "analyze" tells its length, level and hits (time, strength 0-1), to decide where to cut; "slice" cuts it by method "hits" (count strongest), "equal" (count parts), "beats" (beats long at bpm) or "at" (seconds where pieces begin, or [from, to] for each) and gives the pieces; with pad they go to the instrument, on the pads from pad on; "send" puts one piece (from, to in seconds; without them all of it) on one pad; "delete" one (ask the user first). A pad holds up to 16 s. Sending needs the DAW and the sequencer of the instrument stopped and takes about 2 s for a second of audio. Play a pad with play_notes on the channel and note of the pad. The instrument keeps the pads only when the user saves the project on it: say so. Changing a pad changes the project of the user: ask first unless they asked for it.', inputSchema: obj({
+        device: { ...DEVICE, description: 'The instrument; not needed for list, record, import, analyze, delete and slice without pad' },
+        action: { type: 'string', enum: ['read', 'find', 'load', 'set', 'undo', 'list', 'record', 'import', 'analyze', 'slice', 'send', 'delete'] },
+        pad: { type: 'integer', minimum: 1, maximum: 16 }, sample: { type: 'integer', description: 'load: number of the factory sample (find)' }, query: { type: 'string' },
+        values: { type: 'object', description: 'set, send, slice: level 0-127, pan -63..63, pitch -24..24 (semitones), fine -64..63, attack 0-127, release 0-127, eqLow / eqHigh -12..12 (dB), start / end / loopLength (seconds), loop, oneShot (true: a note plays it to the end; false: while it is held), muted' },
+        name: { type: 'string', description: 'Name of the own sample' }, replace: { type: 'boolean', description: 'record, import: may replace the sample of this name' }, title: { type: 'string', description: 'send, slice: name on the pads instead of the name of the sample' },
+        wav_base64: { type: 'string' }, max_seconds: { type: 'number', minimum: 1, maximum: 180 },
+        method: { type: 'string', enum: ['hits', 'equal', 'beats', 'at'] }, count: { type: 'integer', minimum: 1, maximum: 64 }, bpm: { type: 'number' }, beats: { type: 'number' }, at: { type: 'array', description: '[0.5, 1.2] or [[0.5, 0.9], [1.2, 1.6]]' },
+        from: { type: 'number' }, to: { type: 'number' }, normalize: { type: 'boolean', description: 'false: leave it as loud as it is (default true: the loudest piece at -1 dB, the others as loud to it as they were)' },
+    }, ['action']) },
     { name: 'audio_input', description: 'The sound card the router records from: the source of record_audio, record_song, analyze_audio, render_patch_sample and calibrate_latency (all of them hear this input), and of the listen page. Without input: the current choice, its state and the sound cards that can record. input: "auto" (the router picks a USB interface) or a card from that list by id or name (as the list gives them); the same as the Input list of the Audio panel, for every page.', inputSchema: obj({ input: { type: 'string', maxLength: 60, description: 'auto, or a sound card id or name' } }) },
     { name: 'daw_set_clock', description: 'Master clock. source: internal (the router is clock master) or external (follow the MIDI input named port). output: send MIDI clock to devices on or off.', inputSchema: obj({ source: { enum: ['internal', 'external'] }, port: { type: 'string', description: 'Input port name for external source' }, output: { type: 'boolean' } }) },
     { name: 'daw_set_metronome', description: 'Metronome on/off and beats per measure (1-16), which sets the bar length.', inputSchema: obj({ enabled: { type: 'boolean' }, beats_per_measure: { type: 'integer', minimum: 1, maximum: 16 } }) },
@@ -97,7 +109,7 @@ const ADVANCED_TOOLS = new Set([
     'daw_stop_clip', 'daw_trigger_pad', 'daw_scenes', 'daw_set_loop_bars', 'daw_set_clock', 'daw_set_metronome', 'daw_set_quantize',
     'daw_set_record_mode', 'profile_patch', 'profile_device', 'profile_attached_synth', 'probe_patch_params',
     'refresh_patch_sample', 'render_patch_sample', 'get_patch_sample', 'start_recording', 'stop_recording',
-    'device_sequencer', 'get_device_config_guide', 'import_device_config', 'export_device_config', 'list_device_configs', 'remove_device_config',
+    'device_sequencer', 'device_sampler', 'get_device_config_guide', 'import_device_config', 'export_device_config', 'list_device_configs', 'remove_device_config',
 ]);
 const DESCRIBE_TOOL = { name: 'describe_tool', description: 'Full description and input schema of any tool by name, including the advanced tools left out of this list.', inputSchema: obj({ name: { type: 'string' } }, ['name']) };
 
@@ -307,13 +319,17 @@ export function createMcpServer(ctx) {
 
     const handlers = {
         list_devices() {
+            const samplerOf = entry => {
+                const sampler = driverFor(entry?.map.sequencer)?.sampler;
+                return sampler && entry.map.samples ? { sampler: { pads: sampler.pads, channel: sampler.channel, firstNote: sampler.firstNote } } : {};
+            };
             return outputs().flatMap(o => {
                 const entry = ctx.catalog.forPort(o.name);
                 const info = (unit, part) => {
                     const channel = ctx.getChannel(o.name, part);
                     const nrpn = nrpnControls(entry?.map).length;
                     const typed = part ? fixedPart(o.name, part) : null;
-                    return { id: o.id, name: o.name, ...(part ? { part, device: `${o.name} part ${part}` } : {}), ...(typed?.types ? { trackType: typed.type ?? null, trackTypes: typed.types.map(t => t.name) } : {}), model: entry?.map.model ?? null, channel, preset: currentPreset(unit, channel)?.preset ?? null, presetName: currentPreset(unit, channel)?.name ?? null, controls: entry?.map.controls.length ?? 0, ...(nrpn ? { nrpnControls: nrpn } : {}), ...(driverFor(entry?.map.sequencer) ? { sequencer: { ...driverFor(entry.map.sequencer).limits } } : {}), presetCatalog: Boolean(entry?.presets), presetRange: presetRange(entry, o.name, part) };
+                    return { id: o.id, name: o.name, ...(part ? { part, device: `${o.name} part ${part}` } : {}), ...(typed?.types ? { trackType: typed.type ?? null, trackTypes: typed.types.map(t => t.name) } : {}), model: entry?.map.model ?? null, channel, preset: currentPreset(unit, channel)?.preset ?? null, presetName: currentPreset(unit, channel)?.name ?? null, controls: entry?.map.controls.length ?? 0, ...(nrpn ? { nrpnControls: nrpn } : {}), ...(driverFor(entry?.map.sequencer) ? { sequencer: { ...driverFor(entry.map.sequencer).limits } } : {}), ...samplerOf(entry), presetCatalog: Boolean(entry?.presets), presetRange: presetRange(entry, o.name, part) };
                 };
                 if (partCount(entry?.model)) return ctx.getParts(o.name).map(({ part, track }) => ({ ...info({ ...o, part }, part), ...(track ? { track, controls: controlsForPart(entry.map.controls, part).length } : {}) }));
                 return [info(o)];
@@ -731,6 +747,62 @@ export function createMcpServer(ctx) {
             const { ok, error, ...result } = await ctx.sequencer(output.id, action, args);
             if (!ok) throw new ToolError(error);
             return { device: output.name, ...result };
+        },
+        async device_sampler({ device, action, pad, sample, query, values, name, replace, title, wav_base64, max_seconds = 30, method, count, bpm, beats, at, from, to, normalize }) {
+            const sampler = () => {
+                const output = resolve(device), entry = catalogFor(output), driver = driverFor(entry.map.sequencer)?.sampler;
+                if (!driver || !entry.map.samples) throw new ToolError(`"${output.name}" has no sampler the router knows`);
+                return { output, driver, list: entry.map.samples };
+            };
+            const onPad = driver => { if (!Number.isInteger(pad) || pad < 1 || pad > driver.pads) throw new ToolError(`pad must be 1-${driver.pads}`); };
+            const seconds = v => Math.round(v / RATE * 1000) / 1000;
+            const show = pads => pads.map(({ sample: number, start, end, loopLength, length, canUndo, ...p }) => (p.empty ? { pad: p.pad, note: p.note, empty: true } : { ...p, empty: undefined, ...(number ? { sample: number } : { own: true }), start: seconds(start), end: seconds(end + 1), loopLength: seconds(loopLength + 1), length: seconds(length) }));
+            // Points are given in seconds and kept in samples; an end is the last sample that plays.
+            const inSamples = given => Object.fromEntries(Object.entries(given ?? {}).map(([key, v]) => [key, ['start', 'end', 'loopLength'].includes(key) && Number.isFinite(v) ? Math.max(0, Math.round(v * RATE) - (key === 'start' ? 0 : 1)) : v]));
+            const ask = async (output, op, args) => {
+                const { ok, error, ...result } = await ctx.sequencer(output.id, op, args);
+                if (!ok) throw new ToolError(error);
+                if (op !== 'sampler_read') ctx.padsChanged(output.name, op, { ok, ...result });
+                return { device: output.name, ...result, pads: show(result.pads) };
+            };
+            try {
+                switch (action) {
+                    case 'read': { const { output, driver } = sampler(); if (pad !== undefined) onPad(driver); return await ask(output, 'sampler_read', { pad }); }
+                    case 'find': {
+                        const words = String(query ?? '').toLowerCase().split(/\s+/).filter(Boolean), { list } = sampler();
+                        const found = list.map((s, i) => ({ sample: i + 1, ...s })).filter(s => words.every(w => `${s.name} ${s.group ?? ''}`.toLowerCase().includes(w)));
+                        return { found: found.length, samples: found.slice(0, 100), groups: words.length ? undefined : [...new Set(list.map(s => s.group))] };
+                    }
+                    case 'load': { const { output, driver } = sampler(); onPad(driver); return await ask(output, 'sampler_load', { pad, sample }); }
+                    case 'set': { const { output, driver } = sampler(); onPad(driver); return await ask(output, 'sampler_set', { pad, values: inSamples(values) }); }
+                    case 'undo': { const { output, driver } = sampler(); onPad(driver); return await ask(output, 'sampler_undo', { pad }); }
+                    case 'list': return { samples: ctx.samples.list() };
+                    case 'record': return await ctx.recordSample(name, { maxSeconds: Math.max(1, Math.min(MAX_SECONDS, max_seconds)), replace });
+                    case 'import': {
+                        if (typeof wav_base64 !== 'string') throw new ToolError('wav_base64 must be the WAV file');
+                        const kept = await ctx.samples.import(name, Buffer.from(wav_base64, 'base64'), { replace });
+                        ctx.samplesChanged();
+                        return kept;
+                    }
+                    case 'delete': { const removed = ctx.samples.remove(name); ctx.samplesChanged(); return { deleted: removed.name }; }
+                    case 'analyze': return { name, ...analyze(ctx.samples.read(name)) };
+                    case 'slice': case 'send': {
+                        const target = action === 'send' || pad !== undefined ? sampler() : null;
+                        if (target) onPad(target.driver);
+                        const pcm = ctx.samples.read(name), length = pcm.length / RATE;
+                        if (action === 'send' && !((from ?? 0) >= 0 && (to ?? length) <= length + 0.001 && (from ?? 0) < (to ?? length))) throw new ToolError(`from and to must be inside the sample: 0-${seconds(pcm.length)} s`);
+                        const slices = action === 'send' ? [{ from: Math.round((from ?? 0) * RATE), to: Math.min(pcm.length, Math.round((to ?? length) * RATE)) }] : sliceAudio(pcm, { method, count, bpm, beats, at });
+                        const pieces = slices.map(s => ({ from: seconds(s.from), to: seconds(s.to) }));
+                        if (!target) return { name, pieces };
+                        const { pads, ...result } = await ctx.sendToPads(target.output.name, { name, slices, pad, normalize, title, values: inSamples(values) });
+                        return { device: target.output.name, pieces, pads: show(pads), ...result, note: 'Tell the user to save the project on the instrument to keep the pads.' };
+                    }
+                    default: throw new ToolError('unknown action');
+                }
+            } catch (error) {
+                if (error instanceof SampleError || error instanceof RangeError) throw new ToolError(error.message);
+                throw error;
+            }
         },
         daw_clear_clip({ track, slot }) {
             if (!Number.isInteger(track) || track < 0 || track > 15 || !Number.isInteger(slot) || slot < 0 || slot > 15) throw new ToolError('track 0-15, slot 0-15');

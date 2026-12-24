@@ -18,6 +18,71 @@ export class VirtualSeqtrak {
         // The song of a new project: three scenes, each with its pattern on all tracks.
         this.scenes = [0, 1, 2].map(p => [0, 0, ...Array(11).fill(p), ...Array(20).fill(0)]);
         this.scene = 0;
+        // The sampler: a pad is three blocks of bytes; `waves` holds the length of every wave, own ones from 392 on, with their audio.
+        this.waves = new Map(Array.from({ length: 392 }, (_, i) => [i, { length: 16000 + i * 16 }]));
+        this.pads = Array.from({ length: 7 }, (_, p) => {
+            const pad = { 0x41: Array(109).fill(0), 0x42: Array(71).fill(0), 0x50: Array(112).fill(0) };
+            Object.assign(pad[0x41], { 0: 1, 1: 1, 8: 1, 0x0b: 64, 0x10: 60 + p, 0x11: 60 + p, 0x2e: 100, 0x37: 50, 0x4f: 64, 0x50: 64 });
+            Object.assign(pad[0x42], { 0x36: 64, 0x39: 64 });
+            return pad;
+        });
+        this.pads.forEach((_, p) => this._factory(p, p * 10));
+        for (const [key, value] of [['1 16 17', [0]], ['1 16 19', [3, 126]], ['1 16 13', [12, 112]], ['1 16 1', [0]], ['48 64 99', [0]]]) this.mem.set(key, value);
+        this.bank = [];
+        this.content = null;
+        this.played = [];
+    }
+    // ---- The sampler, as measured on a real one (device-sampler.js) ----
+    _set28(block, at, n) { [21, 14, 7, 0].forEach((shift, i) => { block[at + i] = (n >> shift) & 127; }); }
+    _wave(p, wave) {
+        const pad = this.pads[p], length = this.waves.get(wave)?.length ?? 0;
+        pad[0x41][3] = wave >> 7; pad[0x41][4] = wave & 127;
+        for (const [at, n] of [[0x60, length - 1], [0x66, 0], [0x6a, length - 1]]) this._set28(pad[0x50], at, Math.max(0, n));
+    }
+    _factory(p, wave) {
+        this._wave(p, wave);
+        const name = Buffer.from(`Sample ${wave + 1}`), block = this.pads[p][0x50];
+        block.fill(0, 0, 88);
+        name.forEach((b, i) => { block[Math.floor(i / 7) * 8 + 1 + i % 7] = b; });
+    }
+    _bulk(address, data) {
+        const body = [0x0c, ...address, ...data], sum = body.reduce((n, b) => n + b, 0) % 128;
+        this.reply([0xf0, 0x43, 0, 0x7f, 0x1c, body.length >> 7, body.length & 127, ...body, (128 - sum) % 128, 0xf7]);
+    }
+    _dump(h, m, l) {
+        if (h !== 0x11 || m !== 0x13 || !this.pads[l]) return;
+        if (this.lose && ++this.requests % this.lose === 0) return;
+        this._bulk([0x11, 0x13, l], []);
+        for (const group of [0x41, 0x42, 0x50]) this._bulk([group, l << 4 | 10, 0], this.pads[l][group]);
+        this._bulk([0x12, 0x13, l], []);
+    }
+    _padWrite(h, m, l, d) {
+        const p = m >> 4, block = this.pads[p]?.[h];
+        if (!block) return;
+        if (h === 0x41 && l === 3) return this._wave(p, d[0] << 7 | d[1]);
+        // The trap of the real one: the end it has already, written again, moves 16 samples back.
+        if (h === 0x50 && l === 0x6a && d.every((b, i) => block[l + i] === b)) return this._set28(block, l, d.reduce((n, b) => n * 128 + b, 0) - 16);
+        d.forEach((b, i) => { block[l + i] = b; });
+    }
+    // Content sent to it: header (5), packets of audio (0A), the waveform (9). Every part is accepted on its own.
+    _receiveContent(b) {
+        const [kind, high, low] = b.slice(8, 11), data = b.slice(11, -2);
+        const accept = (result, number = 0) => this._bulk([1, 0x21, 0], [result, kind, high, low, 0, 0, number >> 7, number & 127]);
+        const sum = b.slice(7, -1).reduce((n, v) => n + v, 0) % 128, size = b[5] << 7 | b[6];
+        if (sum || size !== b.length - 9 || this.mem.get('1 16 1')[0] !== 1 || this.mem.get('1 16 32')[0] || this.refuseContent) return accept(7);
+        const unpack = list => { const out = []; for (let i = 0; i < list.length; i += 8) for (let k = 1; k < 8 && i + k < list.length; k++) out.push((list[i] >> (7 - k) & 1) << 7 | list[i + k]); return Buffer.from(out); };
+        if (kind === 5) { this.content = { bytes: data.slice(14, 18).reduce((n, v) => n * 128 + v, 0), stream: [], next: 0 }; return accept(0); }
+        if (kind === 0x0a) {
+            if ((data[2] << 7 | data[3]) !== this.content.next++) return accept(127);
+            this.content.stream.push(...data.slice(4));
+            return accept(0);
+        }
+        const audio = unpack(this.content.stream.slice(2)), record = unpack(data.slice(130)).subarray(4), number = Math.max(...this.waves.keys()) + 1;
+        if (audio.length !== this.content.bytes) return accept(127);
+        this.waves.set(number, { length: record.readUInt32LE(0x3c), audio, rate: record.readUInt32LE(0x24), playable: record[4] === 0xff && record[9] === 0x40 && record[0x0d] === 2 && record[0x22] === 0xff });
+        const free = this.mem.get('1 16 13'), left = (free[0] << 7 | free[1]) - 1;
+        this.mem.set('1 16 13', [left >> 7, left & 127]);
+        accept(0, 8192 + number);
     }
     get(key) { return this.mem.get(key); }
     selected(t) { return this.mem.get(`48 ${0x50 | t} 15`)[0]; }
@@ -25,8 +90,13 @@ export class VirtualSeqtrak {
     isDrum(t) { return this.mem.get(`1 ${0x10 | t} 60`)[0] === 1; }
     receive(b) {
         if (b[0] === 0xfa || b[0] === 0xfc) { this.mem.set('1 16 32', [b[0] === 0xfa ? 1 : 0]); return; }
+        if ((b[0] & 0xf0) === 0x90 && (b[0] & 15) === 10) this.played.push(b[1]);
+        if ((b[0] & 15) < 7 && (b[0] & 0xf0) === 0xb0 && (b[1] === 0 || b[1] === 32)) this.bank[b[1]] = b[2];
+        if ((b[0] & 0xf0) === 0xc0 && this.bank[0] === 62) this._factory(b[0] & 15, this.bank[32] << 7 | b[1]);
         if (b[0] !== 0xf0) return;
+        if ((b[2] & 0xf0) === 0) return this._receiveContent(b);
         const [h, m, l] = b.slice(6, 9), data = b.slice(9, -1);
+        if (b[2] === 0x20) return this.replies ? this._dump(h, m, l) : undefined;
         if (b[2] === 0x30) {
             if (!this.replies || (this.lose && ++this.requests % this.lose === 0)) return;
             const found = this._read(h, m, l);
@@ -63,7 +133,8 @@ export class VirtualSeqtrak {
     _write(h, m, l, d) {
         this.writes++;
         const sort = list => list.sort((a, b) => (a[0] << 7 | a[1]) - (b[0] << 7 | b[1]));
-        if (h === 0x71) this._song(m, l, d);
+        if ((h === 0x41 || h === 0x42 || h === 0x50) && (m & 15) === 10) this._padWrite(h, m, l, d);
+        else if (h === 0x71) this._song(m, l, d);
         else if (h === 0x70) {
             const t = m & 15, list = this.events(t);
             if (!this.isDrum(t)) return;

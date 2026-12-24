@@ -19,7 +19,10 @@
 // A song of scenes (limits.scenes, limits.sceneSteps): readScenes(link) -> { project, songMode, scenes: [{ steps (0: automatic),
 //   patterns, solo, muted, elements }] }, writeScenes(link, scenes, { project, was, keep }), inSongMode(link); while songMode is on the
 //   instrument chooses the patterns of its scenes, except on the tracks that play a song of the DAW.
+// A sampler track (sampler): { pads, channel (from 1), firstNote, status(link), read(link, pads) -> the pads, set(link, pad, values, length), load(link, pad, number),
+//   maxSeconds, sampleRate, send(link, pcm) -> { wave, length } (own audio into the instrument), put(link, pad, { wave, length, name }, values) }.
 import * as p7f1c0c from './device-sequencer.js';
+import * as sampler7f1c0c from './device-sampler.js';
 
 export { SequencerError } from './device-sequencer.js';
 
@@ -47,6 +50,8 @@ const patterns7f1c0c = {
     readScenes: p7f1c0c.readScenes,
     inSongMode: p7f1c0c.inSongMode,
     writeScenes: p7f1c0c.writeScenes,
+    sampler: { pads: sampler7f1c0c.PADS, channel: sampler7f1c0c.TRACK + 1, firstNote: sampler7f1c0c.FIRST_NOTE, status: sampler7f1c0c.samplerStatus, read: sampler7f1c0c.readPads, set: sampler7f1c0c.setPad, load: sampler7f1c0c.loadSample,
+        maxSeconds: sampler7f1c0c.MAX_SAMPLE_SECONDS, sampleRate: sampler7f1c0c.SAMPLE_RATE, send: sampler7f1c0c.sendWave, put: sampler7f1c0c.putWave },
 };
 
 export const DRIVERS = { 'patterns-7f1c0c': patterns7f1c0c };

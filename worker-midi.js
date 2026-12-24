@@ -3901,6 +3901,7 @@ class MIDIRouterWorker {
         return this._sequencers ??= new DeviceSequencers({
             daw: this.daw, folder: path.join(__dirname, 'device_patterns'),
             protocolOf: target => this._deviceCatalog().mapFor(target)?.sequencer,
+            samplesOf: target => this._deviceCatalog().mapFor(target)?.samples ?? [],
             send: (target, bytes) => {
                 const output = this.outputs.get(target);
                 if (!output) throw new SequencerError(`no output "${target}"`);
@@ -3927,7 +3928,7 @@ class MIDIRouterWorker {
             if (!(error instanceof SequencerError)) console.error('[SEQUENCER]', error);
             reply({ ok: false, error: error.message });
         }
-        this._broadcastState();
+        if (!msg.op.startsWith('sampler_')) this._broadcastState();   // the pads are not part of the DAW
     }
 
     _deviceCatalog() { return this._catalog ??= new DeviceCatalog(devicesFolder()); }

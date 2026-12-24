@@ -17,6 +17,8 @@ import { scaleById } from './frontend/js/scales.js';
 import { serveLiveAudio } from './audio-capture.js';
 import { createAudioThread } from './audio-thread.js';
 import { serveRecording } from './audio-record.js';
+import { MAX_SECONDS, SampleError, SampleStore, handleSamplesRequest, recordSample, sendToPads } from './samples.js';
+import { driverFor } from './sequencer-drivers.js';
 import { createListenServer, listenOnFirstFree } from './listen-server.js';
 import { AudioSettings, PACKING_FRAMES } from './audio-settings.js';
 import { listAudioCards, describeCards, isJackCard } from './audio-devices.js';
@@ -275,12 +277,12 @@ class MIDIRouterWorker {
     }
 
     // Send a message to all WS clients
-    _broadcast(message) {
+    _broadcast(message, except) {
         if (!wss || wss.clients.size === 0) return;
 
         const data = JSON.stringify(message);
         wss.clients.forEach(client => {
-            if (client.readyState === WebSocket.OPEN) {
+            if (client !== except && client.readyState === WebSocket.OPEN) {
                 client.send(data);
             }
         });
@@ -467,6 +469,15 @@ const uiLayout = new UiLayoutSettings(join(import.meta.dirname, 'ui-layout.json'
 // Audio capture/analysis tools come from mcpi (Python) and are forwarded through the same /mcp.
 // MCPI_URL="" disables forwarding.
 const deviceCatalog = new DeviceCatalog(devicesFolder());
+
+// The user's own samples, and the way to the pads of a sampler track. A change of the pads is told to every page (but `except`).
+const sampleStore = new SampleStore(join(import.meta.dirname, 'samples'));
+const samplesChanged = () => router._broadcast({ type: 'samples', samples: sampleStore.list() });
+const tellPads = (target, op, result, except) => { if (result.ok) router._broadcast({ type: 'device-sampler', op, target, ...result }, except); };
+const samplesToPads = (target, what, progress) => {
+    const { pads, maxSeconds } = driverFor(deviceCatalog.mapFor(target)?.sequencer)?.sampler ?? {};
+    return sendToPads({ store: sampleStore, sequencer: (...request) => router.sequencer(...request) }, target, { ...what, pads, maxSeconds }, progress);
+};
 // A preset's profiled patch becomes the remembered NRPN values of the channel: the knobs show it without asking the synth.
 function storePatch(target, channel, index) {
     const values = deviceCatalog.storedPatch(target, index + 1);
@@ -633,6 +644,10 @@ const mcp = createMcpServer({
         router.worker?.postMessage({ type: 'nrpn_read', id, target, channel });
     }),
     sequencer: (target, op, args) => router.sequencer(target, op, args),
+    samples: sampleStore, samplesChanged,
+    sendToPads: (target, what) => samplesToPads(target, what, result => tellPads(target, 'sampler_send', result)),
+    padsChanged: (target, op, result) => tellPads(target, op, result),
+    recordSample: (name, options) => recordSample(sampleStore, audioCapture, name, options).then(kept => { samplesChanged(); return kept; }),
     noteControl: (target, channel, cc, value) => router.noteControl(target, channel, cc, value),
     selectPreset: selectPresetOn,
     changePartType,
@@ -726,6 +741,11 @@ function startServer() {
 
         if (cleanUrl === '/devices/config') {
             handleDeviceConfigRequest(req, res, { catalog: deviceCatalog, ports: portNames, changed: devicesChanged });
+            return;
+        }
+
+        if (cleanUrl === '/samples') {
+            handleSamplesRequest(req, res, { store: sampleStore, changed: samplesChanged });
             return;
         }
 
@@ -996,6 +1016,33 @@ function startServer() {
                                 .catch(error => console.error('[SEQUENCER]', error.message));
                         }
                         break;
+                    case 'device-sampler': {
+                        // The pads of a sampler track: a change is told to every page, a refusal only to the one that asked.
+                        const { op, target, args = {} } = message;
+                        const answer = result => ws.send(JSON.stringify({ type: 'device-sampler', op, target, ...result, mine: true }));
+                        if (op === 'sampler_send') {
+                            const { name, slices, pad } = args;
+                            samplesToPads(target, { name, slices, pad }, (result, done, all) => { if (done < all) answer({ ...result, done, all }); tellPads(target, op, result, ws); })
+                                .then(result => answer({ ok: true, ...result }), error => { if (!(error instanceof SampleError)) console.error('[SAMPLER]', error); answer({ ok: false, error: error.message }); });
+                        } else if (['sampler_read', 'sampler_set', 'sampler_load', 'sampler_undo'].includes(op)) {
+                            router.sequencer(target, op, args).then(result => {
+                                answer(result);
+                                if (op !== 'sampler_read') tellPads(target, op, result, ws);
+                            }).catch(error => console.error('[SAMPLER]', error.message));
+                        }
+                        break;
+                    }
+                    case 'sample-record': {
+                        // One recording for a page; the same message without a name ends it.
+                        if (!message.name) { ws.sampleRecording?.abort(); break; }
+                        if (ws.sampleRecording) break;
+                        const { signal } = ws.sampleRecording = new AbortController();
+                        recordSample(sampleStore, audioCapture, message.name, { maxSeconds: MAX_SECONDS, signal })
+                            .then(kept => { samplesChanged(); return { ok: true, ...kept }; }, error => ({ ok: false, error: error.message }))
+                            .then(result => { ws.sampleRecording = null; ws.send(JSON.stringify({ type: 'sample-recorded', ...result })); })
+                            .catch(error => console.error('[SAMPLES]', error.message));
+                        break;
+                    }
                     case 'device-part-type':
                         // From the type switch of a track header: only the page that asked gets the answer, every page the new type.
                         if (typeof message.target === 'string' && Number.isInteger(message.part) && typeof message.partType === 'string') {
@@ -1379,6 +1426,7 @@ function startServer() {
         });
 
         ws.on('close', (code, reason) => {
+            ws.sampleRecording?.abort();
             if (keyboardInputOwner === ws) {
                 keyboardInputOwner = null;
                 router.worker?.postMessage({ type: 'ui_keyboard_input', active: false, channel: 1 });

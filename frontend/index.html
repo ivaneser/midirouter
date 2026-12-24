@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#101418">
     <meta name="color-scheme" content="dark">
     <title>MIDI Router · Session</title>
-    <link rel="stylesheet" href="/css/style.css?v=156">
+    <link rel="stylesheet" href="/css/style.css?v=157">
 </head>
 <body>
     <div id="app">
@@ -82,6 +82,21 @@
                     <button type="button" id="scenes-song" class="device-config-button" aria-pressed="false" title="On: the scenes play one after another by themselves, and the songs of the tracks are off. Off: scenes are started by hand, and those songs come back" disabled>Song</button>
                 </div>
                 <div id="scenes-scroll" class="scenes-scroll" hidden><table id="scenes-table" class="scenes-table"></table></div>
+            </div>
+        </details>
+
+        <!-- Sampler: the pads of a sampler track inside a connected instrument -->
+        <details id="sampler-section" class="collapsible-panel" hidden>
+            <summary class="collapsible-header"><span class="arrow">▶</span>Sampler</summary>
+            <div class="config-panel-content">
+                <div class="scenes-toolbar">
+                    <select id="sampler-device" aria-label="Instrument" hidden></select>
+                    <button type="button" id="sampler-refresh" class="device-config-button" title="Read the pads from the instrument again, after changes on its own panel">Read again</button>
+                    <span id="sampler-status" class="sampler-status" role="status"></span>
+                </div>
+                <div id="sampler-pads" class="sampler-pads"></div>
+                <div id="sampler-editor" class="sampler-editor" hidden></div>
+                <div id="own-samples" class="sampler-editor"></div>
             </div>
         </details>
 
@@ -426,6 +441,6 @@
         <span data-stat="disk" title="Disk used"></span>
     </footer>
 
-    <script type="module" src="/js/app.js?v=171"></script>
+    <script type="module" src="/js/app.js?v=172"></script>
 </body>
 </html>

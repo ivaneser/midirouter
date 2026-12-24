@@ -28,3 +28,5 @@ mcp-settings.json.tmp
 bluetooth/ble-midi
 bluetooth/ble-midi.new
 bluetooth-devices.json
+# the user's own samples (per machine)
+/samples/
