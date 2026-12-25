@@ -143,7 +143,7 @@ A driver only speaks the instrument's protocol:
 | `problem(clips)` | Why these clips cannot go into one track, or null. |
 | `selectNow(link, track, pattern)` | Switches the playing pattern at once; the DAW times it. |
 | `sampler` | Optional, for a sampler track: `{ pads, channel, firstNote, maxSeconds, sampleRate, status, read, set, load, send, put }`, described in `sequencer-drivers.js`; `device-sampler.js` is the SEQTRAK's. |
-| `sounds` | Optional, for own audio as a sound of the instrument, played over the keys: `{ types, nameLength, maxSeconds, free, presets, list, problem, send }`, described in `sequencer-drivers.js`; `device-sound.js` is the SEQTRAK's. |
+| `sounds` | Optional, for own audio as a sound of the instrument, played over the keys: `{ types, nameLength, maxSeconds, free, presets, list, remove, problem, send }`, described in `sequencer-drivers.js`; `device-sound.js` is the SEQTRAK's. |
 
 Optional: `enableReplies`, `partType` / `setPartType` / `snapshot` (tracks that change their type), `trackEffects`, and `unasked(bytes)` (what the instrument reports on its own).
 

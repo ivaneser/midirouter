@@ -38,7 +38,7 @@ const POINTS = { start: 0x66, end: 0x6a, loopLength: 0x60 };
 
 // ---- Own audio ----
 export const SAMPLE_RATE = 44100, MAX_SAMPLE_SECONDS = 16;
-const CONTENT_MODE = [1, 0x10, 1], FREE_WAVES = [1, 0x10, 0x0d];
+export const CONTENT_MODE = [1, 0x10, 1], FREE_WAVES = [1, 0x10, 0x0d];
 const HEADER = 5, AUDIO = 0x0a, WAVEFORM = 9;     // kinds of content messages
 export const FIRST_OWN = 8192, SOME_NUMBER = FIRST_OWN + 392;   // the instrument gives the waveform a number itself
 const PACKET = 3000, BLOCK = 64, KEPT_NAME = 77;

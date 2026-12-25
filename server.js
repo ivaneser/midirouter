@@ -495,6 +495,8 @@ const samplesToPads = (target, what, progress) => {
 };
 const sampleToSound = (target, what) => sendAsSound({ store: sampleStore, sequencer: (...request) => router.sequencer(...request) }, target, driverFor(deviceCatalog.mapFor(target)?.sequencer)?.sounds, what)
     .finally(() => readOwnSounds(target));   // also after a failure: the sound may be there
+// One of the instrument's own sounds is deleted there for good.
+const deleteOwnSound = (target, { preset, name }) => router.sequencer(target, 'sound_delete', { preset, name }).finally(() => readOwnSounds(target));
 // A preset's profiled patch becomes the remembered NRPN values of the channel: the knobs show it without asking the synth.
 function storePatch(target, channel, index) {
     const values = deviceCatalog.storedPatch(target, index + 1);
@@ -719,6 +721,7 @@ const mcp = createMcpServer({
     noteControl: (target, channel, cc, value) => router.noteControl(target, channel, cc, value),
     selectPreset: selectPresetOn,
     ownSounds: name => ownSounds.get(name) ?? [],
+    deleteOwnSound,
     changePartType,
     presetName: (target, channel, program) => router.presetNames.get(`${deviceChannelKey(target)}:${channel}:${program}`) ?? null,
     waitPresetName: (target, channel, program, ms) => new Promise(resolve => {
@@ -1086,6 +1089,13 @@ function startServer() {
                                 .catch(error => console.error('[SEQUENCER]', error.message));
                         }
                         break;
+                    case 'own-sound-delete': {
+                        const { target, preset, name } = message;
+                        deleteOwnSound(target, { preset, name })
+                            .then(({ ok, error }) => ws.send(JSON.stringify({ type: 'own-sound-deleted', port: target, preset, name, ok, error })))
+                            .catch(error => console.error('[SOUNDS]', error.message));
+                        break;
+                    }
                     case 'device-sampler': {
                         // The pads of a sampler track: a change is told to every page, a refusal only to the one that asked.
                         const { op, target, args = {} } = message;

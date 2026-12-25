@@ -5,8 +5,8 @@
 // a "sound content" of 1792 bytes: device-sound.bin, as a SEQTRAK gave back a sound its app had made, without a name.
 import { readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
-import { SequencerError } from './device-sequencer.js';
-import { FIRST_OWN, SOME_NUMBER, pack, sendContent } from './device-sampler.js';
+import { SequencerError, TRACKS, assertStill, trackSound } from './device-sequencer.js';
+import { CONTENT_MODE, FIRST_OWN, SOME_NUMBER, pack, sendContent } from './device-sampler.js';
 
 const TEMPLATE = readFileSync(new URL('./device-sound.bin', import.meta.url));
 const NAME = 0x08, TYPE = 0x6d, CATEGORY = 0x6e, WAVE = 0x1e8;   // found by comparing sounds the app had made
@@ -52,6 +52,39 @@ export async function ownSounds(link) {
     }
     return found.sort((a, b) => a.preset - b.preset);
 }
+
+// Removing is known from the instrument's own app (its name for the address: RemoveSoundAddress) and was tried on a SEQTRAK: the others
+// keep their numbers and the audio of the sound goes with it. Nothing is taken for granted:
+// the sound must be the one that was meant, no track may play it, and the list is compared afterwards.
+const REMOVE = [1, 0x41, 0], REMOVE_MS = 3000, LOOKS = 5;
+
+/** Removes one of the instrument's own sounds for good: { preset, name } as ownSounds gives them. */
+export async function removeSound(link, { preset, name }) {
+    await assertStill(link);
+    const before = await ownSounds(link), wanted = before.find(s => s.preset === preset && s.name === name);
+    if (!wanted) throw new SequencerError(`The instrument has no sound "${name}" of its own with the number ${preset} (any more)`);
+    for (let track = 0; track < TRACKS; track++) if (await trackSound(link, track) === preset) throw new SequencerError(`Track ${track + 1} plays "${name}": choose another sound there first`);
+    let code = 0, after;
+    await link.write(CONTENT_MODE, [1]);
+    try {
+        await pause(link);
+        // Not answered: the list tells whether it is gone. It is never sent twice.
+        try { code = (await link.transfer(REMOVE, [(preset - 1) >> 7, (preset - 1) & 127], REMOVE_MS)).result; } catch (error) { if (!error.unanswered) throw error; }
+    } finally {
+        await link.write(CONTENT_MODE, [0]);
+        await pause(link);
+    }
+    for (let i = 0; i < LOOKS; i++) {
+        after = await ownSounds(link);
+        if (code || !after.some(s => s.preset === preset)) break;
+        await pause(link);
+    }
+    const lost = before.filter(s => s !== wanted && !after.some(a => a.preset === s.preset && a.name === s.name));
+    if (lost.length) throw new SequencerError(`The list of the instrument is not as expected: ${lost.map(s => `"${s.name}"`).join(', ')} is not in its place any more. Look at it there before you delete more`);
+    if (after.some(s => s.preset === preset)) throw new SequencerError(`The instrument did not delete "${name}"${code ? ` (code ${code})` : ''}`);
+    return { preset, name, freeSounds: await freeSounds(link) };
+}
+const pause = link => new Promise(resolve => setTimeout(resolve, link.settleMs));
 
 /** What is wrong with a sound that is to be made, or null. */
 export function soundProblem({ type, category, name, note }) {

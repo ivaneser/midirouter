@@ -176,10 +176,10 @@ export class SequencerLink {
 
     // One part of a content (a sample, a waveform) sent as a bulk message: resolves with what the instrument answers it with,
     // { result (0: taken), assigned (the number it gave the content) }. A part is never sent twice: it may have been taken.
-    transfer(address, data) {
+    transfer(address, data, ms = TRANSFER_MS) {
         return new Promise((resolve, reject) => {
             const done = answer => { clearTimeout(timer); this.accepting = null; resolve({ result: answer[0], assigned: from14(answer[6], answer[7]) }); };
-            const timer = setTimeout(() => { this.accepting = null; reject(Object.assign(new SequencerError('The instrument stopped answering while it received the sample'), { unanswered: true })); }, TRANSFER_MS);
+            const timer = setTimeout(() => { this.accepting = null; reject(Object.assign(new SequencerError('The instrument stopped answering while it received the sample'), { unanswered: true })); }, ms);
             this.accepting = done;
             this._bulk(address, data);
         });

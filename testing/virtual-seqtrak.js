@@ -67,8 +67,9 @@ export class VirtualSeqtrak {
     }
     // Its list of own sounds of one type and category, in pages of 3000 bytes that wait to be acknowledged.
     _list(h, m, l) {
-        const entries = this.sounds.flatMap(({ content }, i) => {
-            if (content[0x6d] !== (m & 15) || content[0x6e] !== l) return [];
+        const entries = this.sounds.flatMap((sound, i) => {
+            const content = sound?.content;   // a deleted one leaves its place empty
+            if (!content || content[0x6d] !== (m & 15) || content[0x6e] !== l) return [];
             const entry = Array(228).fill(0);
             [entry[0], entry[1]] = [4096 + i >> 7, 4096 + i & 127];
             content.subarray(8, 40).forEach((b, k) => { entry[25 + k] = b; });
@@ -104,6 +105,15 @@ export class VirtualSeqtrak {
         const sum = b.slice(7, -1).reduce((n, v) => n + v, 0) % 128, size = b[5] << 7 | b[6];
         if (sum || size !== b.length - 9 || this.mem.get('1 16 1')[0] !== 1 || this.mem.get('1 16 32')[0] || this.refuseContent) return accept(7);
         const unpack = list => { const out = []; for (let i = 0; i < list.length; i += 8) for (let k = 1; k < 8 && i + k < list.length; k++) out.push((list[i] >> (7 - k) & 1) << 7 | list[i + k]); return Buffer.from(out); };
+        if (kind === 1 && high === 0x41) {
+            const at = (data[0] << 7 | data[1]) - 4096;
+            if (!this.sounds[at] || data.length !== 2) return accept(127);
+            this.sounds[at] = null;
+            if (this.losesToo !== undefined) this.sounds[this.losesToo] = null;
+            const room = this.mem.get('1 16 9'), rest = (room[0] << 7 | room[1]) + 1;
+            this.mem.set('1 16 9', [rest >> 7, rest & 127]);
+            return this.silent ? undefined : accept(0);
+        }
         if (kind === 5 || kind === 3) { this.content = { bytes: data.slice(14, 18).reduce((n, v) => n * 128 + v, 0), stream: [], next: 0 }; return accept(0); }
         if (kind === 0x0a) {
             if ((data[2] << 7 | data[3]) !== this.content.next++) return accept(127);

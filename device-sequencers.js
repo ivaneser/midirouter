@@ -61,6 +61,7 @@ export class DeviceSequencers {
             send_scenes: () => this._sendScenes(target, driver, needs('writeScenes'), link), import_scenes: () => this._importScenes(target, driver, needs('readScenes'), link), restore_scenes: () => this._restoreScenes(target, needs('writeScenes'), link, args),
             sampler_read: () => this._readSampler(target, needs('sampler'), link, args), sampler_set: () => this._setPad(target, needs('sampler'), link, args),
             sampler_load: () => this._loadSample(target, needs('sampler'), link, args), sampler_undo: () => this._undoSample(target, needs('sampler'), link, args), sampler_send: () => this._sendSample(target, needs('sampler'), link, args),
+            sound_delete: () => this._deleteSound(needs('sounds'), link, args),
             sound_send: () => this._sendSound(needs('sounds'), link, args), own_sounds: async () => ({ sounds: await needs('sounds').list(link) }),
             part_types: () => this._partTypes(target, driver, needs('partType'), link, args), track_state: () => this._trackState(needs('trackState'), link, args), quiet_state: () => this._quietState(driver, needs('quietState'), link, args),
             set_part_type: () => this._setPartType(target, driver, link, args) }[op];
@@ -151,6 +152,11 @@ export class DeviceSequencers {
         if (this.daw.playing) throw new SequencerError('Stop the DAW first: the instrument plays nothing while it receives a sound');
         const made = await sounds.send(link, pcm, wanted), { type, ...rest } = wanted;
         return { soundType: type, ...rest, ...made };
+    }
+
+    async _deleteSound(sounds, link, { preset, name }) {
+        if (this.daw.playing) throw new SequencerError('Stop the DAW first: the instrument plays nothing while it deletes a sound');
+        return sounds.remove(link, { preset, name });
     }
 
     async _undoSample(target, sampler, link, { pad }) {

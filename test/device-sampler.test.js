@@ -142,6 +142,29 @@ test('the own sounds are read as presets, over several pages and when answers ar
     for (const { range, group } of sounds) assert.ok(Object.entries(presets.presets ?? presets).some(([n, p]) => n >= range[0] && n <= range[1] && p.group === group));
 });
 
+test('an own sound is deleted only when it is the one that was meant and no track plays it', async t => {
+    const { synth, daw, run } = setup(t);
+    for (const name of ['one', 'two', 'three', 'four']) synth.sounds.push({ content: soundContent({ type: 'synth', category: 'pad', name }) });
+    const names = async () => (await run('own_sounds')).sounds.map(s => `${s.preset} ${s.name}`);
+    assert.deepEqual(await run('sound_delete', { preset: 4098, name: 'two' }), { preset: 4098, name: 'two', freeSounds: 2049 });
+    assert.deepEqual(await names(), ['4097 one', '4099 three', '4100 four'], 'the others keep their numbers');
+    assert.deepEqual(synth.mem.get('1 16 1'), [0], 'content mode is off again');
+    await assert.rejects(run('sound_delete', { preset: 4098, name: 'two' }), /no sound "two"/);
+    await assert.rejects(run('sound_delete', { preset: 4097, name: 'three' }), /no sound "three" of its own with the number 4097/);
+    await assert.rejects(run('sound_delete', { preset: 5, name: 'Kick' }), /no sound "Kick"/);
+    synth.mem.set('1 24 51', [32, 0]);   // Synth 2 plays the first own sound
+    await assert.rejects(run('sound_delete', { preset: 4097, name: 'one' }), /Track 9 plays "one"/);
+    daw.playing = true;
+    await assert.rejects(run('sound_delete', { preset: 4099, name: 'three' }), /Stop the DAW/);
+    daw.playing = false;
+    synth.refuseContent = true;
+    await assert.rejects(run('sound_delete', { preset: 4099, name: 'three' }), /did not delete "three" \(code 7\)/);
+    synth.refuseContent = false;
+    assert.equal((await names()).length, 3);
+    synth.losesToo = 3;
+    await assert.rejects(run('sound_delete', { preset: 4099, name: 'three' }), /"four" is not in its place/);
+});
+
 test('a sound whose answer is lost is sent once more, but never twice', async t => {
     const { synth, sequencers, run } = setup(t), pcm = tone(0.1), wanted = { type: 'drum', category: 'snare', name: 'S', note: 60 };
     await run('sampler_read');
@@ -246,7 +269,7 @@ test('an LLM finds, sets, cuts and sends samples', async t => {
     const sequencer = (_, op, args) => run(op, args).then(result => ({ ok: true, ...result }), error => ({ ok: false, error: error.message }));
     const chosen = [];
     const server = createMcpServer({
-        ownSounds: () => own, selectPreset: (_, channel, index) => chosen.push([channel, index]), waitPresetName: async () => null,
+        ownSounds: () => own, deleteOwnSound: (target, what) => sequencer(target, 'sound_delete', what), selectPreset: (_, channel, index) => chosen.push([channel, index]), waitPresetName: async () => null,
         catalog, getOutputs: () => [{ id: PORT, name: PORT }], getChannel: (name, part) => part || 1, getParts: () => [], getDawState: () => ({ tracks: [] }), presetName: () => null, sequencer,
         samples: store, samplesChanged: () => told.push('samples'), padsChanged: (...args) => told.push(args[1]), sendToPads: (target, what) => sendToPads({ store, sequencer }, target, what),
         sendAsSound: (target, what) => sendAsSound({ store, sequencer }, target, driverFor('patterns-7f1c0c').sounds, what),
@@ -284,6 +307,8 @@ test('an LLM finds, sets, cuts and sends samples', async t => {
     assert.equal((await call({ device, preset: 'Crack', channel: 2 }, 'select_preset')).preset, 4097);
     assert.equal((await call({ device, preset: 4097, channel: 2 }, 'select_preset')).name, 'Crack');
     assert.deepEqual(chosen, [[2, 4096], [2, 4096]]);
+    assert.match(await call({ device, action: 'delete_sound', sound: 'Snap' }), /no own sound "Snap"/);
+    assert.deepEqual(await call({ device, action: 'delete_sound', sound: 'Crack' }), { device: PORT, deleted: 'Crack', preset: 4097, freeSounds: 2048 });
     assert.match(await call({ device, preset: 4097, channel: 9 }, 'select_preset'), /does not play drum sounds/);
     assert.match(await call({ device, preset: 4098, channel: 2 }, 'select_preset'), /must be 1-2032 or one of its own/);
     assert.match(await call({ device, action: 'sound', name: 'Loop', type: 'synth', category: 'violin' }), /must be one of: bass/);
