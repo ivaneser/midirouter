@@ -61,8 +61,8 @@ export class DeviceSequencers {
             send_scenes: () => this._sendScenes(target, driver, needs('writeScenes'), link), import_scenes: () => this._importScenes(target, driver, needs('readScenes'), link), restore_scenes: () => this._restoreScenes(target, needs('writeScenes'), link, args),
             sampler_read: () => this._readSampler(target, needs('sampler'), link, args), sampler_set: () => this._setPad(target, needs('sampler'), link, args),
             sampler_load: () => this._loadSample(target, needs('sampler'), link, args), sampler_undo: () => this._undoSample(target, needs('sampler'), link, args), sampler_send: () => this._sendSample(target, needs('sampler'), link, args),
-            sound_send: () => this._sendSound(needs('sounds'), link, args),
-            part_types: () => this._partTypes(target, driver, needs('partType'), link, args), track_state: () => this._trackState(needs('trackState'), link, args), quiet_state: () => this._quietState(needs('quietState'), link, args),
+            sound_send: () => this._sendSound(needs('sounds'), link, args), own_sounds: async () => ({ sounds: await needs('sounds').list(link) }),
+            part_types: () => this._partTypes(target, driver, needs('partType'), link, args), track_state: () => this._trackState(needs('trackState'), link, args), quiet_state: () => this._quietState(driver, needs('quietState'), link, args),
             set_part_type: () => this._setPartType(target, driver, link, args) }[op];
         if (!action) throw new SequencerError(`unknown action "${op}"`);
         while (this.reading.has(target)) await this.reading.get(target);
@@ -70,7 +70,7 @@ export class DeviceSequencers {
         const link = this._link(target, driver);
         this.busy.add(target);
         let read = null;
-        if (op === 'track_state' || op === 'quiet_state') this.reading.set(target, new Promise(resolve => { read = resolve; }));
+        if (['track_state', 'quiet_state', 'own_sounds'].includes(op)) this.reading.set(target, new Promise(resolve => { read = resolve; }));
         try { return await action(); } finally { this.busy.delete(target); if (read) { this.reading.delete(target); read(); } }
     }
 
@@ -479,9 +479,10 @@ export class DeviceSequencers {
         return { values, controls, sounds };
     }
 
-    async _quietState(quietState, link, { parts }) {
+    async _quietState({ sounds }, quietState, link, { parts }) {
         const { project, controls } = await quietState(link, parts.map(part => part - 1));
-        return { project, controls: Object.fromEntries(Object.entries(controls).map(([track, values]) => [Number(track) + 1, values])) };
+        // Another number of free sounds: some were made or removed on the instrument.
+        return { project, ...(sounds ? { freeSounds: await sounds.free(link) } : {}), controls: Object.fromEntries(Object.entries(controls).map(([track, values]) => [Number(track) + 1, values])) };
     }
 
     // Asked when the instrument was connected: whether it is in song mode is learnt with it.

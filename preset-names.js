@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { deviceChannelKey } from './frontend/js/device-channels.js';
+import { driverFor } from './sequencer-drivers.js';
 
 // Controller messages that precede a Program Change for the preset `index` (bank * 128 + program).
 export function bankSelectMessages(bank, channel, index) {
@@ -12,6 +13,10 @@ export function presetPosition(bank, index) {
     const size = bank?.size || 128;
     return { bank: Math.floor(index / size), program: index % size };
 }
+
+// Whether the preset `index` can be selected: a factory one, or a place for the user's own sounds (`own`: its first and last index).
+export const presetExists = (bank, index) => Number.isInteger(index) && index >= 0
+    && (index < (bank?.programs ?? 128) || (!!bank?.own && index >= bank.own[0] && index <= bank.own[1]));
 
 // Some synths number their placeholder names from 0 ("User Patch 05" is preset 6). Such a name, when its
 // number is the program it belongs to, is renumbered from 1 like the preset; any other name is left as it is.
@@ -38,8 +43,8 @@ export class PresetNames {
         this.sequence = 0;
         for (const file of existsSync(directory) ? readdirSync(directory).filter(f => /^[\w-]+\.json$/.test(f)).sort() : []) {
             try {
-                const { device, presetName } = JSON.parse(readFileSync(`${directory}/${file}`, 'utf8'));
-                if (Array.isArray(device?.match)) this.profiles.push({ ...presetName, file: device.id, match: device.match, importedAt: device.importedAt ?? 0 });
+                const { device, presetName, sequencer } = JSON.parse(readFileSync(`${directory}/${file}`, 'utf8'));
+                if (Array.isArray(device?.match)) this.profiles.push({ ...presetName, own: driverFor(sequencer)?.sounds?.presets.map(number => number - 1), file: device.id, match: device.match, importedAt: device.importedAt ?? 0 });
             } catch (error) { console.error(`[PRESET] ${file} cannot be read: ${error.message}`); }
         }
         this.profiles.sort((a, b) => b.importedAt - a.importedAt);   // as in device-catalog.js: the newest import that fits
@@ -64,7 +69,7 @@ export class PresetNames {
     bankInfo(target) {
         const profile = this.profiles.find(p => p.match.some(name => target.toLowerCase().includes(name.toLowerCase())));
         // `prefix` lists Controller messages that must precede the bank number (PreenFM2: CC 0 picks the bank type).
-        return profile?.programs > 128 ? { programs: profile.programs, cc: profile.bankSelectCc ?? 0, ...(profile.bankSelectPrefix ? { prefix: profile.bankSelectPrefix } : {}), ...(profile.bankSize ? { size: profile.bankSize } : {}) } : null;
+        return profile?.programs > 128 ? { programs: profile.programs, cc: profile.bankSelectCc ?? 0, ...(profile.bankSelectPrefix ? { prefix: profile.bankSelectPrefix } : {}), ...(profile.bankSize ? { size: profile.bankSize } : {}), ...(profile.own ? { own: profile.own } : {}) } : null;
     }
 
     // A name saved earlier (a session) brought to the listed form; the slot number is not touched.

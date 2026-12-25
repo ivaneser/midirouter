@@ -48,12 +48,14 @@ export class SequencerLink {
         this.pending = new Map();   // address -> the request waiting for its answer
         this.expected = new Set();
         this.dumping = null;
+        this.listing = null;     // the list (list) that is arriving in pages
         this.accepting = null;   // the part of a content on its way (transfer) that waits to be accepted
     }
 
     // True when the message answers the request that is waiting.
     receive(bytes) {
         if (this.dumping && bytes.length >= 13 && (bytes[2] & 0xf0) === 0 && bytes[1] === 0x43 && bytes[7] === MODEL[2]) return this._dumped(bytes);
+        if (this.listing && (bytes[2] & 0xf0) === 0 && bytes[1] === 0x43 && bytes[7] === MODEL[2] && bytes.length >= 17 && this.listing.address.every((b, i) => bytes[8 + i] === b)) return this._listed(bytes);
         if (this.accepting && bytes.length >= 20 && (bytes[2] & 0xf0) === 0 && bytes[1] === 0x43 && bytes[7] === MODEL[2] && bytes[8] === 1 && bytes[9] >= 0x20 && bytes[9] <= 0x22) {
             this.accepting(bytes.slice(11, -2));
             return true;
@@ -142,15 +144,44 @@ export class SequencerLink {
         return true;
     }
 
+    // A list the instrument sends in pages, each after the one before was acknowledged: all their bytes in a row (none: an empty list).
+    async list(address) {
+        for (let i = 0; i < TRIES; i++) {
+            const pages = await new Promise(resolve => {
+                const done = pages => { clearTimeout(this.listing.timer); this.listing = null; resolve(pages); };
+                const wait = () => setTimeout(() => done(null), DUMP_REPLIES * this.replyMs);
+                this.listing = { address, pages: [], done, wait, timer: wait() };
+                this.send([...HEAD, 0x20, ...MODEL, ...address, 0xf7]);
+            });
+            if (pages) return pages.flat();
+        }
+        throw new SequencerError('The instrument does not send its list of sounds');
+    }
+
+    _listed(bytes) {
+        const { address, pages, done, wait } = this.listing, count = from14(bytes[11], bytes[12]), index = from14(bytes[13], bytes[14]);
+        if (bytes.slice(7, -1).reduce((sum, b) => sum + b, 0) % 128 !== 0 || (count && index !== pages.length)) return true;   // damaged, or a page of an earlier request: asked again
+        this._bulk([1, 0x22, 0], [0, ...address, bytes[13], bytes[14], 0, 0]);
+        if (count) pages.push(bytes.slice(15, -2));
+        if (pages.length >= count) { done(pages); return true; }
+        clearTimeout(this.listing.timer);
+        this.listing.timer = wait();
+        return true;
+    }
+
+    _bulk(address, data) {
+        const body = [MODEL[2], ...address, ...data], sum = body.reduce((n, b) => n + b, 0) % 128;
+        this.send([...HEAD, 0, MODEL[0], MODEL[1], ...to14(body.length), ...body, (128 - sum) % 128, 0xf7]);
+    }
+
     // One part of a content (a sample, a waveform) sent as a bulk message: resolves with what the instrument answers it with,
     // { result (0: taken), assigned (the number it gave the content) }. A part is never sent twice: it may have been taken.
     transfer(address, data) {
-        const body = [MODEL[2], ...address, ...data], sum = body.reduce((n, b) => n + b, 0) % 128;
         return new Promise((resolve, reject) => {
             const done = answer => { clearTimeout(timer); this.accepting = null; resolve({ result: answer[0], assigned: from14(answer[6], answer[7]) }); };
             const timer = setTimeout(() => { this.accepting = null; reject(Object.assign(new SequencerError('The instrument stopped answering while it received the sample'), { unanswered: true })); }, TRANSFER_MS);
             this.accepting = done;
-            this.send([...HEAD, 0, MODEL[0], MODEL[1], ...to14(body.length), ...body, (128 - sum) % 128, 0xf7]);
+            this._bulk(address, data);
         });
     }
 

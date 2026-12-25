@@ -28,6 +28,7 @@ test('well-known presets land in the expected group', () => {
 test('programsInGroup filters by group, and "All" or a device without groups lists everything', () => {
     const manager = Object.create(DeviceManager.prototype);
     manager.presetCounts = new Map([['dev', 6]]);
+    manager.ownSounds = new Map();
     manager.presetGroups = new Map([['dev', { 1: 'Pads', 2: 'Bass', 3: 'Pads', 4: 'Bass', 5: 'Bass', 6: 'Leads' }]]);
     assert.deepEqual(manager.programsInGroup('dev', 'Pads'), [0, 2]);
     assert.deepEqual(manager.programsInGroup('dev', ''), [0, 1, 2, 3, 4, 5]);
@@ -50,4 +51,16 @@ test('PreenFM2 presets carry the names read from the synth and a group each', ()
     assert.equal(pfm.presets['19'].group, 'Organ');               // ROCK ORG
     assert.equal(pfm.presets['49'].group, 'Strings & Choir');     // STRG ENS.2
     assert.equal(pfm.presets['1024'].group, 'Bass');              // WOBBLEBASS
+});
+
+test('own sounds come after the factory presets, in their group and in a group of their own, on the tracks that play them', () => {
+    const manager = new DeviceManager(), range = [1, 3], own = '@user';
+    manager.refreshPresetLabels = () => {};
+    manager.presetCounts.set('seqtrak:seqtrak port:0', 6);
+    manager.presetGroups.set('seqtrak:seqtrak port:0', { 1: 'Pad', 2: 'Bass', 3: 'Pad', 4: 'Pad' });
+    const list = (group, of = range) => manager.programsInGroup('seqtrak:seqtrak port:0', group, undefined, false, of);
+    assert.deepEqual(list(own), [0, 1, 2], 'none yet: all are listed');
+    manager.updateOwnSounds({ port: 'SEQTRAK:SEQTRAK 20:0', sounds: [{ preset: 4105, name: 'ccpage', group: 'Pad', range }, { preset: 4106, name: 'kick', group: 'Kick', range: [4, 6] }] });
+    assert.deepEqual([list('Pad'), list('Bass'), list(''), list(own)], [[0, 2, 4104], [1], [0, 1, 2, 4104], [4104]]);
+    assert.deepEqual([list('Pad', [4, 6]), list(own, [4, 6])], [[3], [4105]]);
 });

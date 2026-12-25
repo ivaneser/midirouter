@@ -16,7 +16,7 @@ import { wavOf } from '../audio-record.js';
 import { SampleStore, handleSamplesRequest, readWav, recordSample, sendAsSound, sendToPads } from '../samples.js';
 import { RATE, analyze, commonGain, cutPiece, findHits, sliceAudio } from '../frontend/js/sample-slice.js';
 import { soundName } from '../frontend/js/own-samples.js';
-import { SOUND_TYPES } from '../device-sound.js';
+import { SOUND_TYPES, soundContent } from '../device-sound.js';
 import { driverFor } from '../sequencer-drivers.js';
 import { movePoint, samplesByGroup } from '../frontend/js/sampler.js';
 import { VirtualSeqtrak } from '../testing/virtual-seqtrak.js';
@@ -122,6 +122,26 @@ test('own audio becomes a sound in the list of the instrument', async t => {
     assert.equal(soundName('Звук', 28), 'Sound');
 });
 
+test('the own sounds are read as presets, over several pages and when answers are lost', async t => {
+    const { synth, run } = setup(t), add = wanted => synth.sounds.push({ content: soundContent(wanted) });
+    assert.deepEqual((await run('own_sounds')).sounds, []);
+    add({ type: 'synth', category: 'pad', name: 'ccpage' });
+    add({ type: 'drum', category: 'closed hi-hat', name: 'A hat with a long name' });
+    synth.lose = 7;
+    assert.deepEqual((await run('own_sounds')).sounds, [
+        { preset: 4097, name: 'ccpage', type: 'synth', group: 'Pad', range: [856, 1932] },
+        { preset: 4098, name: 'A hat with a long name', type: 'drum', group: 'Closed HiHat', range: [1, 855] },
+    ]);
+    synth.lose = 0;
+    for (let i = 0; i < 40; i++) add({ type: 'synth', category: 'pad', name: `Pad ${i}` });
+    const { sounds } = await run('own_sounds');
+    assert.deepEqual([sounds.length, sounds.at(-1).name, sounds.at(-1).preset], [42, 'Pad 39', 4138]);
+    assert.equal((await run('quiet_state', { parts: [1] })).freeSounds, 2048);
+    // The groups are those of the factory presets, in the order of the categories.
+    const { presets } = catalog.exportDevice('yamaha_seqtrak');
+    for (const { range, group } of sounds) assert.ok(Object.entries(presets.presets ?? presets).some(([n, p]) => n >= range[0] && n <= range[1] && p.group === group));
+});
+
 test('a sound whose answer is lost is sent once more, but never twice', async t => {
     const { synth, sequencers, run } = setup(t), pcm = tone(0.1), wanted = { type: 'drum', category: 'snare', name: 'S', note: 60 };
     await run('sampler_read');
@@ -222,14 +242,17 @@ test('samples over HTTP: list, keep, fetch, delete; not from another page', asyn
 
 test('an LLM finds, sets, cuts and sends samples', async t => {
     const { synth, run } = setup(t), store = new SampleStore(join(folderFor(t), 'samples')), told = [];
+    let own = [];
     const sequencer = (_, op, args) => run(op, args).then(result => ({ ok: true, ...result }), error => ({ ok: false, error: error.message }));
+    const chosen = [];
     const server = createMcpServer({
+        ownSounds: () => own, selectPreset: (_, channel, index) => chosen.push([channel, index]), waitPresetName: async () => null,
         catalog, getOutputs: () => [{ id: PORT, name: PORT }], getChannel: (name, part) => part || 1, getParts: () => [], getDawState: () => ({ tracks: [] }), presetName: () => null, sequencer,
         samples: store, samplesChanged: () => told.push('samples'), padsChanged: (...args) => told.push(args[1]), sendToPads: (target, what) => sendToPads({ store, sequencer }, target, what),
         sendAsSound: (target, what) => sendAsSound({ store, sequencer }, target, driverFor('patterns-7f1c0c').sounds, what),
     });
-    const call = async args => {
-        const { result } = (await server.handlePost({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'device_sampler', arguments: args } })).body;
+    const call = async (args, name = 'device_sampler') => {
+        const { result } = (await server.handlePost({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })).body;
         return result.isError ? result.content[0].text : JSON.parse(result.content[0].text);
     };
     const device = 'SEQTRAK';
@@ -253,6 +276,16 @@ test('an LLM finds, sets, cuts and sends samples', async t => {
     assert.deepEqual([one.pads[0].name, Math.round(one.pads[0].length * 100)], ['Hit', 20]);
     const sound = await call({ device, action: 'sound', name: 'Loop', from: 0.6, to: 0.8, type: 'drum', category: 'snare', title: 'Crack' });
     assert.deepEqual([sound.name, sound.soundType, sound.category, sound.note, sound.sound], ['Crack', 'drum', 'snare', 60, 4096]);
+    // It is a preset like the others now, on the tracks that play its type.
+    own = (await run('own_sounds')).sounds;
+    const { presets, total } = await call({ device, query: 'crack', group: 'Snare', limit: 200 }, 'list_presets');
+    assert.deepEqual(presets.at(-1), { preset: 4097, name: 'Crack', group: 'Snare', type: 'drum', own: true });
+    assert.equal(presets.length, total);
+    assert.equal((await call({ device, preset: 'Crack', channel: 2 }, 'select_preset')).preset, 4097);
+    assert.equal((await call({ device, preset: 4097, channel: 2 }, 'select_preset')).name, 'Crack');
+    assert.deepEqual(chosen, [[2, 4096], [2, 4096]]);
+    assert.match(await call({ device, preset: 4097, channel: 9 }, 'select_preset'), /does not play drum sounds/);
+    assert.match(await call({ device, preset: 4098, channel: 2 }, 'select_preset'), /must be 1-2032 or one of its own/);
     assert.match(await call({ device, action: 'sound', name: 'Loop', type: 'synth', category: 'violin' }), /must be one of: bass/);
     assert.match(await call({ device, action: 'sound', name: 'Loop' }), /type must be drum or synth/);
     assert.match(await call({ device, action: 'send', name: 'Loop', pad: 1, from: 2 }), /inside the sample/);

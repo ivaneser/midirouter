@@ -7,7 +7,7 @@ import { portIndex, PortRecord } from './port-index.js';
 import { ChannelFilter, VelocityFilter, MessageTypeFilter } from './filters.js';
 import { CCMapper } from './cc-mapper.js';
 import { devicesFolder } from './device-folders.js';
-import { PresetNames, bankSelectMessages, presetPosition } from './preset-names.js';
+import { PresetNames, bankSelectMessages, presetPosition, presetExists } from './preset-names.js';
 import { NetworkSmoother } from './network-smoother.js';
 import { deviceChannelKey } from './frontend/js/device-channels.js';
 import { withoutCableTwins } from './bluetooth-midi.js';
@@ -3797,7 +3797,7 @@ class MIDIRouterWorker {
         const key = `${deviceChannelKey(target)}:${channel}`;
         const bank = this._bankSelects?.get(key) ?? Math.floor((this._devicePrograms?.get(key)?.program ?? 0) / size);
         const index = bank * size + program;
-        return program < size && index < info.programs ? index : program;
+        return program < size && presetExists(info, index) ? index : program;
     }
 
     // A name the device reported for the preset that is currently selected on that channel.
@@ -3813,7 +3813,7 @@ class MIDIRouterWorker {
         const output = this.outputs.get(target);
         this._presetNames ??= new PresetNames(devicesFolder());
         const bank = this._presetNames.bankInfo(target);
-        if (!output || !Number.isInteger(index) || index < 0 || index >= (bank?.programs ?? 128)) return false;
+        if (!output || !presetExists(bank, index)) return false;
         if (bank) for (const bytes of bankSelectMessages(bank, channel, index)) output.sendMessage(Buffer.from(bytes));
         output.sendMessage(Buffer.from([0xC0 | (channel - 1), presetPosition(bank, index).program]));
         console.log(`[MIDI] [PRESET] ${target} ch${channel} -> preset ${index + 1}${bank ? ` (bank select CC${bank.cc} ${presetPosition(bank, index).bank}, MIDI program change ${presetPosition(bank, index).program})` : ''}`);
@@ -3844,13 +3844,14 @@ class MIDIRouterWorker {
     }
 
     // A synth ignores a repeated Program Change for the sound it already has, so switch briefly to the
-    // neighbouring sound (nothing remembered or named) and then select the real one again.
-    _reloadPreset(target, channel, index, name) {
+    // neighbouring sound (nothing remembered or named) and then select the real one again. The user's own sounds
+    // may have no neighbour: `factory` is a preset of the same track to switch to.
+    _reloadPreset(target, channel, index, name, factory = 0) {
         const output = this.outputs.get(target);
         this._presetNames ??= new PresetNames(devicesFolder());
         const bank = this._presetNames.bankInfo(target);
         const total = bank?.programs ?? 128;
-        const other = index + 1 < total ? index + 1 : index - 1;
+        const other = index + 1 < total ? index + 1 : index < total ? index - 1 : factory;
         if (output && other >= 0) {
             if (bank) for (const bytes of bankSelectMessages(bank, channel, other)) output.sendMessage(Buffer.from(bytes));
             output.sendMessage(Buffer.from([0xC0 | (channel - 1), presetPosition(bank, other).program]));
@@ -4312,7 +4313,7 @@ if (parentPort) {
                     const known = worker._devicePrograms?.get(`${deviceChannelKey(msg.target)}:${msg.channel}`);
                     const program = known?.program ?? (msg.reloadPreset ? msg.index : undefined);
                     if (program !== undefined) {
-                        worker._reloadPreset(msg.target, msg.channel, program, known?.name);
+                        worker._reloadPreset(msg.target, msg.channel, program, known?.name, msg.factory);
                     }
                     else console.log(`[MIDI] [PRESET] ${msg.target} ch${msg.channel}: no preset selected yet, nothing to reload`);
                     worker._broadcastState();

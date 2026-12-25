@@ -20,6 +20,39 @@ export const SOUND_TYPES = {
     synth: ['bass', 'synth lead', 'piano', 'keyboard', 'organ', 'pad', 'strings', 'brass', 'woodwind', 'guitar', 'world', 'mallet', 'bell', 'rhythmic', 'sfx'],
 };
 
+// The factory presets of each type (the tracks that play them play its own sounds of that type), and the names of the categories
+// in the preset catalog. DX sounds have the categories of the synth sounds.
+const SYNTH_GROUPS = ['Bass', 'Synth Lead', 'Piano', 'Keyboard', 'Organ', 'Pad', 'Strings', 'Brass', 'Woodwind', 'Guitar', 'World', 'Mallet', 'Bell', 'Rhythmic', 'SFX'];
+const LISTS = [
+    { type: 'drum', range: [1, 855], groups: ['Kick', 'Snare', 'Rim', 'Clap', 'Snap', 'Closed HiHat', 'Open HiHat', 'Shaker / Tambourine', 'Ride', 'Crash', 'Tom', 'Bell', 'Conga / Bongo', 'World', 'SFX'] },
+    { type: 'synth', range: [856, 1932], groups: SYNTH_GROUPS },
+    { type: 'dx', range: [1933, 2032], groups: SYNTH_GROUPS },
+];
+// Own sounds as presets: bank 32 is the first of 16 with them, so the first is preset 32 * 128 + 1.
+export const OWN_PRESETS = [4097, 6144];
+const ENTRY = 228, ENTRY_NAME = 25, ENTRY_NAME_LENGTH = 100;
+
+// Seven bytes in eight: the first holds their high bits. The text ends at the first zero.
+function textOf(packed) {
+    const bytes = packed.flatMap((_, i) => (i % 8 ? [] : packed.slice(i + 1, i + 8).map((b, k) => b | (packed[i] >> (6 - k) & 1) << 7)));
+    return Buffer.from(bytes).toString('utf8').split('\0')[0].trim();
+}
+
+/** The instrument's own sounds: [{ preset, name, type, group, range (the factory presets of the tracks that play it) }]. */
+export async function ownSounds(link) {
+    const found = [];
+    for (const [engine, { type, range, groups }] of LISTS.entries()) {
+        for (const [category, group] of groups.entries()) {
+            const bytes = await link.list([0x0c, 0x10 | engine, category]);
+            for (let at = 0; at + ENTRY <= bytes.length; at += ENTRY) {
+                const preset = (bytes[at] << 7 | bytes[at + 1]) + 1;
+                if (preset >= OWN_PRESETS[0] && preset <= OWN_PRESETS[1]) found.push({ preset, name: textOf(bytes.slice(at + ENTRY_NAME, at + ENTRY_NAME + ENTRY_NAME_LENGTH)), type, group, range });
+            }
+        }
+    }
+    return found.sort((a, b) => a.preset - b.preset);
+}
+
 /** What is wrong with a sound that is to be made, or null. */
 export function soundProblem({ type, category, name, note }) {
     if (!Object.hasOwn(SOUND_TYPES, type)) return `type must be ${Object.keys(SOUND_TYPES).join(' or ')}`;

@@ -65,7 +65,23 @@ export class VirtualSeqtrak {
         const body = [0x0c, ...address, ...data], sum = body.reduce((n, b) => n + b, 0) % 128;
         this.reply([0xf0, 0x43, 0, 0x7f, 0x1c, body.length >> 7, body.length & 127, ...body, (128 - sum) % 128, 0xf7]);
     }
+    // Its list of own sounds of one type and category, in pages of 3000 bytes that wait to be acknowledged.
+    _list(h, m, l) {
+        const entries = this.sounds.flatMap(({ content }, i) => {
+            if (content[0x6d] !== (m & 15) || content[0x6e] !== l) return [];
+            const entry = Array(228).fill(0);
+            [entry[0], entry[1]] = [4096 + i >> 7, 4096 + i & 127];
+            content.subarray(8, 40).forEach((b, k) => { entry[25 + k] = b; });
+            return entry;
+        });
+        const count = Math.ceil(entries.length / 3000);
+        this.pages = Array.from({ length: Math.max(1, count) }, (_, i) => [count >> 7, count & 127, i >> 7, i & 127, ...entries.slice(i * 3000, (i + 1) * 3000)]);
+        this.listAddress = [h, m, l];
+        this._bulk(this.listAddress, this.pages.shift());
+    }
     _dump(h, m, l) {
+        if (h === 0x0c && this.lose && ++this.requests % this.lose === 0) return;
+        if (h === 0x0c) return this._list(h, m, l);
         if (h !== 0x11 || m !== 0x13 || !this.pads[l]) return;
         if (this.lose && ++this.requests % this.lose === 0) return;
         this._bulk([0x11, 0x13, l], []);
@@ -83,6 +99,7 @@ export class VirtualSeqtrak {
     // Content sent to it: header (5), packets of audio (0A), the waveform (9). Every part is accepted on its own.
     _receiveContent(b) {
         const [kind, high, low] = b.slice(8, 11), data = b.slice(11, -2);
+        if (kind === 1 && high === 0x22) { if (this.pages?.length) this._bulk(this.listAddress, this.pages.shift()); return; }
         const accept = (result, number = 0) => this._bulk([1, 0x21, 0], [result, kind, high, low, 0, 0, number >> 7, number & 127]);
         const sum = b.slice(7, -1).reduce((n, v) => n + v, 0) % 128, size = b[5] << 7 | b[6];
         if (sum || size !== b.length - 9 || this.mem.get('1 16 1')[0] !== 1 || this.mem.get('1 16 32')[0] || this.refuseContent) return accept(7);

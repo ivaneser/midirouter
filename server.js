@@ -493,7 +493,8 @@ const samplesToPads = (target, what, progress) => {
     const { pads, maxSeconds } = driverFor(deviceCatalog.mapFor(target)?.sequencer)?.sampler ?? {};
     return sendToPads({ store: sampleStore, sequencer: (...request) => router.sequencer(...request) }, target, { ...what, pads, maxSeconds }, progress);
 };
-const sampleToSound = (target, what) => sendAsSound({ store: sampleStore, sequencer: (...request) => router.sequencer(...request) }, target, driverFor(deviceCatalog.mapFor(target)?.sequencer)?.sounds, what);
+const sampleToSound = (target, what) => sendAsSound({ store: sampleStore, sequencer: (...request) => router.sequencer(...request) }, target, driverFor(deviceCatalog.mapFor(target)?.sequencer)?.sounds, what)
+    .finally(() => readOwnSounds(target));   // also after a failure: the sound may be there
 // A preset's profiled patch becomes the remembered NRPN values of the channel: the knobs show it without asking the synth.
 function storePatch(target, channel, index) {
     const values = deviceCatalog.storedPatch(target, index + 1);
@@ -514,7 +515,7 @@ router.partTypeRead = (port, values) => {
 const typesAsked = new Set();
 function readPartTypes() {
     const ports = portNames();
-    for (const port of [...typesAsked]) if (!ports.includes(port)) { typesAsked.delete(port); trackStates.delete(port); }
+    for (const port of [...typesAsked]) if (!ports.includes(port)) { typesAsked.delete(port); trackStates.delete(port); ownSounds.delete(port); }
     for (const port of ports) {
         const parts = switchableParts(port);
         if (!parts.length || typesAsked.has(port)) continue;
@@ -523,9 +524,22 @@ function readPartTypes() {
         setTimeout(() => router.sequencer(port, 'part_types', { parts }).then(result => {
             if (result.ok) router.partTypeRead(port, result.types);
             else { typesAsked.delete(port); console.log(`[DEVICES] Track types of ${port} unknown: ${result.error}`); }
-            if (result.ok) readTrackState(port, trackParts(port));
+            if (result.ok) { readTrackState(port, trackParts(port)); readOwnSounds(port); }
         }), 2000);
     }
+}
+
+// The sounds the user made or loaded into an instrument: presets that are in no catalog. Read when it is connected, after the
+// router sent it one, and when the number of its free sounds changes. Every page gets them for its preset lists.
+const ownSounds = new Map();   // port -> [{ preset, name, type, group, range }]
+const ownSoundsMessage = port => ({ type: 'device-own-sounds', port, sounds: ownSounds.get(port) ?? [] });
+function readOwnSounds(port, tries = 3) {
+    if (!driverFor(deviceCatalog.mapFor(port)?.sequencer)?.sounds) return;
+    router.sequencer(port, 'own_sounds').then(result => {
+        if (result.ok) { ownSounds.set(port, result.sounds); router._broadcast(ownSoundsMessage(port)); }
+        else if (tries > 1) setTimeout(() => readOwnSounds(port, tries - 1), 1500);
+        else console.log(`[DEVICES] Own sounds of ${port} unknown: ${result.error}`);
+    });
 }
 
 // The settings of the instrument's tracks: their effects, the values of their knobs and their presets. Read when it is
@@ -583,6 +597,8 @@ async function pollQuietState() {
         if (Object.keys(changed).length) noteTrackState(port, { controls: changed });
         if (known.project !== undefined && known.project !== result.project) readTrackState(port, trackParts(port));
         known.project = result.project;
+        if (known.freeSounds !== undefined && known.freeSounds !== result.freeSounds) readOwnSounds(port);
+        known.freeSounds = result.freeSounds;
     }
     setTimeout(pollQuietState, Math.min(next, 60000)).unref();
 }
@@ -702,6 +718,7 @@ const mcp = createMcpServer({
     recordSample: (name, options) => recordSample(sampleStore, audioCapture, name, options).then(kept => { samplesChanged(); return kept; }),
     noteControl: (target, channel, cc, value) => router.noteControl(target, channel, cc, value),
     selectPreset: selectPresetOn,
+    ownSounds: name => ownSounds.get(name) ?? [],
     changePartType,
     presetName: (target, channel, program) => router.presetNames.get(`${deviceChannelKey(target)}:${channel}:${program}`) ?? null,
     waitPresetName: (target, channel, program, ms) => new Promise(resolve => {
@@ -888,6 +905,7 @@ function startServer() {
         for (const message of deviceLists()) ws.send(JSON.stringify(message));
         for (const port of portNames()) if (switchableParts(port).length) ws.send(JSON.stringify(partTypeMessage(port)));
         for (const port of portNames()) if (trackStates.has(port)) ws.send(JSON.stringify(soundValuesMessage(port)));
+        for (const port of portNames()) if (ownSounds.has(port)) ws.send(JSON.stringify(ownSoundsMessage(port)));
         ws.send(JSON.stringify({ type: 'audio-quality', quality: audioSettings.quality }));
         ws.send(JSON.stringify({ type: 'audio-packing', packing: audioSettings.packing }));
         ws.send(JSON.stringify({ type: 'devices', ...router.getPorts() }));
@@ -1383,7 +1401,7 @@ function startServer() {
                         if (router.worker && typeof message.target === 'string') {
                             // `preset` counts from 1 like everywhere else; the page's own lists send the 0-based `index`.
                             if (Number.isInteger(message.preset)) message.index = message.preset - 1;
-                            router.worker.postMessage({ type: 'select_preset', target: message.target, channel: message.channel, index: message.index, reset: message.reset === true, reloadPreset: message.reloadPreset === true });
+                            router.worker.postMessage({ type: 'select_preset', target: message.target, channel: message.channel, index: message.index, reset: message.reset === true, reloadPreset: message.reloadPreset === true, factory: (fixedPart(message.target, message.channel)?.presets?.[0] ?? 1) - 1 });
                             if (Number.isInteger(message.channel)) router.partSoundChanged(message.target, message.channel);
                             if (Number.isInteger(message.channel) && Number.isInteger(message.index) && (message.reset !== true || message.reloadPreset === true)) storePatch(message.target, message.channel, message.index);
                         }

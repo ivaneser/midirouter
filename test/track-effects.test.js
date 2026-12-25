@@ -56,7 +56,7 @@ test('mutes and the project are asked for; another request waits for a reading i
     const { h, seq } = hub();
     seq.receive([0xb4, 23, 127]);
     const [quiet, status] = await Promise.all([h.run('SEQTRAK', 'quiet_state', { parts: [4, 5] }), h.run('SEQTRAK', 'status')]);
-    assert.deepEqual(quiet, { project: 0, controls: { 4: { 23: 0 }, 5: { 23: 127 } } });
+    assert.deepEqual(quiet, { project: 0, freeSounds: 2048, controls: { 4: { 23: 0 }, 5: { 23: 127 } } });
     assert.equal(status.project, 1);
 });
 

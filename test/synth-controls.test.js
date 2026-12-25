@@ -800,7 +800,7 @@ test('SEQTRAK shows its eleven fixed tracks, each with its own controls, channel
 
         press(dx.find(t => name(t) === 'Amount'));
         assert.deepEqual(sent.at(-1).data.bytes, [0xB9, 117, 65], 'a track control goes to the track');
-        // The project's controls are not in the tracks, but once, in a Project card above them.
+        // The project's controls are not in the tracks, but once, in an Effects card below them, not folded away in it.
         assert.ok(!dx.some(t => /Master FX|Reverb [123]|Delay [123]/.test(name(t))) && !kick.some(t => /Master FX/.test(name(t))));
         let project = [];
         for (let i = 0; i < 50 && !project.length; i++) {
@@ -808,7 +808,11 @@ test('SEQTRAK shows its eleven fixed tracks, each with its own controls, channel
             project = findAll(group, el => /\bdevice-project\b/.test(el.className || ''));
         }
         assert.equal(project.length, 1);
+        assert.equal(project[0].children[0].textContent, 'Effects');
+        assert.equal(findAll(group, el => /\bdevice-part\b/.test(el.className || '')).at(-1), project[0]);
         await project[0].children[0].click();
+        assert.equal(findAll(project[0], el => el.tagName === 'details' || el.tagName === 'DETAILS').length, 0);
+        assert.deepEqual(findAll(project[0], el => el.tagName === 'h5' || el.tagName === 'H5').map(el => el.textContent), ['Master effects', 'Reverb and delay']);
         const projectBars = findAll(project[0], el => /^uw-bar-track\b/.test(el.className || ''));
         assert.ok(projectBars.some(t => name(t) === 'Reverb 1') && !projectBars.some(t => /Drum Pitch|Track FX/.test(name(t))));
         press(projectBars.find(t => name(t) === 'Master FX 2'));

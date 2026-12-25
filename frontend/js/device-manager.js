@@ -53,6 +53,9 @@ function rawFromNative({ nrpnMin, nrpnScale }, value) {
     return scale ? Math.round((value - Number(nrpnMin)) * scale) : Math.round(value);
 }
 
+// The group with the user's own sounds in the preset lists (no catalog has a group of that name).
+const USER_SOUNDS = '@user';
+
 export class DeviceManager {
     constructor() {
         this.inputs = [];   // [{id, name}]
@@ -87,6 +90,7 @@ export class DeviceManager {
         this.presetGroups = new Map();     // baseKey -> { number: group } (sound categories), when the catalog has them
         this.favorites = new Map();        // device map file -> Set of starred presets (1-based numbers), kept on the router
         this.favoritesVersion = 0;
+        this.ownSounds = new Map();        // baseKey -> [{ preset, name, group, range }]: sounds the user made or loaded into the instrument
         this.presetCatalogs = new Map();   // baseKey -> { number: name } from device_maps/presets, when the device has one
     }
 
@@ -126,13 +130,30 @@ export class DeviceManager {
         this.refreshPresetLabels();
     }
 
+    // The user's own sounds that the tracks with the presets `range` can play.
+    _ownSoundsOf(baseKey, range) {
+        return (this.ownSounds.get(baseKey) || []).filter(sound => !range || String(sound.range) === String(range));
+    }
+
+    _presetGroup(baseKey, number) {
+        return this.presetGroups.get(baseKey)?.[String(number)] || this.ownSounds.get(baseKey)?.find(sound => sound.preset === number)?.group || '';
+    }
+
+    updateOwnSounds({ port, sounds }) {
+        this.ownSounds.set(deviceChannelKey(port), sounds || []);
+        this.refreshPresetLabels();
+    }
+
     // Presets (0-based programs) of a device that belong to a group; every program for "All" or when groups are unknown.
     // `range` ([first, last] preset numbers) keeps a track to the sounds its engine plays.
     programsInGroup(baseKey, group, count = this.presetCounts.get(baseKey) || 128, favoritesOnly = false, range = null) {
         const groups = this.presetGroups.get(baseKey);
-        let list = Array.from({ length: count }, (_, index) => index);
+        const own = this._ownSoundsOf(baseKey, range);
+        if (group === USER_SOUNDS && !own.length) group = '';
+        let list = group === USER_SOUNDS ? [] : Array.from({ length: count }, (_, index) => index);
         if (range) list = list.filter(index => index + 1 >= range[0] && index + 1 <= range[1]);
         if (group && groups) list = list.filter(index => groups[String(index + 1)] === group);
+        list.push(...own.filter(sound => !group || !groups || group === USER_SOUNDS || sound.group === group).map(sound => sound.preset - 1));
         const starred = favoritesOnly ? this.favorites.get(this.presetFiles.get(baseKey)) : null;
         return favoritesOnly ? list.filter(index => starred?.has(index + 1)) : list;
     }
@@ -390,7 +411,7 @@ export class DeviceManager {
             const groups = this.presetGroups.get(baseKey);
             if (!this.followPresets.has(key) || program == null || !groups) return;
             followed.add(key);
-            const group = groups[String(program + 1)] || '';
+            const group = this._presetGroup(baseKey, program + 1);
             select.dataset.group = group;
             if (select._groupSelect) {
                 select._groupSelect.dataset.group = group;
@@ -401,7 +422,7 @@ export class DeviceManager {
         for (const key of followed) this.followPresets.delete(key);
     }
 
-    // The controls of the whole instrument (master effects, reverb and delay of the SEQTRAK's project), once, above its tracks.
+    // The controls of the whole instrument (master effects, reverb and delay of the SEQTRAK's project), once, below its tracks.
     // Added when its map has such controls.
     _appendProjectCard(list, dev) {
         const model = deviceOfPort(dev.name)?.id;
@@ -412,12 +433,12 @@ export class DeviceManager {
             const name = document.createElement('button');
             name.type = 'button';
             name.className = 'device-item-name';
-            name.textContent = 'Project';
-            name.title = `${dev.displayName} · settings of the whole project, for every track`;
+            name.textContent = 'Effects';
+            name.title = `${dev.displayName} · effects of the whole project, for every track`;
             name.setAttribute('aria-expanded', 'false');
             name.addEventListener('click', () => this._toggleDevicePanel(dev, card, name, undefined, 'project'));
             card.appendChild(name);
-            list.insertBefore(card, list.querySelector('.device-part'));
+            list.appendChild(card);
         }).catch(() => {});
     }
 
@@ -482,12 +503,15 @@ export class DeviceManager {
         document.querySelectorAll?.('.device-program-group').forEach(select => {
             const groups = this.presetGroups.get(select.dataset.baseKey);
             select.hidden = !groups;
-            if (!groups || select.dataset.filled === String(Object.keys(groups).length)) return;
-            const range = select._range;
-            select.dataset.filled = String(Object.keys(groups).length);
+            if (!groups) return;
+            const range = select._range, own = this._ownSoundsOf(select.dataset.baseKey, range).length > 0;
+            const filled = `${Object.keys(groups).length}${own ? '+' : ''}`;
+            if (select.dataset.filled === filled) return;
+            select.dataset.filled = filled;
             const names = [...new Set(Object.entries(groups).filter(([number]) => !range || (number >= range[0] && number <= range[1])).map(([, name]) => name))].sort((a, b) => a.localeCompare(b));
-            select.replaceChildren(new Option('All', ''), ...names.map(name => new Option(name, name)));
+            select.replaceChildren(new Option('All', ''), ...names.map(name => new Option(name, name)), ...(own ? [new Option('USER SOUNDS', USER_SOUNDS)] : []));
             select.value = select.dataset.group || '';
+            if (!select.value) select.value = '';   // the group is not there (any more): all are listed
         });
         document.querySelectorAll?.('.device-program-name').forEach(select => {
             const baseKey = select.dataset.baseKey || select.dataset.deviceKey;
@@ -498,7 +522,8 @@ export class DeviceManager {
             const group = groups ? select.dataset.group || '' : '';
             const favoritesOnly = select.dataset.favorites === '1';
             const shown = this.programsInGroup(baseKey, group, count, favoritesOnly, select._range);
-            const signature = `${count}|${group}|${favoritesOnly}|${this.favoritesVersion}|${shown.length}|${shown[0]}|${shown[shown.length - 1]}`;
+            const own = this._ownSoundsOf(baseKey, select._range), ownPrograms = new Set(own.map(sound => sound.preset - 1));
+            const signature = `${count}|${group}|${favoritesOnly}|${this.favoritesVersion}|${shown.length}|${shown[0]}|${shown[shown.length - 1]}|${own.map(sound => sound.preset)}`;
             if (select._signature !== signature) {
                 select._signature = signature;
                 select.replaceChildren();
@@ -506,20 +531,28 @@ export class DeviceManager {
                 none.value = '';
                 none.textContent = '—';
                 select.appendChild(none);
+                select._shown = [];
+                let section = null;   // the user's own sounds come last, under a heading
                 for (const index of shown) {
                     const option = document.createElement('option');
                     option.value = String(index);
-                    select.appendChild(option);
+                    if (ownPrograms.has(index) && !section) {
+                        section = document.createElement('optgroup');
+                        section.label = 'USER SOUNDS';
+                        select.appendChild(section);
+                    }
+                    (section ?? select).appendChild(option);
+                    select._shown.push(option);
                 }
             }
             const catalog = this.presetCatalogs.get(baseKey) || {};
             const label = index => {
-                const name = this.presetNames.get(`${key}:${index}`) || catalog[String(index + 1)];
+                const name = this.presetNames.get(`${key}:${index}`) || own.find(sound => sound.preset === index + 1)?.name || catalog[String(index + 1)];
                 return name ? `${index + 1} · ${name}` : String(index + 1);
             };
             shown.forEach((index, position) => {
                 const text = label(index);
-                if (select.children[position + 1].textContent !== text) select.children[position + 1].textContent = text;
+                if (select._shown[position].textContent !== text) select._shown[position].textContent = text;
             });
             select.value = program == null || !shown.includes(program) ? '' : String(program);   // a preset outside the shown group is not listed
             if (select._star) {
@@ -966,6 +999,7 @@ export class DeviceManager {
                 const program = this.programs.get(programKey());
                 const file = this.presetFiles.get(baseKey);
                 if (program == null || !file) { window.app?.log?.('Pick a preset first, then star it.'); return; }
+                if (this._ownSoundsOf(baseKey).some(sound => sound.preset === program + 1)) { window.app?.log?.('Only factory presets can be favorites: your own sounds are under USER SOUNDS.'); return; }
                 if (window.app?.ws?.readyState !== WebSocket.OPEN) { window.app?.log?.('Connect to the router to change favorites.'); return; }
                 window.app.ws.send(JSON.stringify({ type: 'favorite-set', file, number: program + 1, favorite: !this.favorites.get(file)?.has(program + 1) }));
             });
@@ -1176,15 +1210,17 @@ export class DeviceManager {
             const stages = controls.layout ? buildStages(controls, controls.layout) : null;
             if (stages?.length) {
                 panel.className += ' synth-staged';
+                // The effects of the whole instrument are one stage: they show at once, under the name of their card.
+                const plain = scope === 'project' && stages.length === 1;
                 stages.forEach((stage, index) => {
                     // Each stage folds away and starts collapsed.
-                    const section = document.createElement('details');
+                    const section = document.createElement(plain ? 'div' : 'details');
                     section.className = 'synth-stage';
-                    section.open = false;
+                    if (!plain) section.open = false;
                     const head = document.createElement('summary');
                     head.className = 'synth-stage-title';
                     head.textContent = `${index + 1} · ${stage.title}`;
-                    section.appendChild(head);
+                    if (!plain) section.appendChild(head);
                     const modules = document.createElement('div');
                     modules.className = 'synth-modules';
                     section.appendChild(modules);

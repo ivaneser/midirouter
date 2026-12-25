@@ -2,7 +2,7 @@ import { DEVICES } from '../testing/devices.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { PresetNames, bankSelectMessages, presetPosition } from '../preset-names.js';
+import { PresetNames, bankSelectMessages, presetExists, presetPosition } from '../preset-names.js';
 
 const directory = DEVICES;
 const target = 'Arturia MicroFreak:Arturia MicroFreak MIDI 1 20:0';
@@ -109,4 +109,11 @@ test('Blofeld names are listed without the sound designer\'s initials, as in the
     assert.equal(names.tidy(target, 'ModWheelOrganSCD'), 'ModWheelOrganSCD');
     const shipped = JSON.parse(readFileSync(`${directory}/presets/waldorf_blofeld.json`, 'utf8')).presets;
     assert.deepEqual(Object.values(shipped).filter(p => names.tidy(target, p.name) !== p.name), []);
+});
+
+test('the own sounds of a SEQTRAK are selected in its user banks', () => {
+    const bank = new PresetNames(directory).bankInfo('SEQTRAK:SEQTRAK MIDI 1 20:0');
+    assert.deepEqual([2031, 2032, 4095, 4096, 6143, 6144].map(index => presetExists(bank, index)), [true, false, false, true, true, false]);
+    assert.deepEqual([bankSelectMessages(bank, 9, 4104), presetPosition(bank, 4104).program], [[[0xb8, 0, 63], [0xb8, 32, 32]], 8]);
+    assert.ok(!presetExists(null, 128));
 });

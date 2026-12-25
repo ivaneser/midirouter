@@ -36,7 +36,7 @@ export const TOOLS = [
     { name: 'read_nrpn_patch', description: 'Read the patch the synth is playing now, when the device can send its parameters back (patchRequest in its configuration): name, algorithm with its carriers and modulation connections, and every parameter value. Use it to study a preset before rebuilding a sound, or to check what a patch really is after editing.', inputSchema: obj({ device: DEVICE, channel: CHANNEL, category: { type: 'string', description: 'Only parameters of this category' }, raw: { type: 'boolean', description: 'Return the raw [nrpn, value] pairs instead of decoded values (used to profile presets)' } }, ['device']) },
     { name: 'send_cc', description: 'Send a raw Control Change (cc 1-119 except 32) for things outside the control map, e.g. part volume (7), pan (10, 64 = centre). Prefer set_parameter when the control is listed.', inputSchema: obj({ device: DEVICE, cc: { type: 'integer', minimum: 1, maximum: 119 }, value: { type: 'integer', minimum: 0, maximum: 127 }, channel: CHANNEL }, ['device', 'cc', 'value']) },
     { name: 'send_sysex', description: 'Send a raw System Exclusive message to a device, for settings that have no CC and are not in its control map. bytes: the data bytes 0-127, with or without the leading 0xF0 and trailing 0xF7 (added when missing). Starts and ends are validated; no reply is read.', inputSchema: obj({ device: DEVICE, bytes: { type: 'array', minItems: 1, maxItems: 512, items: { type: 'integer', minimum: 0, maximum: 247 } } }, ['device', 'bytes']) },
-    { name: 'list_presets', description: 'Preset catalog of a device (preset number, name, group, tags, description) when one is available; supports a name filter. preset counts from 1 across all banks, as in the UI: pass it unchanged to select_preset.', inputSchema: obj({ device: DEVICE, query: { type: 'string' }, group: { type: 'string', description: 'Only presets of this sound group' }, offset: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: 200 } }, ['device']) },
+    { name: 'list_presets', description: 'Preset catalog of a device (preset number, name, group, tags, description) when one is available; supports a name filter. Sounds the user made or loaded into the instrument (device_sampler action "sound") are at the end, with own: true. preset counts from 1 across all banks, as in the UI: pass it unchanged to select_preset.', inputSchema: obj({ device: DEVICE, query: { type: 'string' }, group: { type: 'string', description: 'Only presets of this sound group' }, offset: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: 200 } }, ['device']) },
     { name: 'update_preset_info', description: 'Correct the catalog entry of a preset when list_presets shows a wrong description or sound group (for example after listening to it with select_preset and record_audio): group is the sound category (Pad, Bass, Lead, Keys, Organ, FX, ...; use a group already shown by list_presets when one fits), description a short plain text, tags a list of words. Give only what changes; an empty string (or [] for tags) removes it. The name is not changed: it belongs to the device. Saved on this machine only (not in git) and shown in the web page at once.', inputSchema: obj({ device: DEVICE, preset: { type: ['integer', 'string'], description: 'Number from list_presets (counted from 1) or catalog name' }, group: { type: 'string', maxLength: 32 }, description: { type: 'string', maxLength: 300 }, tags: { type: 'array', maxItems: 12, items: { type: 'string', maxLength: 24 } } }, ['device', 'preset']) },
     { name: 'select_preset', description: 'Set the preset of a synth on a MIDI channel (default: the device\'s channel); it is kept for that synth and channel and saved with the DAW session. Switch preset: Bank Select + Program Change. preset is the number from list_presets (counted from 1 across all banks, as in the UI; do not subtract 1 or split it into bank and program) or a catalog name. Use this, not Program Change or Bank Select messages, to choose sounds. Returns the preset name when the device reports it.', inputSchema: obj({ device: DEVICE, preset: { type: ['integer', 'string'] }, channel: CHANNEL }, ['device', 'preset']) },
     { name: 'set_device_channel', description: 'Set the MIDI channel the router uses for UI/MCP messages to a device.', inputSchema: obj({ device: DEVICE, channel: CHANNEL }, ['device', 'channel']) },
@@ -161,21 +161,27 @@ export function createMcpServer(ctx) {
         if (!entry) throw new ToolError(`no control map for "${output.name}" (list_device_configs shows the known instruments; import_device_config adds one)`);
         return entry;
     };
+    // The sounds the user made or loaded into the instrument: presets beside the catalog.
+    const ownSounds = output => ctx.ownSounds?.(output.name) ?? [];
+    const playsOwn = (track, sound) => !track || String(track.presets) === String(sound.range);
     // A preset given by number or catalog name -> its 1-based global number.
     // A fixed track (found by its part or channel) takes only the presets of its own engine.
     const presetNumber = (output, preset, channel) => {
         const entry = ctx.catalog.forPort(output.name);
+        const track = fixedPart(output.name, output.part ?? channel);
         let number = preset;
         if (typeof preset === 'string' && !/^\d+$/.test(preset.trim())) {
             const wanted = preset.trim().toLowerCase();
-            const matches = Object.entries(entry?.presets?.presets || {}).filter(([, p]) => p.name.toLowerCase() === wanted);
+            const matches = [...Object.entries(entry?.presets?.presets || {}), ...ownSounds(output).filter(s => playsOwn(track, s)).map(s => [s.preset, s])].filter(([, p]) => p.name.toLowerCase() === wanted);
             if (matches.length !== 1) throw new ToolError(matches.length ? `preset name "${preset}" is not unique; use its number` : `unknown preset "${preset}" (use list_presets)`);
             number = Number(matches[0][0]);
         }
         number = Number(number);
+        const own = ownSounds(output).find(s => s.preset === number);
+        if (own && track?.presets && !playsOwn(track, own)) throw new ToolError(`${track.name} does not play ${own.type} sounds`);
+        if (own && (!track || track.presets)) return number;
         const limit = entry?.map.presetName?.programs ?? 128;
-        if (!Number.isInteger(number) || number < 1 || number > limit) throw new ToolError(`preset must be 1-${limit}`);
-        const track = fixedPart(output.name, output.part ?? channel);
+        if (!Number.isInteger(number) || number < 1 || number > limit) throw new ToolError(`preset must be 1-${limit}${ownSounds(output).length ? ' or one of its own sounds in list_presets' : ''}`);
         if (track && !track.presets) throw new ToolError(`${track.name} has no presets to select`);
         if (track && (number < track.presets[0] || number > track.presets[1])) throw new ToolError(`${track.name} plays presets ${track.presets[0]}-${track.presets[1]} only`);
         return number;
@@ -312,7 +318,7 @@ export function createMcpServer(ctx) {
         const index = found.preset - 1;
         return { preset: found.preset, name: ctx.presetName(output.id, channel, index) ?? found.presetName ?? presetCatalogName(output, index) };
     };
-    const presetCatalogName = (output, index) => ctx.catalog.forPort(output.name)?.presets?.presets?.[String(index + 1)]?.name ?? null;
+    const presetCatalogName = (output, index) => ctx.catalog.forPort(output.name)?.presets?.presets?.[String(index + 1)]?.name ?? ownSounds(output).find(s => s.preset === index + 1)?.name ?? null;
 
     const sendControl = (output, channel, control, value) => {
         const { display, raw } = encodeControlValue(control, value);
@@ -478,9 +484,11 @@ export function createMcpServer(ctx) {
             const entry = catalogFor(output);
             if (!entry.presets) return { device: output.name, presets: [], note: 'No preset catalog; presets are numbered 1-128 by Program Change.' };
             const wanted = String(query ?? '').toLowerCase();
+            const track = output.part && fixedPart(output.name, output.part);
             const all = Object.entries(entry.presets.presets)
                 .map(([number, p]) => ({ preset: Number(number), name: p.name, group: p.group, tags: p.tags, description: p.description }))
-                .filter(p => !output.part || !fixedPart(output.name, output.part) || (p.preset >= (fixedPart(output.name, output.part).presets?.[0] ?? Infinity) && p.preset <= fixedPart(output.name, output.part).presets[1]))
+                .filter(p => !track || (p.preset >= (track.presets?.[0] ?? Infinity) && p.preset <= track.presets[1]))
+                .concat(ownSounds(output).filter(s => !track || (track.presets && playsOwn(track, s))).map(({ preset, name, type, group }) => ({ preset, name, group, type, own: true })))
                 .filter(p => !group || String(p.group ?? '').toLowerCase() === String(group).toLowerCase())
                 .filter(p => !wanted || `${p.name} ${(p.tags || []).join(' ')} ${p.description || ''}`.toLowerCase().includes(wanted));
             return { device: output.name, total: all.length, offset, presets: all.slice(offset, offset + limit) };
@@ -837,7 +845,7 @@ export function createMcpServer(ctx) {
                         const slices = whole ? [{ from: Math.round((from ?? 0) * RATE), to: Math.min(pcm.length, Math.round((to ?? length) * RATE)) }] : sliceAudio(pcm, { method, count, bpm, beats, at });
                         const pieces = slices.map(s => ({ from: seconds(s.from), to: seconds(s.to) }));
                         if (!target) return { name, pieces };
-                        if (action === 'sound') return { device: target.output.name, ...(await ctx.sendAsSound(target.output.name, { name, slice: slices[0], type, category, title, note, normalize })), hint: 'It is in the list of the instrument: tell the user its type and category.' };
+                        if (action === 'sound') return { device: target.output.name, ...(await ctx.sendAsSound(target.output.name, { name, slice: slices[0], type, category, title, note, normalize })), hint: 'It is in the list of the instrument: tell the user its type and category. list_presets shows it (own: true) in a second or two, for select_preset.' };
                         const { pads, ...result } = await ctx.sendToPads(target.output.name, { name, slices, pad, normalize, title, values: inSamples(values) });
                         return { device: target.output.name, pieces, pads: show(pads), ...result, note: 'Tell the user to save the project on the instrument to keep the pads.' };
                     }
