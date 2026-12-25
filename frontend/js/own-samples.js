@@ -1,6 +1,6 @@
 /* === Own samples of the router: bring an audio file or record what it hears, cut it, send the pieces to the pads. === */
 import { RATE, METHODS, commonGain, cutPiece, sliceAudio } from './sample-slice.js?v=1';
-import { createWave, pcmRange } from './wave-canvas.js?v=1';
+import { createWave, pcmRange } from './wave-canvas.js?v=2';
 import { noteName } from './piano-roll.js?v=61';
 
 const MAX_SECONDS = 180, MAX_SENT = 16;   // in the router, in the instrument
@@ -212,7 +212,7 @@ export function setupOwnSamples({ send, sampler, tempo = () => 120, doc = docume
     }
 
     // ---- Seeing and hearing it ----
-    function stop() { try { source?.stop(); } catch { /* it has ended */ } source = null; }
+    function stop() { try { source?.stop(); } catch { /* it has ended */ } source = null; wave.stop(); }
     function hear(slice) {
         stop();
         context ??= new AudioContext();
@@ -222,6 +222,7 @@ export function setupOwnSamples({ send, sampler, tempo = () => 120, doc = docume
         source = Object.assign(context.createBufferSource(), { buffer });
         source.connect(context.destination);
         source.start();
+        wave.play(slice);
     }
     function choose(index) { if (!slices[index]) return; chosen = index; render(); hear(slices[index]); }
     canvas.addEventListener('keydown', event => {

@@ -1,6 +1,8 @@
 /* === A sample as a picture, with a handle at each end of what is used of it. The own samples (own-samples.js) and the pads
    (sampler.js) show it the same way: drag an end to cut, press the picture to hear it. === */
 
+const RATE = 44100;
+
 /** The lowest and highest value (-1 to 1) of a stretch of an Int16Array. */
 export const pcmRange = pcm => (from, to) => {
     let low = 0, high = 0;
@@ -18,13 +20,22 @@ export function peaksRange({ length, peaks }) {
     };
 }
 
-/** Returns { canvas, show(view), redraw() }. `view`: { length, from, to (what is used), range(from, to) -> [low, high] or null
+/** Where a sample is after `seconds` of playing it from `from` to `to`, `speed` times as fast as it was recorded; null: it has
+ *  ended. With `loopFrom` it goes back there at the end, again and again. */
+export function playPlace(seconds, { from, to, speed = 1, loopFrom = null }) {
+    const at = from + seconds * RATE * speed;
+    if (at < to) return at;
+    return loopFrom === null || loopFrom >= to ? null : loopFrom + (at - to) % (to - loopFrom);
+}
+
+/** Returns { canvas, show(view), redraw(), play(what), stop() }. `play` moves a line over the picture (`what`: see playPlace),
+ *  until the end or `stop`. `view`: { length, from, to (what is used), range(from, to) -> [low, high] or null
  *  (nothing is known: the ends still work), slices: [{ from, to }], chosen }; null shows nothing. `onMove(end, at)` while an end
  *  ("from" or "to") is dragged, `onMoved()` after it, `onPress(at)` for a press that drags nothing. All places are in samples. */
 export function createWave({ doc = document, onMove, onMoved = () => {}, onPress = () => {} }) {
     const canvas = Object.assign(doc.createElement('canvas'), { className: 'sample-wave' });
     canvas.setAttribute('role', 'img');
-    let view = null, held = null;
+    let view = null, held = null, line = null, picture = null;   // the line of what is heard now; the picture without it
     const x = at => at / view.length * canvas.clientWidth, nearest = (event, reach) => {
         const away = { from: Math.abs(event.offsetX - x(view.from)), to: Math.abs(event.offsetX - x(view.to)) }, end = away.from <= away.to ? 'from' : 'to';
         return away[end] <= reach ? end : null;
@@ -52,6 +63,7 @@ export function createWave({ doc = document, onMove, onMoved = () => {}, onPress
 
     function redraw() {
         const scale = doc.defaultView.devicePixelRatio || 1;
+        picture = null;
         if (!canvas.clientWidth || !view) return;
         canvas.width = Math.round(canvas.clientWidth * scale); canvas.height = Math.round(canvas.clientHeight * scale);
         const { length, from, to, range, slices = [], chosen } = view, { width, height } = canvas, middle = height / 2;
@@ -78,7 +90,27 @@ export function createWave({ doc = document, onMove, onMoved = () => {}, onPress
         g.fillRect(at(from), middle - tall / 2, grip, tall);
         g.fillRect(at(to) - bar, 0, bar, height);
         g.fillRect(at(to) - grip, middle - tall / 2, grip, tall);
+        if (line) drawLine();
     }
+    // The picture is kept while the line moves: drawing a long sample anew for every frame would be slow.
+    function drawLine() {
+        const place = playPlace((performance.now() - line.since) / 1000, line);
+        if (!picture) { picture = Object.assign(doc.createElement('canvas'), { width: canvas.width, height: canvas.height }); picture.getContext('2d').drawImage(canvas, 0, 0); }
+        const g = canvas.getContext('2d'), scale = doc.defaultView.devicePixelRatio || 1;
+        g.clearRect(0, 0, canvas.width, canvas.height);
+        g.drawImage(picture, 0, 0);
+        if (place === null) { line = null; return; }
+        g.fillStyle = doc.defaultView.getComputedStyle(canvas).getPropertyValue('--piece-line');
+        g.fillRect(Math.min(canvas.width - 2 * scale, place / view.length * canvas.width), 0, 2 * scale, canvas.height);
+    }
+    function frame(mine) {
+        if (line !== mine) return;
+        if (view && canvas.clientWidth) { if (picture) drawLine(); else redraw(); }
+        else if (playPlace((performance.now() - line.since) / 1000, line) === null) line = null;
+        if (line) doc.defaultView.requestAnimationFrame(() => frame(mine));
+    }
+    function stop() { if (line) { line = null; redraw(); } }
+    function play(what) { line = { ...what, since: performance.now() }; frame(line); }
     new ResizeObserver(redraw).observe(canvas);
-    return { canvas, redraw, show(next) { view = next; redraw(); } };
+    return { canvas, redraw, play, stop, show(next) { view = next; redraw(); } };
 }

@@ -1,7 +1,7 @@
 /* === Sampler: the pads of a sampler track inside a connected instrument. A press plays the pad and opens its settings;
    another sample from the instrument's own list goes on it at once. Everything is kept by the instrument, in its project. === */
 import { attachMidiKnob } from './midi-knob.js?v=27';
-import { createWave, peaksRange } from './wave-canvas.js?v=1';
+import { createWave, peaksRange } from './wave-canvas.js?v=2';
 import { createEnvelope, createLevels } from './universal-widgets.js?v=15';
 
 const RATE = 44100, BLOCK = 16, RETRY_MS = 1500, ANSWER_MS = 20000, SEND_MS = 90000, SOUND_MS = 180000;
@@ -31,6 +31,10 @@ export function movePoint(pad, key, value) {
     if (key === 'start') return { start: Math.max(0, Math.min(value - value % BLOCK, pad.end - BLOCK + 1)) };
     return { end: Math.min(last, Math.max(value - value % BLOCK + BLOCK - 1, pad.start + BLOCK - 1)) };
 }
+
+/** What a pad plays, for the line in its picture (wave-canvas.js): from where to where, how fast, and where a loop begins. */
+export const heardOf = ({ start, end, pitch = 0, fine = 0, loop, loopLength }) => ({ from: start, to: end + 1, speed: 2 ** ((pitch + fine / 100) / 12),
+    loopFrom: loop ? Math.max(start, end - loopLength) : null });
 
 /** `send(message)` sends to the router, `play(target, channel, note, on)` plays a pad, `samplesOf(target)` resolves with the
  *  list of samples of an instrument. Returns { panel, show(name), devices(names), handle(message), connected(on), playing(on) }:
@@ -97,13 +101,25 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
     }
 
     // ---- The pads: a press is heard at once, for as long as it is held ----
+    let lineOf = null;   // the sample whose picture has the line of what is heard
+    function sound(p, on, to = { target, channel }) {
+        play(to.target, to.channel, p.note, on);
+        if (to.target !== target || p.pad !== chosen) return;
+        const now = pad();
+        if (on && now.muted) wave.stop();
+        else if (on) { lineOf = waveKey(now); wave.play(heardOf(now)); }
+        else if (!now.oneShot || now.loop) wave.stop();
+    }
+    const tap = p => { const to = { target, channel }; sound(p, true, to); setTimeout(() => sound(p, false, to), 400); };
     const down = new Map();   // pointer or key -> the pad it holds
-    const release = id => { const held = down.get(id); if (held) { down.delete(id); play(held.target, held.channel, held.note, false); } };
+    const release = id => { const held = down.get(id); if (held) { down.delete(id); sound(held, false, held); } };
     function press(id, number) {
         const hit = pads.find(p => p.pad === number);
         if (!hit || !online || down.has(id)) return;
-        if (!hit.empty) { down.set(id, { target, channel, note: hit.note }); play(target, channel, hit.note, true); }
-        if (chosen !== number) { chosen = number; render(); next(); }
+        const other = chosen !== number;
+        chosen = number;
+        if (!hit.empty) { down.set(id, { target, channel, note: hit.note, pad: number }); sound(hit, true); }
+        if (other) { render(); next(); }
     }
     for (const type of ['pointerup', 'pointercancel']) doc.defaultView.addEventListener(type, event => release(event.pointerId));
     doc.defaultView.addEventListener('blur', () => [...down.keys()].forEach(release));
@@ -169,7 +185,7 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
     const wave = createWave({ doc,
         onMove(end, at) { set(movePoint(pad(), end === 'from' ? 'start' : 'end', Math.round(at) - (end === 'to' ? 1 : 0))); drawWave(); },
         onMoved: () => render(),
-        onPress() { const p = pad(); if (p && !p.empty && online) { play(target, channel, p.note, true); setTimeout(() => play(target, channel, p.note, false), 400); } } });
+        onPress() { const p = pad(); if (p && !p.empty && online) tap(p); } });
     function point(key, label) {
         const input = make('input', { type: 'number', min: 0, step: 0.001, title: `${label} of what the pad plays, in seconds. The sample itself stays whole` });
         input.addEventListener('change', () => { if (input.value !== '') set(movePoint(pad(), key, Math.round(Number(input.value) * RATE) - (key === 'end' ? 1 : 0))); render(); });
@@ -186,6 +202,7 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
     const waveKey = p => (p.sample ? `${p.sample}` : `own ${p.pad} ${p.name}`);
     function drawWave() {
         const p = pad();
+        if (p.empty || waveKey(p) !== lineOf) wave.stop();
         if (p.empty) return wave.show(null);
         wave.show({ length: p.length, from: p.start, to: p.end + 1, range: waves.get(waveKey(p))?.range, slices: [{ from: 0, to: p.length }] });
         start.input.value = (p.start / RATE).toFixed(3);
@@ -300,7 +317,7 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
                 else if (mine && msg.op === 'sampler_send') tell('Save the project on the instrument to keep it');
                 else if (mine && msg.op !== 'sampler_set') tell('');
                 const heard = mine && hear && !running ? pads.find(p => p.pad === hear) : null;
-                if (heard) { play(target, channel, heard.note, true); setTimeout(() => play(target, channel, heard.note, false), 400); }
+                if (heard) tap(heard);
             } else if (mine) {
                 tell(msg.error, true);
                 if (/still busy/.test(msg.error)) { clearTimeout(retry); retry = setTimeout(read, RETRY_MS); }
@@ -330,7 +347,7 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
             request('sound_send', { name, slice, ...wanted });
             tell('Sending…');
         },
-        connected(on) { online = on; busy = null; waiting.clear(); down.clear(); clearTimeout(timer); if (on) read(); render(); },
+        connected(on) { online = on; busy = null; if (!on) wave.stop(); waiting.clear(); down.clear(); clearTimeout(timer); if (on) read(); render(); },
         playing(on) {
             if (running && !on) { for (const [key, known] of waves) if (!known) waves.delete(key); running = on; next(); }   // own samples are not read while the DAW plays
             running = on;

@@ -19,8 +19,8 @@ import { soundName, moveEnd, slicesWithin } from '../frontend/js/own-samples.js'
 import { SOUND_TYPES, soundContent } from '../device-sound.js';
 import { driverFor } from '../sequencer-drivers.js';
 import { COLUMNS, peaksOf } from '../sample-peaks.js';
-import { pcmRange, peaksRange } from '../frontend/js/wave-canvas.js';
-import { movePoint, mutesAfterSolo, samplesByGroup, solo } from '../frontend/js/sampler.js';
+import { pcmRange, peaksRange, playPlace } from '../frontend/js/wave-canvas.js';
+import { heardOf, movePoint, mutesAfterSolo, samplesByGroup, solo } from '../frontend/js/sampler.js';
 import { VirtualSeqtrak } from '../testing/virtual-seqtrak.js';
 
 const PORT = 'SEQTRAK:SEQTRAK MIDI 1 40:0';
@@ -393,4 +393,13 @@ test('the file of an instrument may list its samples; the page groups them and k
     assert.deepEqual(movePoint(pad, 'start', 5000), { start: 1584 });
     assert.deepEqual(movePoint(pad, 'end', 0), { end: 175 });
     assert.deepEqual(movePoint(pad, 'end', 9999), { end: 3199 });
+});
+
+test('the line over the picture of a sample goes where the sound is', () => {
+    const pad = { start: 44100, end: 132299, pitch: 0, fine: 0, loop: false, loopLength: 176399 }, place = (seconds, p) => { const at = playPlace(seconds, heardOf({ ...pad, ...p })); return at === null ? null : Math.round(at); };
+    assert.deepEqual([place(0), place(1), place(1.999), place(2)], [44100, 88200, 132256, null], 'from its start to its end');
+    assert.equal(place(0.5, { pitch: 12 }), 88200, 'an octave higher it runs twice as fast');
+    assert.equal(place(1, { pitch: -12 }), 66150);
+    assert.equal(place(2.5, { loop: true }), 66150, 'a loop begins again, never before the start');
+    assert.equal(place(2.25, { loop: true, loopLength: 22049 }), 121275, 'or where its loop begins');
 });
