@@ -1,7 +1,7 @@
 /* === Sampler: the pads of a sampler track inside a connected instrument. A press plays the pad and opens its settings;
    another sample from the instrument's own list goes on it at once. Everything is kept by the instrument, in its project. === */
 import { attachMidiKnob } from './midi-knob.js?v=27';
-import { createEnvelope, createLevels } from './universal-widgets.js?v=13';
+import { createEnvelope, createLevels } from './universal-widgets.js?v=14';
 
 const RATE = 44100, BLOCK = 16, RETRY_MS = 1500, ANSWER_MS = 20000, SEND_MS = 90000, SOUND_MS = 180000;
 const both = value => (value > 0 ? `+${value}` : String(value));
@@ -114,7 +114,7 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
     const whole = button('Whole sample', 'Play the sample from its beginning to its end', () => { set({ start: 0, end: pad().length - 1 }); render(); });
     const title = make('h3');
     // Attack and release as the graph the synths have; it reads and moves the chosen pad.
-    const envelope = createEnvelope({ title: 'Envelope', attack: { name: 'attack' }, release: { name: 'release' } },
+    const envelope = createEnvelope({ title: 'Envelope', attack: { name: 'attack' }, release: { name: 'release' }, held: false },
         { get: ({ name }) => pad()?.[name], set: ({ name }, value) => set({ [name]: value }) });
     const eq = createLevels({ controls: EQ }, { get: ({ name }) => pad()?.[name] / EQ_STEP, set: ({ name }, value) => set({ [name]: value * EQ_STEP }) });
     // The sample as a bar; its two round handles cut it at the beginning and at the end.

@@ -208,6 +208,21 @@ test('the Blofeld arpeggiator steps become a step editor that packs each field i
     assert.deepEqual(io.sent.at(-1), ['Arp Step 3', 8 | 3]);
 });
 
+test('without a held stage the release begins at the point of the attack and moves with it', () => {
+    const t = name => ({ name, min: 0, max: 127 }), io = fakeIo({ A: 0, R: 0 });
+    const env = createEnvelope({ title: 'Envelope', attack: t('A'), release: t('R'), held: false }, io);
+    const plot = all(env, el => el.attributes.class === 'uw-plot')[0];
+    const x = stage => Number(all(env, el => el.dataset?.stage === stage)[0].attributes.cx);
+    assert.equal(x('release'), x('attack'));
+    const box = plot.getBoundingClientRect(), press = (px, py) => { const at = { button: 0, pointerId: 1, clientX: box.left + px / 240 * box.width, clientY: box.top + py / 110 * box.height, preventDefault() {} }; plot.listeners.pointerdown(at); plot.listeners.pointerup(at); };
+    press(20, 98);   // both stand at the left edge: the lower one is the release
+    assert.equal(io.sent.at(-1)[0], 'R');
+    const length = x('release') - x('attack');
+    press(40, 12);
+    assert.equal(io.sent.at(-1)[0], 'A');
+    assert.ok(x('attack') > 30 && Math.abs(x('release') - x('attack') - length) < 0.01, 'the release keeps its length');
+});
+
 test('filter resonance follows the pointer past the edge of the graph, so the maximum is reachable', () => {
     const cutoff = { name: 'Cutoff', min: 0, max: 127 }, res = { name: 'Resonance', min: 0, max: 127 };
     const io = fakeIo({ Cutoff: 64, Resonance: 64 });

@@ -289,7 +289,8 @@ export function planUniversal(controls) {
 
 // ---- envelope -----------------------------------------------------------------------------------------------
 
-/** Envelope graph: drag the corner points (time across, level up); ADS1DS2R, one-shot and loop modes are drawn. */
+/** Envelope graph: drag the corner points (time across, level up); ADS1DS2R, one-shot and loop modes are drawn.
+ *  `held: false` in the plan: nothing is held between the stages, the release begins at the point of the attack. */
 export function createEnvelope(plan, io) {
     const defs = ['attack', 'attackLevel', 'hold', 'decay', 'sustain', 'decay2', 'sustain2', 'release', 'mode'].map(k => plan[k]);
     const { wrap, readout } = frame('env', plan.title, defs, () => load());
@@ -317,7 +318,7 @@ export function createEnvelope(plan, io) {
     };
     // Each time stage owns a slot so the shape never folds over itself.
     const layout = () => {
-        const order = ['attack', 'hold', 'decay', ...(mode.extended ? ['decay2'] : []), 'gate', 'release'].filter(k => k === 'gate' || plan[k]);
+        const order = ['attack', 'hold', 'decay', ...(mode.extended ? ['decay2'] : []), 'gate', 'release'].filter(k => (k === 'gate' ? plan.held !== false : plan[k]));
         const slot = (W - left - 8) / order.length;
         const level = k => plan[k] ? top + (1 - fracOf(plan[k], state[k])) * (bottom - top) : null;
         let x = left;
@@ -341,9 +342,9 @@ export function createEnvelope(plan, io) {
         const { pts, at } = layout();
         line.setAttribute('points', pts.map(p => p.map(n => n.toFixed(1)).join(',')).join(' '));
         fill.setAttribute('points', [...pts, [pts.at(-1)[0], bottom]].map(p => p.join(',')).join(' '));
-        keyLine.setAttribute('x1', at.gate.x); keyLine.setAttribute('x2', at.gate.x);
-        keyLine.style.display = mode.oneShot ? 'none' : '';
-        if (mode.loop) {
+        if (at.gate) { keyLine.setAttribute('x1', at.gate.x); keyLine.setAttribute('x2', at.gate.x); }
+        keyLine.style.display = mode.oneShot || !at.gate ? 'none' : '';
+        if (mode.loop && at.gate) {
             const from = mode.loop === 'all' ? left : (at.decay?.x ?? left);
             const to = at.gate.x;
             loopArc.setAttribute('d', `M${to},${top - 2} C${to},${top - 9} ${from},${top - 9} ${from},${top - 2}`);
@@ -377,10 +378,11 @@ export function createEnvelope(plan, io) {
         io.set(plan[k], value);
     };
     onDrag(graph, wrap, {
-        start: fx => {
+        start: (fx, fy) => {
             const { at } = layout();
-            const ux = fx * W;
-            const near = Object.keys(handles).filter(k => at[k]).sort((a, b) => Math.abs(at[a].x - ux) - Math.abs(at[b].x - ux))[0];
+            // Time decides; without a held stage two points can stand over each other, so there their height counts too.
+            const far = k => Math.hypot(at[k].x - fx * W, plan.held === false ? at[k].y - (1 - fy) * H : 0);
+            const near = Object.keys(handles).filter(k => at[k]).sort((a, b) => far(a) - far(b))[0];
             if (near) chosen = near;
         },
         move: (fx, fy) => {
