@@ -1,7 +1,7 @@
 /* === MIDI Router — auto-connect all to all === */
 
 import { DeviceManager } from './device-manager.js?v=139';
-import { DAWUI } from './daw-ui.js?v=102';
+import { DAWUI } from './daw-ui.js?v=103';
 import { ConfigEditor } from './config-editor.js';
 import { PianoRoll } from './piano-roll.js?v=61';
 import { AudioListener, sliderToGain } from './audio-listener.js?v=15';
@@ -10,7 +10,7 @@ import { MidiKeyboard } from './midi-keyboard.js?v=58';
 import { SectionOrder } from './section-order.js?v=7';
 import { setupBluetooth } from './bluetooth.js?v=4';
 import { setupScenes } from './scenes.js?v=4';
-import { setupSampler } from './sampler.js?v=12';
+import { setupSampler } from './sampler.js?v=13';
 import { setupOwnSamples } from './own-samples.js?v=8';
 import { deviceOfPort } from './synth-catalog.js?v=37';
 import { setupMcp } from './mcp.js?v=5';
@@ -397,6 +397,7 @@ function handleMessage(msg) {
     if (msg.type === 'daw_state') pianoRoll.update(msg.payload);
     if (msg.type === 'daw_state') scenes.update(msg.payload);
     if (msg.type === 'device-sampler') return sampler.handle(msg);
+    if (msg.type === 'session-pads') { const news = sampler.sessionPads(msg); if (news) dawUI.sessionNews(news.text, news.bad); return; }
     if (msg.type === 'samples') return ownSamples.update(msg.samples);
     if (msg.type === 'sample-recorded') return ownSamples.recorded(msg);
     if (msg.type === 'daw_state') { sampler.playing(!!msg.payload?.playing); dawTempo = msg.payload?.tempo ?? dawTempo; }
@@ -496,6 +497,7 @@ function handleMessage(msg) {
         case 'daw_session_list':
         case 'daw_session_error':
         case 'device-sequencer-result':
+            if (msg.op === 'replace_project' && msg.ok) sampler.refresh();
             dawUI.handleMessage(msg);
             break;
 

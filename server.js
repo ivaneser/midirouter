@@ -121,7 +121,7 @@ class MIDIRouterWorker {
             };
             const onResult = msg => { if (msg.id === id) done(msg); };
             // A whole project is every pattern of every track: it takes much longer than a few patterns.
-            const timer = setTimeout(() => done({ ok: false, error: 'the instrument did not finish in time' }), ['replace_project', 'import_project'].includes(op) ? 600000 : 180000);
+            const timer = setTimeout(() => done({ ok: false, error: 'the instrument did not finish in time' }), ['replace_project', 'import_project', 'sampler_keep', 'sampler_restore'].includes(op) ? 600000 : 180000);
             this.events.on('device-sequencer', onResult);
             this.worker?.postMessage({ type: 'device_sequencer', id, target, op, args });
         });
@@ -217,6 +217,10 @@ class MIDIRouterWorker {
                 this._broadcast({ type: 'daw_visual_event', event: msg.event });
                 break;
 
+            case 'session_pads':
+                this.sessionPads = { type: 'session-pads', session: msg.session, kept: msg.kept };
+                this._broadcast({ ...msg, type: 'session-pads' });
+                break;
             case 'daw_session_result':
                 this.events.emit('session-result', msg);
                 break;
@@ -924,6 +928,7 @@ function startServer() {
         for (const message of deviceLists()) ws.send(JSON.stringify(message));
         for (const port of portNames()) if (switchableParts(port).length) ws.send(JSON.stringify(partTypeMessage(port)));
         for (const port of portNames()) if (trackStates.has(port)) ws.send(JSON.stringify(soundValuesMessage(port)));
+        if (router.sessionPads) ws.send(JSON.stringify(router.sessionPads));
         for (const port of portNames()) if (trackStates.get(port)?.chokes) ws.send(JSON.stringify(chokesMessage(port)));
         for (const port of portNames()) if (ownSounds.has(port)) ws.send(JSON.stringify(ownSoundsMessage(port)));
         ws.send(JSON.stringify({ type: 'audio-quality', quality: audioSettings.quality }));
@@ -1125,7 +1130,7 @@ function startServer() {
                             const { name, slice, type, category, title, note } = args;
                             sampleToSound(target, { name, slice, type, category, title, note })
                                 .then(result => answer({ ok: true, ...result }), error => { if (!(error instanceof SampleError)) console.error('[SAMPLER]', error); answer({ ok: false, error: error.message }); });
-                        } else if (['sampler_read', 'sampler_wave', 'sampler_set', 'sampler_mute', 'sampler_load', 'sampler_undo'].includes(op)) {
+                        } else if (['sampler_read', 'sampler_wave', 'sampler_set', 'sampler_mute', 'sampler_load', 'sampler_undo', 'sampler_keep', 'sampler_restore'].includes(op)) {
                             router.sequencer(target, op, args).then(result => {
                                 answer(result);
                                 if (op !== 'sampler_read' && op !== 'sampler_wave') tellPads(target, op, result, ws);

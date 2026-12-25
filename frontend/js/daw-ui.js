@@ -445,13 +445,15 @@ export class DAWUI {
         }
     }
 
-    _flashSessionStatus(text, isError = false) {
+    sessionNews(text, isError) { this._flashSessionStatus(text, isError, 10000); }
+
+    _flashSessionStatus(text, isError = false, ms = 4000) {
         const el = document.getElementById('session-status');
         if (!el) return;
         el.textContent = text;
         el.classList.toggle('error', isError);
         clearTimeout(this._sessionStatusTimer);
-        this._sessionStatusTimer = setTimeout(() => { el.textContent = ''; }, 4000);
+        this._sessionStatusTimer = setTimeout(() => { el.textContent = ''; }, ms);
     }
 
     _syncControls() {
@@ -1108,7 +1110,7 @@ export class DAWUI {
         if (!mine.length) { this._flashSessionStatus(`The session has no clips on the channels of the ${name}`, true); return; }
         if (!confirm(`Write the whole session to the ${name}?
 
-The project chosen on the ${name} is made anew: every pattern of its ${parts.length} tracks is deleted, the clips on channel ${mine.map(({ track }) => track.channel).join(', ')} become patterns 1, 2, … of these tracks and the tempo becomes ${Math.round(this.dawState.tempo)}. ${this.dawState.scenes?.length ? `The ${this.dawState.scenes.length === 1 ? 'scene' : `${this.dawState.scenes.length} scenes`} of the session replace its scenes. ` : ''}A copy of what was there is kept. Its sequencer must be stopped. This can take a minute or more.`)) return;
+The project chosen on the ${name} is made anew: every pattern of its ${parts.length} tracks is deleted, the clips on channel ${mine.map(({ track }) => track.channel).join(', ')} become patterns 1, 2, … of these tracks and the tempo becomes ${Math.round(this.dawState.tempo)}. ${this.dawState.scenes?.length ? `The ${this.dawState.scenes.length === 1 ? 'scene' : `${this.dawState.scenes.length} scenes`} of the session replace its scenes. ` : ''}Its pads get the samples that were saved with the session. A copy of the old patterns is kept. Its sequencer must be stopped. This can take a minute or more.`)) return;
         this._projectStart(device, 'replace_project', { tracks: mine.map(({ index }) => index) }, 'Writing…');
     }
 
@@ -1136,7 +1138,7 @@ Every pattern with notes of its ${parts.length} tracks becomes the clip with the
             const filled = msg.written.filter(w => w.notes > 0);
             const tracks = [...new Set(filled.map(w => w.track))];
             const dropped = msg.written.reduce((sum, w) => sum + (w.dropped || 0), 0);
-            this._flashSessionStatus(`Session written and checked: ${filled.length} pattern${filled.length === 1 ? "" : "s"} on track ${tracks.join(', ') || '–'}, everything else emptied${this._sceneText(msg)}${dropped ? `; ${dropped} notes left out (one note per step on drum tracks)` : ''}${msg.followsMidiClock ? '' : '. The instrument does not follow MIDI clock: set its MIDI Sync to Auto'}`);
+            this._flashSessionStatus(`Session written and checked: ${filled.length} pattern${filled.length === 1 ? "" : "s"} on track ${tracks.join(', ') || '–'}, everything else emptied${this._sceneText(msg)}${msg.samplesError ? `. The samples of the pads are not all there: ${msg.samplesError}` : msg.samples ? `, ${msg.samples} pads with their samples` : ''}${dropped ? `; ${dropped} notes left out (one note per step on drum tracks)` : ''}${msg.followsMidiClock ? '' : '. The instrument does not follow MIDI clock: set its MIDI Sync to Auto'}`);
         } else if (msg.ok && msg.op === 'send_tracks') {
             const { track, pattern } = msg.written.at(-1);
             const dropped = msg.written.reduce((sum, w) => sum + (w.dropped || 0), 0);

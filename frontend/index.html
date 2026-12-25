@@ -189,6 +189,8 @@
                 <div id="sampler-panel" class="sampler-panel" hidden>
                     <div id="sampler-toolbar" class="scenes-toolbar sampler-choice">
                         <button type="button" id="sampler-refresh" class="device-config-button" title="Read the pads from the instrument again, after changes on its own panel">Read again</button>
+                        <button type="button" id="sampler-restore" class="device-config-button" hidden>Session samples → pads</button>
+                        <button type="button" id="sampler-keep" class="device-config-button" hidden>Pads → session</button>
                         <span id="sampler-status" class="sampler-status" role="status"></span>
                     </div>
                     <div id="own-samples" class="sampler-editor" hidden></div>
@@ -397,14 +399,15 @@
                     <li><strong>The list and ‹ ›</strong> — put a factory sample on the pad. <strong>Undo</strong> brings back the sample before it, with its settings. The two round handles on the bar <strong>cut the sample</strong> at its beginning and end; <strong>Whole sample</strong> takes that back. The two points of the <strong>Envelope</strong> are attack and release. <strong>One shot</strong>: a note plays the sample to its end; without it only while the note is held.</li>
                     <li><strong>Own samples</strong> — <strong>Upload</strong> brings an audio file (up to 3 minutes, kept as mono); <strong>Record</strong> takes what the router hears, from the first sound until 1.5 seconds of silence or <strong>Stop</strong>. They stay on the router.</li>
                     <li><strong>Cutting</strong> — by <em>Hits</em>, <em>Equal parts</em> or <em>Beats</em> at a tempo. Press a piece in the picture to hear it here, then send it to the chosen pad, or the pieces to the pads from the chosen one on. A pad holds up to 16 seconds.</li>
-                    <li>Stop the DAW and the instrument before sending own samples. <strong>Save the project on the instrument</strong> afterwards: without it the pads are lost when it is switched off.</li>
+                    <li>Stop the DAW and the instrument before sending own samples. The instrument has its pads in the project chosen on it, and saves that by itself when it is switched off or another project is chosen; deleting the project deletes them too.</li>
+                    <li><strong>Saving the DAW session keeps the samples of the pads with it</strong>, own ones too. When the pads have other samples than the open session, writing the whole session to the instrument puts them back, and two buttons appear: <strong>Session samples → pads</strong> puts them back, <strong>Pads → session</strong> keeps those that are there now.</li>
                 </ul>
 
                 <h4>🎬 Scenes</h4>
                 <ul>
                     <li>A scene is a fixed combination of clips, one for each track (– is silent), saved with the session. <strong>Scene from current clips</strong> takes the clips that play or are queued now. <strong>Press the number of a scene</strong> to start all its clips together.</li>
                     <li><strong>Song</strong> in this section plays the scenes one after another by themselves, each as long as its longest clip; the clips of the next scene show as Queued. The songs of the tracks are off meanwhile and come back, from their beginning, when it is switched off.</li>
-                    <li>Scenes go along with the export and import of the whole session; after an export save the project on the instrument. To hear them as a song on the SEQTRAK: hold ALL and press PROJECT↑ (Song mode), then Play. In Song mode it follows its own scenes, except on tracks with Song on in the DAW; outside it follows the DAW.</li>
+                    <li>Scenes go along with the export and import of the whole session; the instrument saves its project by itself. To hear them as a song on the SEQTRAK: hold ALL and press PROJECT↑ (Song mode), then Play. In Song mode it follows its own scenes, except on tracks with Song on in the DAW; outside it follows the DAW.</li>
                 </ul>
 
                 <h4>💾 Sessions</h4>
@@ -455,6 +458,6 @@
         <span data-stat="disk" title="Disk used"></span>
     </footer>
 
-    <script type="module" src="/js/app.js?v=190"></script>
+    <script type="module" src="/js/app.js?v=191"></script>
 </body>
 </html>

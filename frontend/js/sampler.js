@@ -32,6 +32,10 @@ export function movePoint(pad, key, value) {
     return { end: Math.min(last, Math.max(value - value % BLOCK + BLOCK - 1, pad.start + BLOCK - 1)) };
 }
 
+/** The pads of a session file (kept-pads.js) that have another sample now. */
+export const otherSamples = (kept, pads) => kept.filter(k => !k.empty && !pads.some(p => p.pad === k.pad && !p.empty && (k.sample ? k.sample === p.sample : !p.sample && k.name === p.name && k.length === p.length)));
+const keptText = ({ missing }) => (missing.length ? `The session does not have the audio of pad ${missing.join(', ')} yet: stop the DAW and the instrument, and save it again` : 'The samples on the pads are kept with the session');
+
 /** What a pad plays, for the line in its picture (wave-canvas.js): from where to where, how fast, and where a loop begins. */
 export const heardOf = ({ start, end, pitch = 0, fine = 0, loop, loopLength }) => ({ from: start, to: end + 1, speed: 2 ** ((pitch + fine / 100) / 12),
     loopFrom: loop ? Math.max(start, end - loopLength) : null });
@@ -41,7 +45,7 @@ export const heardOf = ({ start, end, pitch = 0, fine = 0, loop, loopLength }) =
  *  the panel is put into the card of the sampler track by the list of devices (device-manager.js), which tells whose it is. */
 export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc = document }) {
     const el = id => doc.getElementById(id);
-    const panel = el('sampler-panel'), padBox = el('sampler-pads'), editor = el('sampler-editor'), status = el('sampler-status'), refresh = el('sampler-refresh');
+    const panel = el('sampler-panel'), padBox = el('sampler-pads'), editor = el('sampler-editor'), status = el('sampler-status'), refresh = el('sampler-refresh'), restore = el('sampler-restore'), keep = el('sampler-keep');
     const make = (tag, props = {}, ...children) => { const node = Object.assign(doc.createElement(tag), props); node.append(...children); return node; };
     let online = false, running = false, shown = false, target = null, channel = 11, pads = [], samples = [], chosen = 1, sounds = null;
     // One request at a time; values moved meanwhile wait together and go in the next one.
@@ -53,7 +57,7 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
     function request(op, args) {
         busy = { op, args, locks: !['sampler_set', 'sampler_mute'].includes(op) };
         clearTimeout(timer);
-        timer = setTimeout(() => { busy = null; tell('No answer from the router', true); render(); }, { sampler_send: SEND_MS, sampler_wave: SEND_MS, sound_send: SOUND_MS }[op] ?? ANSWER_MS);
+        timer = setTimeout(() => { busy = null; tell('No answer from the router', true); render(); }, { sampler_send: SEND_MS, sampler_wave: SEND_MS, sampler_keep: SOUND_MS, sampler_restore: SOUND_MS * 2, sound_send: SOUND_MS }[op] ?? ANSWER_MS);
         send({ type: 'device-sampler', target, op, args });
         if (busy.locks) render();
     }
@@ -197,6 +201,12 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
         make('div', { className: 'sampler-points' }, start.label, whole, end.label),
         make('div', { className: 'sampler-sound' }, envelope, make('div', { className: 'sampler-knobs' }, ...KNOBS.map(knob)), eq));
     refresh.addEventListener('click', read);
+    // The samples kept with the DAW session: shown when the pads have others, to choose which of the two stay.
+    let session = null, keptPads = [];   // the name of the open session; [{ device, pads }] in it
+    const keptHere = () => (target && keptPads.find(k => k.device === target.split(':')[0])?.pads) || [];
+    const others = () => (pads.length ? otherSamples(keptHere(), pads) : []);
+    restore.addEventListener('click', () => { if (busy) return; if (running) return tell('Stop the DAW first', true); request('sampler_restore', {}); tell('Putting the samples of the session on the pads…'); });
+    keep.addEventListener('click', () => { if (busy) return; request('sampler_keep', {}); tell('Keeping the pads with the session…'); });
 
     const waves = new Map();   // sample -> { length, range } or null: the instrument does not tell what it looks like
     const waveKey = p => (p.sample ? `${p.sample}` : `own ${p.pad} ${p.name}`);
@@ -235,7 +245,11 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
         onChange();
         const p = pad();
         editor.hidden = !p;
-        refresh.disabled = Boolean(busy) || !online;
+        refresh.disabled = restore.disabled = keep.disabled = Boolean(busy) || !online;
+        const differ = others();
+        restore.hidden = keep.hidden = !differ.length;
+        restore.title = `Put back what "${session}" was saved with: ${differ.map(k => `pad ${k.pad} ${k.name}`).join(', ')}`;
+        keep.title = `Keep what is on the pads now with "${session}" instead of ${differ.map(k => k.name).join(', ')}`;
         if (!p) return;
         title.textContent = `Pad ${p.pad} · ${p.empty ? 'empty' : p.name}`;
         const own = p.sample ? [] : [make('option', { value: '', textContent: p.empty ? 'Choose a sample' : `${p.name} (own)` })];
@@ -314,7 +328,9 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
                 if (msg.soundTypes) sounds = { types: msg.soundTypes, nameLength: msg.soundNameLength };
                 put(msg.pads ?? []);
                 if (mine && msg.op === 'sound_send') tell(`"${msg.name}" is in the instrument: ${msg.soundType}, ${msg.category}`);
-                else if (mine && msg.op === 'sampler_send') tell('Save the project on the instrument to keep it');
+                else if (mine && msg.op === 'sampler_send') tell('Save the session to keep the samples with it');
+                else if (mine && msg.op === 'sampler_restore') tell(msg.failed.length ? `The router does not have the audio of ${msg.failed.map(f => `pad ${f.pad} (${f.name})`).join(', ')}` : 'The samples of the session are on the pads', msg.failed.length > 0);
+                else if (mine && msg.op === 'sampler_keep') tell(keptText(msg), msg.missing.length > 0);
                 else if (mine && msg.op !== 'sampler_set') tell('');
                 const heard = mine && hear && !running ? pads.find(p => p.pad === hear) : null;
                 if (heard) tap(heard);
@@ -326,6 +342,19 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
             if (mine) hear = null;
             render();
             next();
+        },
+        /** The pads may have changed: they are read again when they are seen. */
+        refresh() { if (open()) read(); },
+        /** What the open session has kept of the pads; { text, bad } when there is something to say about it. */
+        sessionPads(msg) {
+            session = msg.session; keptPads = msg.kept;
+            if (shown) render();
+            const name = msg.target?.split(':')[0];
+            if (msg.event === 'loaded' && msg.different) return { text: `The pads of the ${name} have other samples than this session: put them back in its Sampler track`, bad: true };
+            if (msg.event === 'left') return { text: `Saved. The pads of the ${name} have quite other samples now, so the session keeps those it had: choose in its Sampler track`, bad: true };
+            if (msg.event === 'failed') return { text: `Saved, but without what is on the pads of the ${name} now: ${msg.error}`, bad: true };
+            if (msg.event === 'kept' && msg.missing.length) return { text: keptText(msg), bad: true };
+            return null;
         },
         // For the own samples (own-samples.js): the instrument, the chosen pad, how many pads there are from it on, and pieces for them.
         target: () => target,

@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { clipSignature, filledClips } from './daw.js';
+import { entryOf, sameSample, valuesFor } from './kept-pads.js';
 import { peaksOf } from './sample-peaks.js';
 import { SequencerError, driverFor } from './sequencer-drivers.js';
 
@@ -15,13 +16,14 @@ const folderName = target => deviceName(target).replace(/[^\w-]+/g, '_') || 'dev
 const fromOne = byTrack => Object.fromEntries(Object.entries(byTrack).map(([track, value]) => [Number(track) + 1, value]));
 
 export class DeviceSequencers {
-    constructor({ daw, folder, protocolOf, send, link, samplesOf = () => [], wavesOf = () => null, onPartType = () => {}, onSound = () => {}, onControl = () => {}, onPreset = () => {}, onScene = () => {}, onSongModeLeft = () => {} }) {
-        Object.assign(this, { daw, folder, protocolOf, send, linkOptions: link, samplesOf, wavesOf, onPartType, onSound, onControl, onPreset, onScene, onSongModeLeft });
+    constructor({ daw, folder, protocolOf, send, link, samplesOf = () => [], wavesOf = () => null, padAudio = null, onPartType = () => {}, onSound = () => {}, onControl = () => {}, onPreset = () => {}, onScene = () => {}, onSongModeLeft = () => {} }) {
+        Object.assign(this, { daw, folder, protocolOf, send, linkOptions: link, samplesOf, wavesOf, padAudio, onPartType, onSound, onControl, onPreset, onScene, onSongModeLeft });
         this.links = new Map();
         this.busy = new Set();
         this.reading = new Map();   // instrument -> its settings being read: any other request waits for that
         this.padsBefore = new Map();   // instrument and pad -> the sample and settings it had before another sample was put there
         this.waves = new Map();   // instrument, number and name of an own sample -> its outline
+        this.padsChanged = new Set();   // instrument and pad: another sample was put there through the router since the session was loaded or kept
         this.songMode = new Set();   // instruments that play their own song: they choose the patterns, except on tracks that play a song of the DAW
     }
 
@@ -67,6 +69,7 @@ export class DeviceSequencers {
             sampler_read: () => this._readSampler(target, needs('sampler'), link, args), sampler_set: () => this._setPad(target, needs('sampler'), link, args),
             sampler_load: () => this._loadSample(target, needs('sampler'), link, args), sampler_undo: () => this._undoSample(target, needs('sampler'), link, args), sampler_send: () => this._sendSample(target, needs('sampler'), link, args),
             sampler_mute: async () => ({ pads: this._padsOf(target, await needs('sampler').mute(link, args.pads.map(p => p - 1))) }),
+            sampler_keep: () => this._keepPads(target, needs('sampler'), link, args), sampler_restore: () => this._restorePads(target, needs('sampler'), link, args),
             sampler_wave: () => this._padWave(target, needs('sampler'), link, args),
             sound_delete: () => this._deleteSound(needs('sounds'), link, args),
             sound_send: () => this._sendSound(needs('sounds'), link, args), own_sounds: async () => ({ sounds: await needs('sounds').list(link) }),
@@ -155,6 +158,7 @@ export class DeviceSequencers {
         const [was] = await sampler.read(link, [pad - 1]), { freeSamples } = await sampler.status(link);
         const now = await put();
         const key = `${target}:${pad}`;
+        this.padsChanged.add(key);
         if (was.empty) this.padsBefore.delete(key); else this.padsBefore.set(key, { ...was, length: this._lengthOf(target, was), freeSamples });
         return { pads: this._padsOf(target, [now]), replaced: was.empty ? null : was.name };
     }
@@ -171,7 +175,9 @@ export class DeviceSequencers {
         const result = await this._replaceSample(target, sampler, link, pad, async () => {
             const sent = await sampler.send(link, pcm);
             this.waves.set(`${target}:${sent.wave}:${name}`, { length: pcm.length, peaks: peaksOf(pcm) });
-            return sampler.put(link, pad - 1, { ...sent, name }, values);
+            const now = await sampler.put(link, pad - 1, { ...sent, name }, values);
+            this._keepAudio(target, { ...sent, name: now.name }, pcm, true);
+            return now;
         });
         return { ...result, ...(await sampler.status(link)) };
     }
@@ -203,7 +209,67 @@ export class DeviceSequencers {
             now = await sampler.set(link, pad - 1, values, was.length);
         }
         this.padsBefore.delete(key);
+        this.padsChanged.add(key);
         return { pads: this._padsOf(target, [now]) };
+    }
+
+    // ---- The pads of a session (kept-pads.js) ----
+
+    // A full disk must not stop a sample on its way to a pad.
+    _keepAudio(target, wave, pcm, sent) {
+        try { return this.padAudio?.keep(deviceName(target), wave, pcm, sent) ?? null; }
+        catch (error) { console.error(`[SAMPLER] The audio of "${wave.name}" was not kept: ${error.message}`); return null; }
+    }
+
+    // The pads for a session file: { kept, missing: numbers of pads whose own audio the router does not have }. `was` is what the
+    // session has kept so far. When most of its samples are gone and nobody changed them through the router, the instrument has
+    // another project now (or lost this one): then they stay as they were (kept: null), unless `force`. `look`: only compare.
+    async _keepPads(target, sampler, link, { was, force = false, look = false }) {
+        const raw = await sampler.read(link), pads = this._padsOf(target, raw);
+        const samples = (was ?? []).filter(entry => !entry.empty), gone = samples.filter(entry => !pads.some(p => p.pad === entry.pad && sameSample(entry, p)));
+        if (look) return { pads, different: gone.length };
+        if (!force && gone.filter(entry => !this.padsChanged.has(`${target}:${entry.pad}`)).length * 2 > samples.length) return { pads, kept: null, different: gone.length };
+        const kept = [], missing = [];
+        for (const [i, pad] of pads.entries()) {
+            let audio = null;
+            if (!pad.empty && !pad.sample) {
+                const wave = { wave: raw[i].wave, name: pad.name, length: pad.length };
+                audio = this.padAudio?.find(deviceName(target), wave) ?? null;
+                // One that was recorded on the instrument, say. It plays nothing while it gives a sample.
+                if (!audio && !this.daw.playing) {
+                    const pcm = await sampler.wave(link, wave.wave).catch(() => null);
+                    if (pcm?.length) audio = this._keepAudio(target, wave, pcm);
+                }
+                audio ??= was?.find(entry => entry.pad === pad.pad && sameSample(entry, pad))?.audio ?? null;
+                if (!audio) missing.push(pad.pad);
+            }
+            kept.push(entryOf(pad, audio));
+        }
+        for (const { pad } of pads) this.padsChanged.delete(`${target}:${pad}`);
+        return { pads, kept, missing, different: 0 };
+    }
+
+    // Puts the pads of a session back: { pads, restored, failed: [{ pad, name }] (own ones without audio) }. What is there already is not sent again.
+    // `spare`: pads that got another sample through the router since the session was saved or loaded stay as they are.
+    async _restorePads(target, sampler, link, { pads: all, spare = false }) {
+        const wanted = spare ? all.filter(entry => !this.padsChanged.has(`${target}:${entry.pad}`)) : all;
+        const now = this._padsOf(target, await sampler.read(link)), failed = [];
+        const work = wanted.filter(entry => !entry.empty && now.some(p => p.pad === entry.pad)).map(entry => ({ entry, there: sameSample(entry, now.find(p => p.pad === entry.pad)) }));
+        if (this.daw.playing && work.some(({ entry, there }) => !there && !entry.sample)) throw new SequencerError('Stop the DAW first: the instrument plays nothing while it receives a sample');
+        let restored = 0;
+        for (const { entry, there } of work) {
+            let pad = now.find(p => p.pad === entry.pad);
+            if (!there && !entry.sample) {
+                const pcm = this.padAudio?.read(entry.audio);
+                if (!pcm) { failed.push({ pad: entry.pad, name: entry.name }); continue; }
+                [pad] = (await this._sendSample(target, sampler, link, { pad: entry.pad, name: entry.name, pcm })).pads;
+            } else if (!there) [pad] = (await this._loadSample(target, sampler, link, { pad: entry.pad, sample: entry.sample })).pads;
+            const values = valuesFor(entry, pad);
+            if (Object.keys(values).length) await this._setPad(target, sampler, link, { pad: entry.pad, values });
+            restored++;
+        }
+        for (const { pad } of wanted) this.padsChanged.delete(`${target}:${pad}`);
+        return { pads: this._padsOf(target, await sampler.read(link)), restored, failed, ...(await sampler.status(link)) };
     }
 
     async _read(driver, link, { track, patterns }) {

@@ -1,7 +1,7 @@
 import { DEVICES } from '../testing/devices.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -20,7 +20,9 @@ import { SOUND_TYPES, soundContent } from '../device-sound.js';
 import { driverFor } from '../sequencer-drivers.js';
 import { COLUMNS, peaksOf } from '../sample-peaks.js';
 import { pcmRange, peaksRange, playPlace } from '../frontend/js/wave-canvas.js';
-import { heardOf, movePoint, mutesAfterSolo, samplesByGroup, solo } from '../frontend/js/sampler.js';
+import { heardOf, otherSamples, movePoint, mutesAfterSolo, samplesByGroup, solo } from '../frontend/js/sampler.js';
+import { PadAudio, keptIn } from '../kept-pads.js';
+import { MIDIRouterWorker } from '../worker-midi.js';
 import { VirtualSeqtrak } from '../testing/virtual-seqtrak.js';
 
 const PORT = 'SEQTRAK:SEQTRAK MIDI 1 40:0';
@@ -36,10 +38,11 @@ const hitsAt = (times, seconds, loud = () => 20000) => {
 
 function setup(t) {
     const folder = folderFor(t), synth = new VirtualSeqtrak(), daw = new DAWEngine();
-    const make = () => new DeviceSequencers({ daw, folder, wavesOf: () => [[16000, 'gH8=']], protocolOf: () => 'patterns-7f1c0c', samplesOf: () => samples, send: (_, bytes) => synth.receive(Array.from(bytes)), link: { replyMs: 5, gapMs: 0, settleMs: 0 } });
+    const padAudio = new PadAudio(join(folder, 'pads'));
+    const make = () => new DeviceSequencers({ daw, folder, padAudio, wavesOf: () => [[16000, 'gH8=']], protocolOf: () => 'patterns-7f1c0c', samplesOf: () => samples, send: (_, bytes) => synth.receive(Array.from(bytes)), link: { replyMs: 5, gapMs: 0, settleMs: 0 } });
     const sequencers = make();
     synth.reply = bytes => setImmediate(() => sequencers.receive(PORT, bytes));
-    return { synth, daw, folder, sequencers, run: (op, args = {}) => sequencers.run(PORT, op, args) };
+    return { synth, daw, folder, padAudio, sequencers, run: (op, args = {}) => sequencers.run(PORT, op, args) };
 }
 
 test('the pads are read, also when a dump is lost, and get the samples and values they are given', async t => {
@@ -402,4 +405,92 @@ test('the line over the picture of a sample goes where the sound is', () => {
     assert.equal(place(1, { pitch: -12 }), 66150);
     assert.equal(place(2.5, { loop: true }), 66150, 'a loop begins again, never before the start');
     assert.equal(place(2.25, { loop: true, loopLength: 22049 }), 121275, 'or where its loop begins');
+});
+
+test('the pads are kept for a session and put back after the project on the instrument was deleted', async t => {
+    const { synth, daw, folder, padAudio, sequencers, run } = setup(t), pcm = tone(0.5), values = { level: 90, choke: 1, start: 1600, loop: true };
+    const wipe = () => synth.pads.forEach((pad, p) => { synth._factory(p, p * 10); pad[0x41][0x2e] = 100; });
+    await run('sampler_send', { pad: 1, name: 'sax 1', pcm, values });
+    await run('sampler_send', { pad: 2, name: 'sax 2', pcm: tone(0.4) });
+    await run('sampler_load', { pad: 3, sample: 200 });
+    const before = (await run('sampler_read')).pads.map(({ canUndo, ...p }) => p), { kept, missing } = await run('sampler_keep', {});
+    assert.deepEqual([kept.length, missing, kept[2].sample, kept[0].values.choke, kept[0].name], [7, [], 200, 1, 'sax 1']);
+    assert.ok(kept[0].audio && kept[0].audio !== kept[1].audio);
+    assert.equal(synth.gave, undefined, 'what the router sent need not be read');
+    assert.deepEqual((await run('sampler_keep', { was: kept, look: true })).different, 0);
+
+    // One pad changed on the instrument itself is a change; all of them are another project.
+    synth._factory(4, 77);
+    assert.equal((await run('sampler_keep', { was: kept })).kept[4].sample, 78);
+    synth._factory(4, 40);
+    wipe();
+    for (const p of [3, 4, 5, 6]) synth._factory(p, 300 + p);
+    assert.deepEqual((({ kept, different }) => [kept, different])(await run('sampler_keep', { was: kept })), [null, 7]);
+    assert.equal((await run('sampler_keep', { was: kept, force: true })).kept[0].sample, 1);
+
+    daw.playing = true;
+    await assert.rejects(run('sampler_restore', { pads: kept }), /Stop the DAW/);
+    daw.playing = false;
+    const waves = synth.waves.size, back = await run('sampler_restore', { pads: kept });
+    assert.deepEqual([back.restored, back.failed, synth.waves.size], [7, [], waves + 2]);
+    assert.deepEqual(back.pads.map(({ canUndo, ...p }) => p), before, 'samples and settings are as they were');
+    await run('sampler_restore', { pads: kept });
+    assert.equal(synth.waves.size, waves + 2, 'what is there is not sent again');
+
+    // Pads changed through the router are the user's own choice, however many.
+    for (let pad = 1; pad <= 7; pad++) await run('sampler_load', { pad, sample: 50 + pad });
+    assert.equal((await run('sampler_keep', { was: kept })).kept[6].sample, 57);
+
+    // Its audio was deleted: the others come back.
+    rmSync(join(folder, 'pads', `${kept[1].audio}.wav`));
+    const rest = await run('sampler_restore', { pads: kept });
+    assert.deepEqual([rest.restored, rest.failed, rest.pads[1].sample], [6, [{ pad: 2, name: 'sax 2' }], 52]);
+    assert.equal(padAudio.read('../../etc/passwd'), null);
+
+    // Not from this router (recorded on the instrument): read from it, but not while the DAW plays.
+    const other = new PadAudio(join(folder, 'other'));
+    sequencers.padAudio = other;
+    daw.playing = true;
+    assert.deepEqual((await run('sampler_keep', {})).missing, [1]);
+    daw.playing = false;
+    const read = await run('sampler_keep', {});
+    assert.deepEqual([read.missing, synth.gave > 0], [[], true]);
+    assert.deepEqual([...other.read(read.kept[0].audio).subarray(0, pcm.length)], [...pcm]);
+});
+
+test('a session file has the samples of the pads; loading it tells when the pads have others', async t => {
+    const { synth, daw, folder, sequencers, run } = setup(t), worker = Object.create(MIDIRouterWorker.prototype), told = [];
+    Object.assign(worker, { daw, outputs: new Map([[PORT, { sendMessage() {} }]]), _sequencers: sequencers, _sessionsDir: () => folder, _samplerPorts: () => [PORT], _tellKeptPads: news => { if (news?.event) told.push(news); } });
+    for (const method of ['_listSessions', '_stopAllClipPlayback', '_clearStaleRecordingFeedback', '_refreshPadLeds', '_syncPadClock', '_broadcastState', '_endScene']) worker[method] = () => {};
+    const news = async event => { for (let i = 0; i < 400 && told.at(-1)?.event !== event; i++) await new Promise(r => setTimeout(r, 5)); const last = told.pop(); assert.equal(last?.event, event); return last; };
+    const file = name => JSON.parse(readFileSync(join(folder, `${name}.json`), 'utf8'));
+    await assert.rejects(worker._keepPadsOf(PORT, { force: true }), /Save the session first/);
+    await run('sampler_send', { pad: 1, name: 'sax 1', pcm: tone(0.2) });
+    assert.equal(worker._saveSession('jazz').ok, true);
+    await news('kept');
+    assert.deepEqual([file('jazz').samplerPads[0].device, file('jazz').samplerPads[0].pads[0].name], ['SEQTRAK', 'sax 1']);
+
+    synth.pads.forEach((_, p) => synth._factory(p, 100 + p));   // the project is gone
+    worker._saveSession('jazz');
+    assert.equal((await news('left')).different, 7);
+    assert.equal(file('jazz').samplerPads[0].pads[0].name, 'sax 1', 'a save does not lose them');
+    worker._loadSession('jazz');
+    assert.equal((await news('loaded')).different, 7);
+    await run('sampler_restore', { pads: worker._padsToRestore(PORT) });
+    worker._loadSession('jazz');
+    assert.equal((await news('loaded')).different, 0);
+    // With the whole session the samples go too, but not over what was put on a pad and not saved yet.
+    synth.pads.forEach((_, p) => synth._factory(p, 100 + p));
+    await run('sampler_load', { pad: 2, sample: 9 });
+    assert.deepEqual(await worker._sendKeptPads(PORT), { samples: 6 });
+    assert.deepEqual((await run('sampler_read')).pads.slice(0, 3).map(p => p.name), ['sax 1', 'Sample 9', 'Sample 21']);
+    daw.playing = true;
+    synth._factory(0, 5);
+    assert.match((await worker._sendKeptPads(PORT)).samplesError, /Stop the DAW/);
+    daw.playing = false;
+    worker._setKeptPads([]);
+    assert.throws(() => worker._padsToRestore(PORT), /no samples kept/);
+    assert.ok(!readdirSync(folder).some(name => name.endsWith('.tmp')) && existsSync(join(folder, 'pads', 'names.json')));
+    assert.deepEqual(keptIn([{ device: 'x', pads: [{ pad: 1 }, null, { pad: 2, sample: 3 }] }, 5]), [{ device: 'x', pads: [{ pad: 2, sample: 3 }] }]);
+    assert.deepEqual(otherSamples([{ pad: 1, name: 'a', length: 5 }, { pad: 2, sample: 3, name: 'b' }, { pad: 3, empty: true }], [{ pad: 1, name: 'a', length: 5, sample: null }, { pad: 2, sample: 4 }, { pad: 3, sample: 1 }]).map(k => k.pad), [2]);
 });

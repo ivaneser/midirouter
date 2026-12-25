@@ -24,8 +24,9 @@ import { deviceOfPort } from './frontend/js/synth-catalog.js';
 import * as path from 'path';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'url';
-import { DeviceSequencers } from './device-sequencers.js';
-import { SequencerError } from './sequencer-drivers.js';
+import { DeviceSequencers, deviceName } from './device-sequencers.js';
+import { PadAudio, keptIn } from './kept-pads.js';
+import { SequencerError, driverFor } from './sequencer-drivers.js';
 
 // A note's length in clock ticks (24 a beat), cut at the end of a clip `loopTicks` long.
 const cutAtLoopEnd = (note, loopTicks) => {
@@ -3042,6 +3043,7 @@ class MIDIRouterWorker {
                 break;
             case 'daw_reset_arm_record': {
                 this._sessionName = null;
+                this._setKeptPads([]);
                 // Reset: all clips to zero, default track/clip counts + ready for a new recording.
                 // First stop playback (note-offs) and the transport,
                 // then erase the clips; the default Mode is Play ('none').
@@ -3910,6 +3912,7 @@ class MIDIRouterWorker {
             protocolOf: target => this._deviceCatalog().mapFor(target)?.sequencer,
             samplesOf: target => this._deviceCatalog().mapFor(target)?.samples ?? [],
             wavesOf: target => this._factoryWaves(target),
+            padAudio: new PadAudio(path.join(__dirname, 'samples', 'pads')),
             send: (target, bytes) => {
                 const output = this.outputs.get(target);
                 if (!output) throw new SequencerError(`no output "${target}"`);
@@ -3947,7 +3950,9 @@ class MIDIRouterWorker {
         const reply = result => parentPort?.postMessage({ type: 'device_sequencer_result', id: msg.id, ...result });
         try {
             const asked = performance.now();
-            const result = await this._sequencerHub().run(msg.target, msg.op, msg.args || {});
+            const result = msg.op === 'sampler_keep' ? await this._keepPadsOf(msg.target, { force: true })
+                : await this._sequencerHub().run(msg.target, msg.op, msg.op === 'sampler_restore' ? { pads: this._padsToRestore(msg.target) } : msg.args || {});
+            if (msg.op === 'replace_project') Object.assign(result, await this._sendKeptPads(msg.target));
             if (result.controls) this._deviceStateRead(msg.target, result, asked);
             reply({ ok: true, ...result });
         } catch (error) {
@@ -4171,6 +4176,7 @@ class MIDIRouterWorker {
             data.deviceNrpns = [...(this._deviceNrpns?.values() || [])];
             // Parts of multitimbral instruments (Blofeld) with their MIDI channels.
             data.deviceParts = Object.fromEntries(Object.entries(this._deviceChannels || {}).filter(([key]) => key.includes('#')));
+            if (this._keptPads?.size) data.samplerPads = [...this._keptPads].map(([device, pads]) => ({ device, pads }));
             const notes = data.tracks.reduce(
                 (sum, t) => sum + t.clips.reduce((s, c) => s + c.notes.length, 0), 0);
             const overwritten = fs.existsSync(file);
@@ -4180,6 +4186,7 @@ class MIDIRouterWorker {
             this._sessionName = name;
             this._broadcastState();
             this._listSessions();
+            this._keepSessionPads();
             return { ok: true, name, notes, overwritten };
         } catch (error) {
             console.error(`[DAW] Session save failed: ${error.message}`);
@@ -4216,6 +4223,7 @@ class MIDIRouterWorker {
             } else restoreEdits();
             this._transportPlaying = false;
             this._sessionName = name;
+            this._setKeptPads(keptIn(data.samplerPads));
             this._clearStaleRecordingFeedback();
             this._refreshPadLeds();
             this._syncPadClock();
@@ -4223,12 +4231,90 @@ class MIDIRouterWorker {
             console.log(`[DAW] Session loaded: ${name}`);
             this._noteRecentSession(name);
             this._listSessions();
+            this._comparePads();
             return { ok: true, name };
         } catch (error) {
             console.error(`[DAW] Session load failed: ${error.message}`);
             if (parentPort) parentPort?.postMessage({ type: 'daw_session_error', name: String(rawName || ''), error: error.message });
             return { ok: false, error: error.code === 'ENOENT' ? `no session "${rawName}"` : error.message };
         }
+    }
+
+    // ---- The samples on the pads of sampler tracks go with the session (kept-pads.js) ----
+
+    // Another session, or none: [{ device, pads }] is what its file has.
+    _setKeptPads(kept) {
+        this._keptPads = new Map(kept.map(({ device, pads }) => [device, pads]));
+        this._sequencers?.padsChanged.clear();
+        this._tellKeptPads();
+    }
+
+    // The pages get which samples they are; `news` is about one instrument, for the status line.
+    _tellKeptPads(news = {}) {
+        parentPort?.postMessage({ type: 'session_pads', session: this._sessionName ?? null, ...news,
+            kept: [...this._keptPads ?? []].map(([device, pads]) => ({ device, pads: pads.map(({ pad, name, sample, length, empty }) => ({ pad, name, sample, length, empty })) })) });
+    }
+
+    _samplerPorts() { return [...this.outputs?.keys() ?? []].filter(target => driverFor(this._deviceCatalog().mapFor(target)?.sequencer)?.sampler); }
+
+    // The instrument may be answering something else, as after a session was loaded.
+    async _askSampler(target, op, args) {
+        for (let tries = 8; ; tries--) {
+            try { return await this._sequencerHub().run(target, op, args); }
+            catch (error) { if (!tries || !/still busy/.test(error.message)) throw error; }
+            await new Promise(resolve => setTimeout(resolve, 500));
+        }
+    }
+
+    // Reads the pads and writes them into the file of the open session; its other content stays as it was saved.
+    async _keepPadsOf(target, { force = false } = {}) {
+        const name = this._sessionName, map = this._keptPads ??= new Map(), device = deviceName(target);
+        if (!name) throw new SequencerError('Save the session first: the samples are kept with it');
+        const result = await this._askSampler(target, 'sampler_keep', { was: map.get(device), force });
+        if (this._keptPads !== map || this._sessionName !== name) throw new SequencerError('Another session was opened meanwhile');
+        if (result.kept) {
+            const file = path.join(this._sessionsDir(), `${name}.json`), data = JSON.parse(fs.readFileSync(file, 'utf8'));
+            map.set(device, result.kept);
+            data.samplerPads = [...map].map(([device, pads]) => ({ device, pads }));
+            fs.writeFileSync(`${file}.tmp`, JSON.stringify(data, null, 2));
+            fs.renameSync(`${file}.tmp`, file);
+        }
+        const { pads, kept, ...news } = result;
+        this._tellKeptPads({ target, event: kept ? 'kept' : 'left', ...news });
+        return { pads, ...news };
+    }
+
+    // After a save, which does not wait for the instrument.
+    async _keepSessionPads() {
+        for (const target of this._samplerPorts()) await this._keepPadsOf(target).catch(error => {
+            console.error(`[SAMPLER] The pads were not kept with the session: ${error.message}`);
+            this._tellKeptPads({ target, event: 'failed', error: error.message });
+        });
+    }
+
+    async _comparePads() {
+        const map = this._keptPads;
+        for (const target of this._samplerPorts()) {
+            const was = map.get(deviceName(target));
+            if (was) await this._askSampler(target, 'sampler_keep', { was, look: true })
+                .then(({ different }) => { if (map === this._keptPads) this._tellKeptPads({ target, event: 'loaded', different }); }, error => console.error(`[SAMPLER] The pads were not compared: ${error.message}`));
+        }
+    }
+
+    // The samples go to the instrument with the whole session. Its patterns are there already when they fail.
+    async _sendKeptPads(target) {
+        const pads = this._keptPads?.get(deviceName(target));
+        if (!pads) return {};
+        try {
+            const { restored, failed } = await this._askSampler(target, 'sampler_restore', { pads, spare: true });
+            return { samples: restored, ...(failed.length ? { samplesError: `the router does not have the audio of pad ${failed.map(f => f.pad).join(', ')}` } : {}) };
+        } catch (error) { return { samplesError: error.message }; }
+    }
+
+    _padsToRestore(target) {
+        const pads = this._keptPads?.get(deviceName(target));
+        if (!pads) throw new SequencerError('This session has no samples kept for the pads');
+        return pads;
     }
 
     _deleteSession(rawName) {
