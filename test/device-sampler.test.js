@@ -15,7 +15,7 @@ import { createMcpServer } from '../mcp-server.js';
 import { wavOf } from '../audio-record.js';
 import { SampleStore, handleSamplesRequest, readWav, recordSample, sendAsSound, sendToPads } from '../samples.js';
 import { RATE, analyze, commonGain, cutPiece, findHits, sliceAudio } from '../frontend/js/sample-slice.js';
-import { soundName } from '../frontend/js/own-samples.js';
+import { soundName, moveEnd, slicesWithin } from '../frontend/js/own-samples.js';
 import { SOUND_TYPES, soundContent } from '../device-sound.js';
 import { driverFor } from '../sequencer-drivers.js';
 import { movePoint, samplesByGroup } from '../frontend/js/sampler.js';
@@ -204,6 +204,19 @@ test('hits are found where they are, and the pieces follow the method', () => {
     const gain = commonGain(pcm, strongest), [first] = strongest.map(s => cutPiece(pcm, s, { gain }));
     assert.equal(Math.abs(first.at(-1)), 0);
     assert.ok(Math.max(...first.map(Math.abs)) <= 29204);
+});
+
+test('the ends of a sample never cross, and only what is between them is cut', () => {
+    const pcm = hitsAt([0.25, 0.75, 1.0, 1.5], 2, () => 20000), all = { from: 0, to: pcm.length };
+    assert.deepEqual(moveEnd(all, 'from', -50, pcm.length), all);
+    assert.deepEqual(moveEnd(all, 'to', pcm.length + 50, pcm.length), all);
+    assert.deepEqual(moveEnd({ from: 0, to: 20000 }, 'from', 30000, pcm.length), { from: 20000 - RATE / 50, to: 20000 });
+    assert.deepEqual(moveEnd({ from: 10000, to: 20000 }, 'to', 0, pcm.length), { from: 10000, to: 10000 + RATE / 50 });
+    const trim = { from: Math.round(0.6 * RATE), to: Math.round(1.3 * RATE) };
+    assert.deepEqual(slicesWithin(pcm, trim, { method: 'whole' }), [trim]);
+    const hits = slicesWithin(pcm, trim, { method: 'hits', count: 16 });
+    assert.equal(hits.length, 2);
+    assert.ok(Math.abs(hits[0].from / RATE - 0.75) < 0.004 && hits[1].to <= trim.to);
 });
 
 test('WAV files of all kinds become mono, 44100; the store keeps them under their names', async t => {

@@ -11,7 +11,7 @@ import { SectionOrder } from './section-order.js?v=7';
 import { setupBluetooth } from './bluetooth.js?v=4';
 import { setupScenes } from './scenes.js?v=4';
 import { setupSampler } from './sampler.js?v=8';
-import { setupOwnSamples } from './own-samples.js?v=5';
+import { setupOwnSamples } from './own-samples.js?v=6';
 import { deviceOfPort } from './synth-catalog.js?v=37';
 import { setupMcp } from './mcp.js?v=5';
 

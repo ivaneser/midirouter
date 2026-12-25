@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#101418">
     <meta name="color-scheme" content="dark">
     <title>MIDI Router · Session</title>
-    <link rel="stylesheet" href="/css/style.css?v=164">
+    <link rel="stylesheet" href="/css/style.css?v=165">
 </head>
 <body>
     <div id="app">
@@ -187,13 +187,13 @@
                 </div>
                 <!-- The pads of an instrument's sampler track: js/sampler.js puts this into the card of that track -->
                 <div id="sampler-panel" class="sampler-panel" hidden>
-                    <div class="scenes-toolbar">
+                    <div id="sampler-toolbar" class="scenes-toolbar sampler-choice">
                         <button type="button" id="sampler-refresh" class="device-config-button" title="Read the pads from the instrument again, after changes on its own panel">Read again</button>
                         <span id="sampler-status" class="sampler-status" role="status"></span>
                     </div>
+                    <div id="own-samples" class="sampler-editor" hidden></div>
                     <div id="sampler-pads" class="sampler-pads"></div>
                     <div id="sampler-editor" class="sampler-editor" hidden></div>
-                    <div id="own-samples" class="sampler-editor"></div>
                 </div>
                 <details id="bluetooth" class="bluetooth" hidden>
                     <summary class="bluetooth-title"><h4>Bluetooth MIDI</h4><span id="bluetooth-connected" class="bluetooth-state" title="Connected now"></span><button type="button" id="bluetooth-find" class="device-config-button" title="Search for Bluetooth MIDI instruments for half a minute">Find</button></summary>
@@ -455,6 +455,6 @@
         <span data-stat="disk" title="Disk used"></span>
     </footer>
 
-    <script type="module" src="/js/app.js?v=183"></script>
+    <script type="module" src="/js/app.js?v=184"></script>
 </body>
 </html>

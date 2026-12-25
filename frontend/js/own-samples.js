@@ -3,7 +3,8 @@ import { RATE, METHODS, commonGain, cutPiece, sliceAudio } from './sample-slice.
 import { noteName } from './piano-roll.js?v=61';
 
 const MAX_SECONDS = 180, MAX_SENT = 16;   // in the router, in the instrument
-const LABELS = { hits: 'Hits', equal: 'Equal parts', beats: 'Beats' };
+const SHORTEST = RATE / 50;                // what is left between the two ends of a sample: 20 ms
+const LABELS = { whole: 'Whole', hits: 'Hits', equal: 'Equal parts', beats: 'Beats' };
 const time = samples => `${(samples / RATE).toFixed(2)} s`;
 /** A file name as a sample name: only what the router takes, up to 40 characters. */
 export const sampleName = file => file.normalize('NFC').replace(/\.[^.]*$/, '').replace(/[^\p{L}\p{N} _().#+-]+/gu, '_').replace(/^[^\p{L}\p{N}]+/u, '').slice(0, 40).trim() || 'Sample';
@@ -20,16 +21,37 @@ export function wavFile(pcm) {
     return file.buffer;
 }
 
+/** The part of a sample that is used, after one of its ends ("from" or "to") was moved: they never cross. */
+export function moveEnd(trim, end, at, length) {
+    const to = Math.round(Math.max(0, Math.min(length, at))), least = Math.min(SHORTEST, length);
+    return end === 'from' ? { from: Math.min(to, trim.to - least), to: trim.to } : { from: trim.from, to: Math.max(to, trim.from + least) };
+}
+/** The pieces of that part only, in samples of the whole sample. */
+export function slicesWithin(pcm, { from, to }, options) {
+    return sliceAudio(pcm.subarray(from, to), options.method === 'whole' ? { method: 'equal', count: 1 } : options).map(s => ({ from: s.from + from, to: s.to + from }));
+}
+
 /** `sampler` puts pieces on the pads (sampler.js); `tempo()` is the tempo of the DAW. */
 export function setupOwnSamples({ send, sampler, tempo = () => 120, doc = document }) {
     const make = (tag, props = {}, ...children) => { const node = Object.assign(doc.createElement(tag), props); node.append(...children); return node; };
     const button = (text, label, onClick) => { const node = make('button', { type: 'button', textContent: text, title: label }); node.setAttribute('aria-label', label); node.addEventListener('click', onClick); return node; };
     const box = sampler.panel.querySelector('#own-samples');
-    let samples = [], name = '', pcm = null, slices = [], chosen = 0, recording = false, context = null, source = null;
+    let samples = [], name = '', pcm = null, trim = { from: 0, to: 0 }, slices = [], chosen = 0, recording = false, context = null, source = null;
 
+    // One list of what the user has: the drum and synth sounds in the instrument, which can be deleted there, and the samples in the router.
+    const inside = new Map(), SOUND = 'sound:';   // instrument -> its sounds; no sample has a name with a colon
+    let sound = null, deleting = false;           // the number of the chosen sound: no sample is open then
+    const mySounds = () => inside.get(sampler.target()) ?? [];
     const list = make('select');
-    list.setAttribute('aria-label', 'Own sample');
-    list.addEventListener('change', () => open(list.value));
+    list.setAttribute('aria-label', 'Own sounds and samples');
+    list.addEventListener('change', () => {
+        const wanted = list.value;
+        if (!wanted.startsWith(SOUND)) return open(wanted);
+        open('');
+        sound = Number(wanted.slice(SOUND.length));
+        tell('In the instrument: play it on a track, under USER SOUNDS');
+        render();
+    });
     const file = make('input', { type: 'file', accept: 'audio/*,.wav,.aif,.aiff,.mp3,.m4a,.flac,.ogg', hidden: true });
     file.addEventListener('change', () => { const [picked] = file.files; file.value = ''; if (picked) upload(picked); });
     const add = button('Upload', 'Bring an audio file (up to 3 minutes) and choose where it goes', () => { uploader.hidden = !uploader.hidden; render(); });
@@ -39,12 +61,20 @@ export function setupOwnSamples({ send, sampler, tempo = () => 120, doc = docume
         tell(recording ? 'Waiting for sound…' : '');
         render();
     });
-    const remove = button('Delete', 'Delete this sample from the router', async () => { if (confirm(`Delete "${name}" from the router?`)) await ask(`?name=${encodeURIComponent(name)}`, { method: 'DELETE' }); });
+    const remove = button('Delete', '', async () => {
+        if (sound === null) { if (confirm(`Delete "${name}" from the router?`)) await ask(`?name=${encodeURIComponent(name)}`, { method: 'DELETE' }); return; }
+        const target = sampler.target(), chosenSound = mySounds().find(s => s.preset === sound);
+        if (!chosenSound || !confirm(`Delete the sound "${chosenSound.name}" from the instrument?\n\nIt cannot be undone. Projects and sessions that use it lose it.`)) return;
+        deleting = true;
+        send({ type: 'own-sound-delete', target, preset: sound, name: chosenSound.name });
+        tell(`Deleting "${chosenSound.name}"…`);
+        render();
+    });
     const status = make('span', { className: 'sampler-status' });
     status.setAttribute('role', 'status');
     const canvas = make('canvas', { className: 'sample-wave', tabIndex: 0 });
     canvas.setAttribute('role', 'img');
-    const method = make('select', { title: 'Where to cut' }, ...METHODS.filter(m => LABELS[m]).map(value => make('option', { value, textContent: LABELS[value] })));
+    const method = make('select', { title: 'Where to cut' }, ...['whole', ...METHODS].filter(m => LABELS[m]).map(value => make('option', { value, textContent: LABELS[value] })));
     method.setAttribute('aria-label', 'Cut by');
     const number = (label, value, min, max, step) => {
         const input = make('input', { type: 'number', value, min, max, step });
@@ -52,10 +82,18 @@ export function setupOwnSamples({ send, sampler, tempo = () => 120, doc = docume
         return { input, label: make('label', {}, label, input) };
     };
     const count = number('Pieces', 16, 1, 64, 1), bpm = number('BPM', 120, 20, 300, 0.1), beats = number('Beats', 1, 0.25, 64, 0.25);
+    // The two ends as numbers, for the keyboard and for exact values; on the picture they are handles.
+    const end = (label, key) => {
+        const input = make('input', { type: 'number', min: 0, step: 0.01, title: `${label} of what is used, in seconds. The sample in the router stays whole` });
+        input.addEventListener('change', () => { if (pcm && input.value !== '') trim = moveEnd(trim, key, Number(input.value) * RATE, pcm.length); cut(); });
+        return { input, label: make('label', {}, label, input) };
+    };
+    const start = end('Start', 'from'), stopAt = end('End', 'to');
+    method.value = 'hits';
     method.addEventListener('change', cut);
     const one = button('', 'Send the marked piece to the chosen pad', () => sampler.sendOwn(name, [slices[chosen]]));
     const all = button('', 'Send the pieces to the pads, from the chosen one on', () => sampler.sendOwn(name, slices.slice(0, sampler.room())));
-    const cutter = make('div', { className: 'sample-cutter' }, method, count.label, bpm.label, beats.label, one, all);
+    const cutter = make('div', { className: 'sample-cutter' }, start.label, stopAt.label, method, count.label, bpm.label, beats.label, one, all);
     // Where audio goes in the instrument: one of `extra` ([value, text]) or a type of its sounds, played over the keys.
     const words = text => text[0].toUpperCase() + text.slice(1);
     function destination(extra = []) {
@@ -77,7 +115,7 @@ export function setupOwnSamples({ send, sampler, tempo = () => 120, doc = docume
             update(placeholder) {
                 const sounds = sampler.sounds(), choices = [...extra.map(([value, text]) => [value, text()]), ...Object.keys(sounds?.types ?? {}).map(value => [value, `${words(value)} sound`])], of = choices.join();
                 if (type.dataset.of !== of) {
-                    const was = type.value;
+                    const was = type.options.length ? type.value : null;   // null: nothing was chosen yet
                     type.dataset.of = of;
                     type.replaceChildren(...choices.map(([value, textContent]) => make('option', { value, textContent })));
                     if (choices.some(([value]) => value === was)) type.value = was;
@@ -96,36 +134,9 @@ export function setupOwnSamples({ send, sampler, tempo = () => 120, doc = docume
     const goal = destination([['pad', () => `Sampler pad ${sampler.pad()}`], ['', () => 'Only the router']]);
     const pick = button('Choose file…', 'Bring an audio file (up to 3 minutes)', () => file.click());
     const uploader = make('div', { className: 'sample-cutter sample-upload', hidden: true }, ...goal.nodes, pick);
-    // The sounds of the user that are in the instrument: there they can be deleted, without a track that plays them.
-    const inside = new Map();   // instrument -> its sounds
-    let deleting = null;
-    const soundList = make('select');
-    soundList.setAttribute('aria-label', 'User sound');
-    soundList.addEventListener('change', () => render());
-    const mySounds = () => inside.get(sampler.target()) ?? [];
-    const removeSound = button('Delete', 'Delete this sound from the instrument', () => {
-        const target = sampler.target(), sound = mySounds().find(s => String(s.preset) === soundList.value);
-        if (!sound || !confirm(`Delete the sound "${sound.name}" from the instrument?\n\nIt cannot be undone. Projects and sessions that use it lose it.`)) return;
-        deleting = sound.name;
-        send({ type: 'own-sound-delete', target, preset: sound.preset, name: sound.name });
-        tell(`Deleting "${sound.name}"…`);
-        render();
-    });
-    const keeper = make('div', { className: 'sample-cutter', hidden: true }, make('label', {}, 'User sounds', soundList), removeSound);
-    function renderSounds() {
-        const sounds = mySounds(), of = `${sampler.target()}\n${sounds.map(s => `${s.preset} ${s.name}`).join('\n')}`;
-        keeper.hidden = !sounds.length;
-        if (soundList.dataset.of !== of) {
-            const was = soundList.value;
-            soundList.dataset.of = of;
-            soundList.replaceChildren(make('option', { value: '', textContent: 'Choose a sound' }), ...[...new Set(sounds.map(s => s.type))].map(type => make('optgroup', { label: words(type) },
-                ...sounds.filter(s => s.type === type).map(s => make('option', { value: String(s.preset), textContent: `${s.preset} · ${s.name} (${s.group})` })))));
-            soundList.value = sounds.some(s => String(s.preset) === was) ? was : '';
-        }
-        soundList.disabled = Boolean(deleting);
-        removeSound.disabled = Boolean(deleting) || !soundList.value;
-    }
-    box.append(make('div', { className: 'sampler-choice' }, list, add, record, remove, status, file), uploader, canvas, cutter, maker, keeper);
+    // The list and its buttons stand beside "Read again"; what they open comes right below them.
+    sampler.panel.querySelector('#sampler-refresh').after(list, add, record, remove, status, file);
+    box.append(uploader, canvas, cutter, maker);
 
     const tell = (text, bad = false) => { status.textContent = text; status.classList.toggle('error', bad); };
     async function ask(query, options) {
@@ -170,7 +181,8 @@ export function setupOwnSamples({ send, sampler, tempo = () => 120, doc = docume
     async function open(wanted, again = false) {
         if (wanted === name && pcm && !again) return;
         stop();
-        name = wanted; pcm = null; slices = []; chosen = 0; place.title.value = '';
+        if (sound !== null) tell('');
+        name = wanted; sound = null; pcm = null; slices = []; chosen = 0; place.title.value = '';
         render();
         if (!wanted) return;
         try {
@@ -179,6 +191,7 @@ export function setupOwnSamples({ send, sampler, tempo = () => 120, doc = docume
             const audio = new Int16Array((await answer.arrayBuffer()).slice(44));
             if (name !== wanted) return;
             pcm = audio;
+            trim = { from: 0, to: audio.length };
         } catch (error) { if (name === wanted) tell(error.message, true); }
         bpm.input.value = String(Math.round(tempo() * 10) / 10);
         cut();
@@ -187,7 +200,7 @@ export function setupOwnSamples({ send, sampler, tempo = () => 120, doc = docume
         chosen = 0;
         slices = [];
         if (pcm) try {
-            slices = sliceAudio(pcm, { method: method.value, count: Number(count.input.value), bpm: Number(bpm.input.value), beats: Number(beats.input.value) });
+            slices = slicesWithin(pcm, trim, { method: method.value, count: Number(count.input.value), bpm: Number(bpm.input.value), beats: Number(beats.input.value) });
             tell('');
         } catch (error) { tell(error.message, true); }
         render();
@@ -208,9 +221,30 @@ export function setupOwnSamples({ send, sampler, tempo = () => 120, doc = docume
     function choose(index) { if (!slices[index]) return; chosen = index; render(); hear(slices[index]); }
     canvas.addEventListener('pointerdown', event => {
         if (!pcm || event.button) return;
-        const at = event.offsetX / canvas.clientWidth * pcm.length, found = slices.findIndex(s => at >= s.from && at < s.to);
-        if (found >= 0) choose(found);
+        const width = canvas.clientWidth, x = at => at / pcm.length * width, reach = event.pointerType === 'touch' ? 24 : 12;
+        const away = { from: Math.abs(event.offsetX - x(trim.from)), to: Math.abs(event.offsetX - x(trim.to)) }, near = away.from <= away.to ? 'from' : 'to';
+        dragged = { end: away[near] <= reach ? near : null, x: event.offsetX, by: event.offsetX - x(trim[near]), moved: false, id: event.pointerId };
+        canvas.setPointerCapture(event.pointerId);
     });
+    // An end is moved; a press that moves nothing plays the piece under it.
+    let dragged = null;
+    canvas.addEventListener('pointermove', event => {
+        if (!dragged) { canvas.style.cursor = pcm && ['from', 'to'].some(key => Math.abs(event.offsetX - trim[key] / pcm.length * canvas.clientWidth) <= 12) ? 'ew-resize' : ''; return; }
+        if (event.pointerId !== dragged.id || !dragged.end || !pcm) return;
+        if (!dragged.moved && Math.abs(event.offsetX - dragged.x) < 3) return;
+        if (!dragged.moved) { dragged.moved = true; stop(); }
+        trim = moveEnd(trim, dragged.end, (event.offsetX - dragged.by) / canvas.clientWidth * pcm.length, pcm.length);
+        showEnds();
+        draw();
+    });
+    canvas.addEventListener('pointerup', event => {
+        if (event.pointerId !== dragged?.id) return;
+        const { moved } = dragged, at = event.offsetX / canvas.clientWidth * pcm?.length;
+        dragged = null;
+        if (moved) return cut();
+        choose(slices.findIndex(s => at >= s.from && at < s.to));
+    });
+    canvas.addEventListener('pointercancel', () => { const moved = dragged?.moved; dragged = null; if (moved) cut(); });
     canvas.addEventListener('keydown', event => {
         const to = { ArrowLeft: chosen - 1, ArrowRight: chosen + 1, Enter: chosen, ' ': chosen }[event.key];
         if (to !== undefined) { event.preventDefault(); choose(to); }
@@ -234,26 +268,48 @@ export function setupOwnSamples({ send, sampler, tempo = () => 120, doc = docume
         }
         g.fillStyle = style.getPropertyValue('--piece-edge');
         for (const s of slices) g.fillRect(x(s.from), 0, scale, canvas.height);
+        // What is cut off is dimmed; each end has a handle with a grip.
+        g.fillStyle = style.getPropertyValue('--piece-off');
+        g.fillRect(0, 0, x(trim.from), canvas.height);
+        g.fillRect(x(trim.to), 0, canvas.width - x(trim.to), canvas.height);
+        g.fillStyle = style.getPropertyValue('--piece-end');
+        const bar = 2 * scale, grip = 8 * scale, tall = 28 * scale;
+        g.fillRect(x(trim.from), 0, bar, canvas.height);
+        g.fillRect(x(trim.from), middle - tall / 2, grip, tall);
+        g.fillRect(x(trim.to) - bar, 0, bar, canvas.height);
+        g.fillRect(x(trim.to) - grip, middle - tall / 2, grip, tall);
+    }
+    function showEnds() {
+        start.input.value = (trim.from / RATE).toFixed(2);
+        stopAt.input.value = (trim.to / RATE).toFixed(2);
+        start.input.max = stopAt.input.max = (pcm.length / RATE).toFixed(2);
     }
     function render() {
-        const names = samples.map(s => s.name);
-        if (list.dataset.of !== names.join('\n')) {
-            list.dataset.of = names.join('\n');
-            list.replaceChildren(make('option', { value: '', textContent: names.length ? 'Own samples' : 'No own samples yet' }), ...samples.map(s => make('option', { value: s.name, textContent: `${s.name} · ${s.seconds.toFixed(1)} s` })));
+        const sounds = sampler.sounds(), mine = mySounds();
+        if (sound !== null && !mine.some(s => s.preset === sound)) sound = null;
+        const sections = [...[...new Set(mine.map(s => s.type))].map(type => [words(type), mine.filter(s => s.type === type).map(s => [SOUND + s.preset, `${s.name} · ${s.group}`])]),
+            ['Sample', samples.map(s => [s.name, `${s.name} · ${s.seconds.toFixed(1)} s`])]].filter(([, items]) => items.length), of = JSON.stringify(sections);
+        if (list.dataset.of !== of) {
+            list.dataset.of = of;
+            list.replaceChildren(make('option', { value: '', textContent: sections.length ? 'Own sounds and samples' : 'No own samples yet' }),
+                ...sections.map(([label, items]) => make('optgroup', { label }, ...items.map(([value, textContent]) => make('option', { value, textContent })))));
         }
-        list.value = name;
-        remove.hidden = !name;
-        renderSounds();
+        list.value = sound === null ? name : SOUND + sound;
+        remove.hidden = !name && sound === null;
+        list.disabled = remove.disabled = deleting;
+        remove.title = sound === null ? 'Delete this sample from the router' : 'Delete this sound from the instrument';
+        remove.setAttribute('aria-label', remove.title);
         goal.update('Name of the file');
         add.classList.toggle('on', !uploader.hidden);
         add.setAttribute('aria-expanded', String(!uploader.hidden));
         record.textContent = recording ? 'Stop' : 'Record';
         record.classList.toggle('on', recording);
-        const sounds = sampler.sounds();
         canvas.hidden = cutter.hidden = !pcm;
+        box.hidden = !pcm && uploader.hidden;
         maker.hidden = !pcm || !sounds;
         if (!pcm) return;
-        count.label.hidden = method.value === 'beats';
+        showEnds();
+        count.label.hidden = method.value === 'beats' || method.value === 'whole';
         bpm.label.hidden = beats.label.hidden = method.value !== 'beats';
         const pad = sampler.pad(), fits = Math.min(slices.length, sampler.room()), piece = slices[chosen];
         one.textContent = `Piece ${chosen + 1} → pad ${pad}`;
@@ -287,12 +343,12 @@ export function setupOwnSamples({ send, sampler, tempo = () => 120, doc = docume
         },
         /** The user's sounds in an instrument, as the router read them. */
         updateSounds({ port, sounds }) { inside.set(port, sounds ?? []); render(); },
-        soundDeleted({ port, preset, name: sound, ok, error }) {
-            deleting = null;
+        soundDeleted({ port, preset, name: gone, ok, error }) {
+            deleting = false;
             if (ok) inside.set(port, (inside.get(port) ?? []).filter(s => s.preset !== preset));
-            tell(ok ? `"${sound}" is deleted from the instrument` : `"${sound}" is not deleted: ${error}`, !ok);
+            tell(ok ? `"${gone}" is deleted from the instrument` : `"${gone}" is not deleted: ${error}`, !ok);
             render();
         },
-        disconnected() { recording = false; deleting = null; render(); },
+        disconnected() { recording = false; deleting = false; render(); },
     };
 }
