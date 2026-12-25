@@ -2,7 +2,7 @@
    another sample from the instrument's own list goes on it at once. Everything is kept by the instrument, in its project. === */
 import { attachMidiKnob } from './midi-knob.js?v=27';
 import { createWave, peaksRange } from './wave-canvas.js?v=1';
-import { createEnvelope, createLevels } from './universal-widgets.js?v=14';
+import { createEnvelope, createLevels } from './universal-widgets.js?v=15';
 
 const RATE = 44100, BLOCK = 16, RETRY_MS = 1500, ANSWER_MS = 20000, SEND_MS = 90000, SOUND_MS = 180000;
 const both = value => (value > 0 ? `+${value}` : String(value));
@@ -59,7 +59,7 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
         if (first) { waiting.delete(first[0]); request('sampler_set', { pad: first[0], values: first[1] }); }
         else if (mutes) { const silent = mutes; mutes = null; request('sampler_mute', { pads: silent }); }
         else if (again) { again = false; request('sampler_read', {}); }
-        else if (pad() && !pad().empty && !waves.has(waveKey(pad()))) {   // what the chosen pad looks like; only an own sample takes a while
+        else if (editor.open && pad() && !pad().empty && !waves.has(waveKey(pad()))) {   // what the chosen pad looks like; only an own sample takes a while
             const p = pad();
             request('sampler_wave', { pad: p.pad });
             Object.assign(busy, { wave: waveKey(p) });
@@ -137,7 +137,9 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
     const loop = button('Loop', 'On: the sample repeats while the pad is held', () => { set({ loop: !pad().loop }); render(); });
     const oneShot = button('One shot', 'On: a note plays the sample to its end. Off: only while it is held', () => { set({ oneShot: !pad().oneShot }); render(); });
     const whole = button('Whole sample', 'Play the sample from its beginning to its end', () => { set({ start: 0, end: pad().length - 1 }); render(); });
-    const title = make('h3');
+    const title = make('span');   // beside the word "Sound": also while the section is closed
+    editor.querySelector('summary').append(title);
+    editor.addEventListener('toggle', () => { if (editor.open) { render(); next(); } });
     // Attack and release as the graph the synths have; it reads and moves the chosen pad.
     const envelope = createEnvelope({ title: 'Envelope', attack: { name: 'attack' }, release: { name: 'release' }, held: false },
         { get: ({ name }) => pad()?.[name], set: ({ name }, value) => set({ [name]: value }) });
@@ -153,8 +155,7 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
         return { input, label: make('label', {}, label, input) };
     }
     const start = point('start', 'Start'), end = point('end', 'End');
-    editor.append(title,
-        make('div', { className: 'sampler-choice' }, previous, list, following, undo, loop, oneShot),
+    editor.append(make('div', { className: 'sampler-choice' }, previous, list, following, undo, loop, oneShot),
         wave.canvas,
         make('div', { className: 'sampler-points' }, start.label, whole, end.label),
         make('div', { className: 'sampler-sound' }, envelope, make('div', { className: 'sampler-knobs' }, ...KNOBS.map(knob)), eq));

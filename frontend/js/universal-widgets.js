@@ -240,6 +240,12 @@ export function planUniversal(controls) {
     for (const env of envs.values()) {
         const times = ['attack', 'decay', 'release'].filter(k => env[k]).length;
         if (times + (env.sustain ? 1 : 0) < 2) continue;
+        // An attack and one fall (the SEQTRAK's "Decay/Release"): nothing is held between them, as in the envelope of a sample.
+        if (env.attack && env.decay && !['hold', 'sustain', 'decay2', 'sustain2', 'release', 'mode'].some(k => env[k])) {
+            env.release = env.decay;
+            delete env.decay;
+            env.held = false;
+        }
         widgets.push({ kind: 'u-env', ...env });
         take(['attack', 'attackLevel', 'hold', 'decay', 'sustain', 'decay2', 'sustain2', 'release', 'mode'].map(k => env[k]));
     }

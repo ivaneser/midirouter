@@ -781,6 +781,11 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .sampler-switches button.on { border-color: var(--accent); color: var(--accent); }
 .sampler-editor { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
 .sampler-editor[hidden], .sample-wave[hidden], .sample-cutter[hidden], .sample-cutter [hidden] { display: none; }
+/* The settings of the chosen pad fold away like the sections of the instrument below them. */
+.sampler-sound-section { display: block; margin-top: 14px; }
+.sampler-sound-section[hidden] { display: none; }
+.sampler-sound-section > summary { margin-bottom: 12px; }
+.sampler-sound-section > summary span { flex: 1; min-width: 0; color: var(--muted); font-size: .75rem; overflow-wrap: anywhere; }
 #own-samples { margin: 0 0 14px; }
 .sampler-editor h3 { margin: 0 0 10px; font-size: .875rem; overflow-wrap: anywhere; }
 .sampler-choice, .sample-cutter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

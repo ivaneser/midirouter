@@ -25,8 +25,11 @@ test('every SEQTRAK control is placed once on every track that has it', () => {
 });
 
 test('SEQTRAK gets the filter and envelope graphs, and shows values in its own units', () => {
-    const kinds = planUniversal(controlsForPart(map.controls, 8)).widgets.map(w => w.kind);
-    assert.deepEqual(kinds.sort(), ['u-env', 'u-filter']);
+    const { widgets } = planUniversal(controlsForPart(map.controls, 8));
+    assert.deepEqual(widgets.map(w => w.kind).sort(), ['u-env', 'u-filter']);
+    const envelope = widgets.find(w => w.kind === 'u-env');
+    assert.equal(envelope.held, false, 'the fall begins at the point of the attack, as in the envelope of a sample');
+    assert.deepEqual([envelope.attack.cc, envelope.release.cc, envelope.decay], [73, 75, undefined]);
     assert.equal(formatValue(named('EQ Low'), 88), '+12 dB');
     assert.equal(formatValue(named('EQ High'), 63), '-0.5 dB');
     assert.equal(formatValue(named('Drum Pitch'), 40), '-24 st');

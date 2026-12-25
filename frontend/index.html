@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#101418">
     <meta name="color-scheme" content="dark">
     <title>MIDI Router · Session</title>
-    <link rel="stylesheet" href="/css/style.css?v=167">
+    <link rel="stylesheet" href="/css/style.css?v=168">
 </head>
 <body>
     <div id="app">
@@ -193,7 +193,7 @@
                     </div>
                     <div id="own-samples" class="sampler-editor" hidden></div>
                     <div id="sampler-pads" class="sampler-pads"></div>
-                    <div id="sampler-editor" class="sampler-editor" hidden></div>
+                    <details id="sampler-editor" class="synth-stage sampler-sound-section" hidden><summary class="synth-stage-title">Sound</summary></details>
                 </div>
                 <details id="bluetooth" class="bluetooth" hidden>
                     <summary class="bluetooth-title"><h4>Bluetooth MIDI</h4><span id="bluetooth-connected" class="bluetooth-state" title="Connected now"></span><button type="button" id="bluetooth-find" class="device-config-button" title="Search for Bluetooth MIDI instruments for half a minute">Find</button></summary>
@@ -455,6 +455,6 @@
         <span data-stat="disk" title="Disk used"></span>
     </footer>
 
-    <script type="module" src="/js/app.js?v=185"></script>
+    <script type="module" src="/js/app.js?v=186"></script>
 </body>
 </html>
