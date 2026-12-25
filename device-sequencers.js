@@ -146,9 +146,11 @@ export class DeviceSequencers {
     }
 
     // Own audio becomes a sound in the instrument's list; no track and no pad changes.
+    // `type` names the message that carries the answer to the server and to the page, so the type of the sound has another name there.
     async _sendSound(sounds, link, { pcm, ...wanted }) {
         if (this.daw.playing) throw new SequencerError('Stop the DAW first: the instrument plays nothing while it receives a sound');
-        return { ...wanted, ...(await sounds.send(link, pcm, wanted)) };
+        const made = await sounds.send(link, pcm, wanted), { type, ...rest } = wanted;
+        return { soundType: type, ...rest, ...made };
     }
 
     async _undoSample(target, sampler, link, { pad }) {

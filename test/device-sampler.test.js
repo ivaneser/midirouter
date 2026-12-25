@@ -96,8 +96,9 @@ test('own audio arrives as it was sent, described so that the instrument can pla
 
 test('own audio becomes a sound in the list of the instrument', async t => {
     const { synth, daw, run } = setup(t), pcm = tone(0.3), wanted = { type: 'synth', category: 'pad', name: 'Juno Pad', note: 57 };
-    const { sound, freeSounds } = await run('sound_send', { ...wanted, pcm });
-    assert.deepEqual([sound, freeSounds], [4096, 2047]);
+    const { pcm: _, ...result } = await run('sound_send', { ...wanted, pcm });
+    // No `type` and no `id`: they belong to the message that carries the answer (worker-midi.js, server.js).
+    assert.deepEqual(result, { soundType: 'synth', category: 'pad', name: 'Juno Pad', note: 57, sound: 4096, freeSounds: 2047 });
     const [{ content, wave }] = synth.sounds, { audio, root, playable } = synth.waves.get(wave);
     assert.deepEqual([content.length, content[0x6d], content[0x6e], root, playable], [1792, 1, 5, 57, true]);
     assert.equal(content.subarray(8, 24).toString('latin1'), '\0Juno Pa\0d\0\0\0\0\0\0');
@@ -251,7 +252,7 @@ test('an LLM finds, sets, cuts and sends samples', async t => {
     const one = await call({ device, action: 'send', name: 'Loop', pad: 1, from: 0.6, to: 0.8, title: 'Hit' });
     assert.deepEqual([one.pads[0].name, Math.round(one.pads[0].length * 100)], ['Hit', 20]);
     const sound = await call({ device, action: 'sound', name: 'Loop', from: 0.6, to: 0.8, type: 'drum', category: 'snare', title: 'Crack' });
-    assert.deepEqual([sound.name, sound.type, sound.category, sound.note, sound.sound], ['Crack', 'drum', 'snare', 60, 4096]);
+    assert.deepEqual([sound.name, sound.soundType, sound.category, sound.note, sound.sound], ['Crack', 'drum', 'snare', 60, 4096]);
     assert.match(await call({ device, action: 'sound', name: 'Loop', type: 'synth', category: 'violin' }), /must be one of: bass/);
     assert.match(await call({ device, action: 'sound', name: 'Loop' }), /type must be drum or synth/);
     assert.match(await call({ device, action: 'send', name: 'Loop', pad: 1, from: 2 }), /inside the sample/);

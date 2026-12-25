@@ -227,7 +227,7 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
                 if (msg.channel) channel = msg.channel;
                 if (msg.soundTypes) sounds = { types: msg.soundTypes, nameLength: msg.soundNameLength };
                 put(msg.pads ?? []);
-                if (mine && msg.op === 'sound_send') tell(`"${msg.name}" is in the instrument: ${msg.type}, ${msg.category}`);
+                if (mine && msg.op === 'sound_send') tell(`"${msg.name}" is in the instrument: ${msg.soundType}, ${msg.category}`);
                 else if (mine && msg.op === 'sampler_send') tell('Save the project on the instrument to keep it');
                 else if (mine && msg.op !== 'sampler_set') tell('');
                 const heard = mine && hear && !running ? pads.find(p => p.pad === hear) : null;
