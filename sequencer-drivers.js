@@ -17,6 +17,8 @@
 // Optional: muteNow(link, track, on), trackSound(link, track) -> the preset the track plays (from 1) or null, enableReplies(link), partType(link, track), setPartType(link, track, value), snapshot(link, track),
 //   trackState(link, track) -> { effects: { sndp }, controls: { cc: value }, sound }, quietState(link, tracks) (what it never tells by
 //   itself), unasked(bytes) -> { control: { part, cc, value } } | { changed: { part } } | { partType: { part, value } } | { sound: { part } } | { songMode } | { scene } | null.
+// Tracks that can cut each other off, such as two hats: setChoke(link, track, on) -> { track: on } of the track and its partner;
+//   quietState gives the same of all of them as `chokes`.
 // A song of scenes (limits.scenes, limits.sceneSteps): readScenes(link) -> { project, songMode, scenes: [{ steps (0: automatic),
 //   patterns, solo, muted, elements }] }, writeScenes(link, scenes, { project, was, keep }), inSongMode(link); while songMode is on the
 //   instrument chooses the patterns of its scenes, except on the tracks that play a song of the DAW.
@@ -58,6 +60,7 @@ const patterns7f1c0c = {
     snapshot: p7f1c0c.snapshot,
     trackState: state7f1c0c.trackState,
     quietState: state7f1c0c.quietState,
+    setChoke: state7f1c0c.setChoke,
     trackSound: p7f1c0c.trackSound,
     unasked: bytes => p7f1c0c.unasked(bytes) ?? state7f1c0c.toldControl(bytes),
     readScenes: p7f1c0c.readScenes,

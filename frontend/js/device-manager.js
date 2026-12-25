@@ -77,6 +77,7 @@ export class DeviceManager {
         // SysEx sound parameters (the Blofeld's matrix and effect types) per device+channel+parameter index,
         // from the preset's sound dump and from what this page sent; and each model's SysEx description.
         this._sndpValues = new Map();
+        this._chokes = new Map();   // port -> { part: on }
         this._sysexByModel = new Map();
         this.channels = {};
         this.programs = new Map();
@@ -840,6 +841,11 @@ export class DeviceManager {
             // The part itself first, so there is no gap when the solo moves to another part.
             this._setMutes([[entry, false], ...parts.filter(p => p !== entry).map(p => [p, !off])]);
         });
+        // The pair of tracks that cut each other off (two hats) has one switch, shown on both; the other tracks have none.
+        entry.choke = circle('choke', 'C', () => {
+            if (window.app?.ws?.readyState !== WebSocket.OPEN) { window.app?.log?.('Connect to the router to switch the choke.'); return; }
+            window.app.ws.send(JSON.stringify({ type: 'device-choke', target: entry.device.id, part: Number(entry.part), on: !this._chokes.get(entry.device.id)?.[entry.part] }));
+        });
         this._headerKnobs.push(entry);
         this._syncMutes();
         return box;
@@ -876,7 +882,19 @@ export class DeviceManager {
             entry.solo.setAttribute('aria-pressed', String(solo));
             entry.solo.title = solo ? 'Solo: click to play all parts' : 'Solo: play only this part';
             entry.solo.hidden = this._mutesOf(entry.device).length < 2;
+            const choke = this._chokes.get(entry.device.id)?.[entry.part];
+            entry.choke.hidden = choke === undefined;
+            entry.choke.classList.toggle('on', Boolean(choke));
+            entry.choke.setAttribute('aria-pressed', String(Boolean(choke)));
+            entry.choke.title = choke ? 'Choke is on: this track and its partner cut each other off' : 'Choke is off: this track and its partner sound together';
         }
+    }
+
+    // Which tracks cut each other off ({ part: on }), read from the instrument.
+    updateChokes({ port, chokes, error }) {
+        this._chokes.set(port, chokes ?? {});
+        if (error) window.app?.log?.(`Choke not switched: ${error}`);
+        this._syncMutes();
     }
 
     _headerKey({ device, part, definition }) {

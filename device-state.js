@@ -55,12 +55,29 @@ export async function trackState(link, track) {
     return { effects, controls, sound: await trackSound(link, track) };
 }
 
-// What the instrument never tells: which tracks are muted ({ track: { cc: value } }), and the project it is in.
+// The tracks (from 0) that cut each other off when they are in one group (30 5t 08, 0: in none), as hats do: heard on a SEQTRAK.
+const CHOKES = [[3, 4], [5, 6]], groupAt = t => [0x30, 0x50 | t, 8];   // Hat 1 and 2, Perc 1 and 2
+const choked = groups => groups[0] !== 0 && groups[0] === groups[1];
+
+/** Switches the choke of a track and its partner; { track: on } of both, as the instrument has it then. */
+export async function setChoke(link, track, on) {
+    const at = CHOKES.findIndex(pair => pair.includes(track)), pair = CHOKES[at];
+    if (!pair) throw new SequencerError(`track ${track + 1} has no choke: it is for the pairs ${CHOKES.map(p => p.map(t => t + 1).join(' and ')).join(', ')}`);
+    const groups = async () => (await link.readAll(pair.map(groupAt))).map(byte);
+    if (choked(await groups()) !== on) for (const t of pair) await link.write(groupAt(t), [on ? at + 1 : 0]);
+    if (choked(await groups()) !== on) throw new SequencerError('The instrument did not take the choke');
+    return Object.fromEntries(pair.map(t => [t, on]));
+}
+
+// What the instrument never tells: which tracks are muted ({ track: { cc: value } }), which cut each other off ({ track: on }), and the project it is in.
 export async function quietState(link, tracks) {
     const mute = CONTROLS.find(c => c.cc === 23);
-    const [current, ...muted] = await link.readAll([[1, 0x10, 0x15], ...tracks.map(mute.at)]);
+    const pairs = CHOKES.filter(pair => pair.every(t => tracks.includes(t)));
+    const [current, ...rest] = await link.readAll([[1, 0x10, 0x15], ...tracks.map(mute.at), ...pairs.flat().map(groupAt)]);
+    const muted = rest.slice(0, tracks.length), groups = rest.slice(tracks.length).map(byte);
     if (!current.length) throw new SequencerError('The instrument does not tell its project');
-    return { project: current[0], controls: Object.fromEntries(tracks.map((t, i) => [t, { [mute.cc]: mute.value(muted[i]) }])) };
+    const chokes = Object.fromEntries(pairs.flatMap((pair, i) => pair.map(t => [t, choked(groups.slice(i * 2, i * 2 + 2))])));
+    return { project: current[0], chokes, controls: Object.fromEntries(tracks.map((t, i) => [t, { [mute.cc]: mute.value(muted[i]) }])) };
 }
 
 const byAddress = new Map();

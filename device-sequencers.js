@@ -11,6 +11,9 @@ const folderName = target => deviceName(target).replace(/[^\w-]+/g, '_') || 'dev
 
 // The sequencers of the connected instruments, one request at a time for each, whatever their protocol: each speaks
 // through its driver (sequencer-drivers.js). Before anything is written, what was there goes to `folder`/<instrument>/<time>.json.
+// { track (from 0): something } with the tracks as people count them.
+const fromOne = byTrack => Object.fromEntries(Object.entries(byTrack).map(([track, value]) => [Number(track) + 1, value]));
+
 export class DeviceSequencers {
     constructor({ daw, folder, protocolOf, send, link, samplesOf = () => [], wavesOf = () => null, onPartType = () => {}, onSound = () => {}, onControl = () => {}, onPreset = () => {}, onScene = () => {}, onSongModeLeft = () => {} }) {
         Object.assign(this, { daw, folder, protocolOf, send, linkOptions: link, samplesOf, wavesOf, onPartType, onSound, onControl, onPreset, onScene, onSongModeLeft });
@@ -68,7 +71,8 @@ export class DeviceSequencers {
             sound_delete: () => this._deleteSound(needs('sounds'), link, args),
             sound_send: () => this._sendSound(needs('sounds'), link, args), own_sounds: async () => ({ sounds: await needs('sounds').list(link) }),
             part_types: () => this._partTypes(target, driver, needs('partType'), link, args), track_state: () => this._trackState(needs('trackState'), link, args), quiet_state: () => this._quietState(driver, needs('quietState'), link, args),
-            set_part_type: () => this._setPartType(target, driver, link, args) }[op];
+            set_part_type: () => this._setPartType(target, driver, link, args),
+            track_choke: async () => ({ chokes: fromOne(await needs('setChoke')(link, args.part - 1, args.on)) }) }[op];
         if (!action) throw new SequencerError(`unknown action "${op}"`);
         while (this.reading.has(target)) await this.reading.get(target);
         if (this.busy.has(target)) throw new SequencerError('the instrument is still busy with the previous request');
@@ -512,9 +516,9 @@ export class DeviceSequencers {
     }
 
     async _quietState({ sounds }, quietState, link, { parts }) {
-        const { project, controls } = await quietState(link, parts.map(part => part - 1));
+        const { project, controls, chokes = {} } = await quietState(link, parts.map(part => part - 1));
         // Another number of free sounds: some were made or removed on the instrument.
-        return { project, ...(sounds ? { freeSounds: await sounds.free(link) } : {}), controls: Object.fromEntries(Object.entries(controls).map(([track, values]) => [Number(track) + 1, values])) };
+        return { project, ...(sounds ? { freeSounds: await sounds.free(link) } : {}), controls: fromOne(controls), chokes: fromOne(chokes) };
     }
 
     // Asked when the instrument was connected: whether it is in song mode is learnt with it.

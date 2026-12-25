@@ -235,6 +235,8 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .device-circle[hidden] { display: none; }
 .device-circle-dot { width: 18px; height: 18px; border: 2px solid var(--red); border-radius: 50%; }
 .device-solo .device-circle-dot { border-color: var(--amber); }
+.device-choke .device-circle-dot { border-color: var(--accent); }
+.device-choke.on .device-circle-dot { background: var(--accent); }
 .device-mute.on .device-circle-dot { background: var(--red); }
 .device-solo.on .device-circle-dot { background: var(--amber); }
 .device-circle-name { font-size: .625rem; line-height: 1; }

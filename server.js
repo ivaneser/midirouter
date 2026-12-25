@@ -556,6 +556,19 @@ function noteTrackState(port, { values = {}, controls = {} }) {
     for (const [kept, news] of [[known.values, values], [known.controls, controls]]) for (const [part, of] of Object.entries(news)) kept[part] = { ...kept[part], ...of };
     router._broadcast({ type: 'device-sound-values', port, values, controls });
 }
+// The tracks of an instrument that can cut each other off (two hats): { part: on }. Asked for with the mutes, or just switched.
+const chokesMessage = port => ({ type: 'device-chokes', port, chokes: trackStates.get(port)?.chokes ?? {} });
+function noteChokes(port, chokes) {
+    const known = trackStates.get(port);
+    if (!known || Object.entries(chokes).every(([part, on]) => known.chokes?.[part] === on)) return;
+    known.chokes = { ...known.chokes, ...chokes };
+    router._broadcast(chokesMessage(port));
+}
+async function setChoke(port, part, on) {
+    const result = await router.sequencer(port, 'track_choke', { part, on });
+    if (result.ok) noteChokes(port, result.chokes);
+    return result;
+}
 function readTrackState(port, parts, { keepSounds = false, tries = 3 } = {}) {
     router.sequencer(port, 'track_state', { parts, keepSounds }).then(result => {
         if (result.ok) noteTrackState(port, result);
@@ -597,6 +610,7 @@ async function pollQuietState() {
         if (!result.ok) continue;
         const changed = Object.fromEntries(Object.entries(result.controls).filter(([part, values]) => Object.entries(values).some(([cc, value]) => known.controls[part]?.[cc] !== value)));
         if (Object.keys(changed).length) noteTrackState(port, { controls: changed });
+        noteChokes(port, result.chokes);
         if (known.project !== undefined && known.project !== result.project) readTrackState(port, trackParts(port));
         known.project = result.project;
         if (known.freeSounds !== undefined && known.freeSounds !== result.freeSounds) readOwnSounds(port);
@@ -723,6 +737,7 @@ const mcp = createMcpServer({
     ownSounds: name => ownSounds.get(name) ?? [],
     deleteOwnSound,
     changePartType,
+    setChoke,
     presetName: (target, channel, program) => router.presetNames.get(`${deviceChannelKey(target)}:${channel}:${program}`) ?? null,
     waitPresetName: (target, channel, program, ms) => new Promise(resolve => {
         const key = `${deviceChannelKey(target)}:${channel}:${program}`;
@@ -908,6 +923,7 @@ function startServer() {
         for (const message of deviceLists()) ws.send(JSON.stringify(message));
         for (const port of portNames()) if (switchableParts(port).length) ws.send(JSON.stringify(partTypeMessage(port)));
         for (const port of portNames()) if (trackStates.has(port)) ws.send(JSON.stringify(soundValuesMessage(port)));
+        for (const port of portNames()) if (trackStates.get(port)?.chokes) ws.send(JSON.stringify(chokesMessage(port)));
         for (const port of portNames()) if (ownSounds.has(port)) ws.send(JSON.stringify(ownSoundsMessage(port)));
         ws.send(JSON.stringify({ type: 'audio-quality', quality: audioSettings.quality }));
         ws.send(JSON.stringify({ type: 'audio-packing', packing: audioSettings.packing }));
@@ -1132,6 +1148,14 @@ function startServer() {
                         if (typeof message.target === 'string' && Number.isInteger(message.part) && typeof message.partType === 'string') {
                             changePartType(message.target, message.part, message.partType)
                                 .then(result => ws.send(JSON.stringify({ type: 'device-part-type-result', target: message.target, part: message.part, ...result })))
+                                .catch(error => console.error('[SEQUENCER]', error.message));
+                        }
+                        break;
+                    case 'device-choke':
+                        // From the C of a track header: every page gets the new state, the one that asked also why it did not work.
+                        if (typeof message.target === 'string' && Number.isInteger(message.part) && typeof message.on === 'boolean') {
+                            setChoke(message.target, message.part, message.on)
+                                .then(result => ws.send(JSON.stringify(result.ok ? chokesMessage(message.target) : { ...chokesMessage(message.target), error: result.error })))
                                 .catch(error => console.error('[SEQUENCER]', error.message));
                         }
                         break;
