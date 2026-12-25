@@ -141,56 +141,7 @@ export class DeviceManager {
 
     updateOwnSounds({ port, sounds }) {
         this.ownSounds.set(deviceChannelKey(port), sounds || []);
-        this._setDeletingSound(null);   // also when its answer was lost with the connection
         this.refreshPresetLabels();
-    }
-
-    // The own sounds a track can play, each with a button that deletes it from the instrument. They need not be loaded for it.
-    _ownSoundsList(dev, baseKey, range, label) {
-        const list = document.createElement('div');
-        list.className = 'own-sounds';
-        list.setAttribute('aria-label', `${label}: own sounds`);
-        list._draw = () => {
-            const sounds = this._ownSoundsOf(baseKey, range());
-            list.replaceChildren(...sounds.map(sound => {
-                const row = document.createElement('div'), name = document.createElement('span'), remove = document.createElement('button');
-                const deleting = this._deletingSound === `${dev.id}:${sound.preset}`;
-                row.className = 'own-sound';
-                name.textContent = `${sound.preset} · ${sound.name} (${sound.group})`;
-                remove.type = 'button';
-                remove.textContent = deleting ? 'Deleting…' : 'Delete';
-                remove.disabled = Boolean(this._deletingSound);   // one at a time
-                remove.setAttribute('aria-label', `Delete ${sound.name} from the instrument`);
-                remove.addEventListener('click', () => {
-                    if (window.app?.ws?.readyState !== WebSocket.OPEN) { window.app?.log?.('Connect to the router to delete a sound.'); return; }
-                    if (!confirm(`Delete "${sound.name}" from ${dev.displayName}?\n\nIt cannot be undone. Projects and sessions that use this sound lose it.`)) return;
-                    this._setDeletingSound(`${dev.id}:${sound.preset}`);
-                    window.app.ws.send(JSON.stringify({ type: 'own-sound-delete', target: dev.id, preset: sound.preset, name: sound.name }));
-                });
-                row.append(name, remove);
-                return row;
-            }));
-            if (sounds.length) return;
-            const none = document.createElement('div');
-            none.className = 'own-sound';
-            none.textContent = 'No sounds of your own for this track.';
-            list.appendChild(none);
-        };
-        list._draw();
-        return list;
-    }
-
-    _setDeletingSound(key) {
-        this._deletingSound = key;
-        globalThis.document?.querySelectorAll?.('.own-sounds').forEach(list => list._draw());
-    }
-
-    ownSoundDeleted({ port, preset, name, ok, error }) {
-        if (ok) this.ownSounds.set(deviceChannelKey(port), (this.ownSounds.get(deviceChannelKey(port)) || []).filter(sound => sound.preset !== preset));
-        this._setDeletingSound(null);
-        this.refreshPresetLabels();
-        window.app?.log?.(ok ? `"${name}" is deleted from the instrument.` : `"${name}" is not deleted: ${error}`);
-        if (!ok) window.alert?.(`"${name}" is not deleted: ${error}`);
     }
 
     // Presets (0-based programs) of a device that belong to a group; every program for "All" or when groups are unknown.
@@ -604,10 +555,6 @@ export class DeviceManager {
                 if (select._shown[position].textContent !== text) select._shown[position].textContent = text;
             });
             select.value = program == null || !shown.includes(program) ? '' : String(program);   // a preset outside the shown group is not listed
-            if (select._manageOwn) {
-                select._manageOwn.hidden = select.dataset.group !== USER_SOUNDS || !own.length;
-                if (select._manageOwn.hidden) { select._manageOwn.setAttribute('aria-expanded', 'false'); select.closest?.('.device-item')?.querySelector('.own-sounds')?.remove(); }
-            }
             if (select._star) {
                 const starred = program != null && this.favorites.get(this.presetFiles.get(baseKey))?.has(program + 1);
                 select._star.textContent = starred ? '★' : '☆';
@@ -1100,21 +1047,6 @@ export class DeviceManager {
             });
             presets.appendChild(star);
             presets.appendChild(reset);
-            const manage = document.createElement('button');
-            manage.type = 'button';
-            manage.className = 'device-program-own';
-            manage.textContent = '🗑';
-            manage.title = 'Delete sounds of your own from the instrument';
-            manage.setAttribute('aria-label', `${label}: delete own sounds`);
-            manage.setAttribute('aria-expanded', 'false');
-            manage.hidden = true;   // shown while the group USER SOUNDS is chosen
-            manage.addEventListener('click', () => {
-                const open = el.querySelector('.own-sounds');
-                if (open) open.remove(); else el.appendChild(this._ownSoundsList(dev, baseKey, () => presetLabel._range, label));
-                manage.setAttribute('aria-expanded', String(!open));
-            });
-            presetLabel._manageOwn = manage;
-            presets.appendChild(manage);
         }
         el.appendChild(presets);
         const channel = document.createElement('select');

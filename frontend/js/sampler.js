@@ -241,7 +241,8 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
             render();
             next();
         },
-        // For the own samples (own-samples.js): the chosen pad, how many pads there are from it on, and pieces for them.
+        // For the own samples (own-samples.js): the instrument, the chosen pad, how many pads there are from it on, and pieces for them.
+        target: () => target,
         pad: () => chosen,
         room: () => pads.length - chosen + 1,
         free: () => Boolean(online && !busy && pad()),

@@ -474,10 +474,6 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .device-program-controls .device-program-reset { font-size: 1rem; }
 .device-program-controls .device-program-favorites { font-size: 1.1rem; }
 .device-program-controls .device-program-favorites.starred { color: #f5b400; }
-.own-sounds { flex: 1 0 100%; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px; padding-top: 10px; border-top: 1px solid var(--line); }
-.own-sound { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; padding: 4px 4px 4px 10px; border: 1px solid var(--line); border-radius: 9px; font-size: .8125rem; }
-.own-sound span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.own-sound button { flex: 0 0 auto; min-height: 44px; }
 .device-program-controls .device-program-star { font-size: 1.1rem; }
 .device-program-controls .device-program-star.starred { color: #f5b400; }
 .midi-knob.bipolar input.midi-knob-input { cursor: ew-resize; }

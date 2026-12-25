@@ -96,7 +96,36 @@ export function setupOwnSamples({ send, sampler, tempo = () => 120, doc = docume
     const goal = destination([['pad', () => `Sampler pad ${sampler.pad()}`], ['', () => 'Only the router']]);
     const pick = button('Choose file…', 'Bring an audio file (up to 3 minutes)', () => file.click());
     const uploader = make('div', { className: 'sample-cutter sample-upload', hidden: true }, ...goal.nodes, pick);
-    box.append(make('div', { className: 'sampler-choice' }, list, add, record, remove, status, file), uploader, canvas, cutter, maker);
+    // The sounds of the user that are in the instrument: there they can be deleted, without a track that plays them.
+    const inside = new Map();   // instrument -> its sounds
+    let deleting = null;
+    const soundList = make('select');
+    soundList.setAttribute('aria-label', 'User sound');
+    soundList.addEventListener('change', () => render());
+    const mySounds = () => inside.get(sampler.target()) ?? [];
+    const removeSound = button('Delete', 'Delete this sound from the instrument', () => {
+        const target = sampler.target(), sound = mySounds().find(s => String(s.preset) === soundList.value);
+        if (!sound || !confirm(`Delete the sound "${sound.name}" from the instrument?\n\nIt cannot be undone. Projects and sessions that use it lose it.`)) return;
+        deleting = sound.name;
+        send({ type: 'own-sound-delete', target, preset: sound.preset, name: sound.name });
+        tell(`Deleting "${sound.name}"…`);
+        render();
+    });
+    const keeper = make('div', { className: 'sample-cutter', hidden: true }, make('label', {}, 'User sounds', soundList), removeSound);
+    function renderSounds() {
+        const sounds = mySounds(), of = `${sampler.target()}\n${sounds.map(s => `${s.preset} ${s.name}`).join('\n')}`;
+        keeper.hidden = !sounds.length;
+        if (soundList.dataset.of !== of) {
+            const was = soundList.value;
+            soundList.dataset.of = of;
+            soundList.replaceChildren(make('option', { value: '', textContent: 'Choose a sound' }), ...[...new Set(sounds.map(s => s.type))].map(type => make('optgroup', { label: words(type) },
+                ...sounds.filter(s => s.type === type).map(s => make('option', { value: String(s.preset), textContent: `${s.preset} · ${s.name} (${s.group})` })))));
+            soundList.value = sounds.some(s => String(s.preset) === was) ? was : '';
+        }
+        soundList.disabled = Boolean(deleting);
+        removeSound.disabled = Boolean(deleting) || !soundList.value;
+    }
+    box.append(make('div', { className: 'sampler-choice' }, list, add, record, remove, status, file), uploader, canvas, cutter, maker, keeper);
 
     const tell = (text, bad = false) => { status.textContent = text; status.classList.toggle('error', bad); };
     async function ask(query, options) {
@@ -214,6 +243,7 @@ export function setupOwnSamples({ send, sampler, tempo = () => 120, doc = docume
         }
         list.value = name;
         remove.hidden = !name;
+        renderSounds();
         goal.update('Name of the file');
         add.classList.toggle('on', !uploader.hidden);
         add.setAttribute('aria-expanded', String(!uploader.hidden));
@@ -255,6 +285,14 @@ export function setupOwnSamples({ send, sampler, tempo = () => 120, doc = docume
             if (result.ok) { tell(''); open(result.name, true); } else tell(result.error, true);
             render();
         },
-        disconnected() { recording = false; render(); },
+        /** The user's sounds in an instrument, as the router read them. */
+        updateSounds({ port, sounds }) { inside.set(port, sounds ?? []); render(); },
+        soundDeleted({ port, preset, name: sound, ok, error }) {
+            deleting = null;
+            if (ok) inside.set(port, (inside.get(port) ?? []).filter(s => s.preset !== preset));
+            tell(ok ? `"${sound}" is deleted from the instrument` : `"${sound}" is not deleted: ${error}`, !ok);
+            render();
+        },
+        disconnected() { recording = false; deleting = null; render(); },
     };
 }
