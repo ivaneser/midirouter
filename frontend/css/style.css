@@ -803,5 +803,5 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .sample-cutter label { display: flex; align-items: center; gap: 6px; font-size: .75rem; color: var(--muted); }
 .sample-cutter input { width: 72px; }
 .sample-cutter .sound-name { width: 170px; }
-.sample-cutter + .sample-cutter { margin-top: 8px; }
+.sample-cutter + .sample-cutter, .sample-upload { margin-top: 8px; }
 .sample-cutter select { flex: 0 0 130px; }

@@ -2,7 +2,7 @@
 import { RATE, METHODS, commonGain, cutPiece, sliceAudio } from './sample-slice.js?v=1';
 import { noteName } from './piano-roll.js?v=61';
 
-const MAX_SECONDS = 180;
+const MAX_SECONDS = 180, MAX_SENT = 16;   // in the router, in the instrument
 const LABELS = { hits: 'Hits', equal: 'Equal parts', beats: 'Beats' };
 const time = samples => `${(samples / RATE).toFixed(2)} s`;
 /** A file name as a sample name: only what the router takes, up to 40 characters. */
@@ -32,7 +32,7 @@ export function setupOwnSamples({ send, sampler, tempo = () => 120, doc = docume
     list.addEventListener('change', () => open(list.value));
     const file = make('input', { type: 'file', accept: 'audio/*,.wav,.aif,.aiff,.mp3,.m4a,.flac,.ogg', hidden: true });
     file.addEventListener('change', () => { const [picked] = file.files; file.value = ''; if (picked) upload(picked); });
-    const add = button('Upload', 'Bring an audio file (up to 3 minutes)', () => file.click());
+    const add = button('Upload', 'Bring an audio file (up to 3 minutes) and choose where it goes', () => { uploader.hidden = !uploader.hidden; render(); });
     const record = button('Record', 'Record what the router hears, from the first sound on', () => {
         recording = !recording;
         send(recording ? { type: 'sample-record', name: freeName(samples.map(s => s.name)) } : { type: 'sample-record' });
@@ -56,18 +56,47 @@ export function setupOwnSamples({ send, sampler, tempo = () => 120, doc = docume
     const one = button('', 'Send the marked piece to the chosen pad', () => sampler.sendOwn(name, [slices[chosen]]));
     const all = button('', 'Send the pieces to the pads, from the chosen one on', () => sampler.sendOwn(name, slices.slice(0, sampler.room())));
     const cutter = make('div', { className: 'sample-cutter' }, method, count.label, bpm.label, beats.label, one, all);
-    // The marked piece as a sound of the instrument, played over the keys.
-    const type = make('select', { title: 'The list of the instrument it goes to' }), category = make('select', { title: 'Its category in that list' });
-    type.setAttribute('aria-label', 'Type of sound'); category.setAttribute('aria-label', 'Category');
-    const words = text => text[0].toUpperCase() + text.slice(1), options = values => values.map(value => make('option', { value, textContent: words(value) }));
-    const root = make('select', { title: 'The note that is heard in the sample: this key plays it as it is' }, ...Array.from({ length: 128 }, (_, n) => make('option', { value: String(n), textContent: noteName(n) })));
-    root.value = '60';
-    const title = make('input', { type: 'text', className: 'sound-name' });
-    const listCategories = () => category.replaceChildren(...options(sampler.sounds().types[type.value]));
-    type.addEventListener('change', listCategories);
-    const asSound = button('', 'Make the marked piece a new sound in the list of the instrument', () => sampler.sendSound(name, slices[chosen], { type: type.value, category: category.value, note: Number(root.value), title: soundName(title.value || name, sampler.sounds().nameLength) }));
-    const maker = make('div', { className: 'sample-cutter' }, make('label', {}, 'Sound', type), category, make('label', {}, 'Note in it', root), make('label', {}, 'Name', title), asSound);
-    box.append(make('div', { className: 'sampler-choice' }, list, add, record, remove, status, file), canvas, cutter, maker);
+    // Where audio goes in the instrument: one of `extra` ([value, text]) or a type of its sounds, played over the keys.
+    const words = text => text[0].toUpperCase() + text.slice(1);
+    function destination(extra = []) {
+        const type = make('select', { title: 'Where it goes in the instrument' }), category = make('select', { title: 'The kind of sound: its category in the list of the instrument' });
+        type.setAttribute('aria-label', 'Destination'); category.setAttribute('aria-label', 'Category');
+        const root = make('select', { title: 'The note that is heard in the sample: this key plays it as it is' }, ...Array.from({ length: 128 }, (_, n) => make('option', { value: String(n), textContent: noteName(n) })));
+        root.value = '60';
+        const title = make('input', { type: 'text', className: 'sound-name' });
+        const note = make('label', {}, 'Note in it', root), named = make('label', {}, 'Name', title);
+        const isSound = () => Boolean(sampler.sounds()?.types[type.value]);
+        function kinds() {
+            if (isSound()) category.replaceChildren(...sampler.sounds().types[type.value].map(value => make('option', { value, textContent: words(value) })));
+            category.hidden = note.hidden = named.hidden = !isSound();
+        }
+        type.addEventListener('change', () => { kinds(); render(); });
+        return {
+            nodes: [make('label', {}, 'To', type), category, note, named], type, title, isSound,
+            /** The choices as they are now: [value, text] of each; what was chosen stays. */
+            update(placeholder) {
+                const sounds = sampler.sounds(), choices = [...extra.map(([value, text]) => [value, text()]), ...Object.keys(sounds?.types ?? {}).map(value => [value, `${words(value)} sound`])], of = choices.join();
+                if (type.dataset.of !== of) {
+                    const was = type.value;
+                    type.dataset.of = of;
+                    type.replaceChildren(...choices.map(([value, textContent]) => make('option', { value, textContent })));
+                    if (choices.some(([value]) => value === was)) type.value = was;
+                    else { type.value = choices[extra.length ? 0 : choices.length - 1]?.[0] ?? ''; kinds(); }
+                }
+                if (sounds) title.maxLength = sounds.nameLength;
+                title.placeholder = placeholder;
+            },
+            wanted: sample => ({ type: type.value, category: category.value, note: Number(root.value), title: soundName(title.value || sample, sampler.sounds().nameLength) }),
+        };
+    }
+    const place = destination();
+    const asSound = button('', 'Make the marked piece a new sound in the list of the instrument', () => sampler.sendSound(name, slices[chosen], place.wanted(name)));
+    const maker = make('div', { className: 'sample-cutter' }, ...place.nodes, asSound);
+    // Asked before a file is picked: the whole of it goes there at once.
+    const goal = destination([['pad', () => `Sampler pad ${sampler.pad()}`], ['', () => 'Only the router']]);
+    const pick = button('Choose file…', 'Bring an audio file (up to 3 minutes)', () => file.click());
+    const uploader = make('div', { className: 'sample-cutter sample-upload', hidden: true }, ...goal.nodes, pick);
+    box.append(make('div', { className: 'sampler-choice' }, list, add, record, remove, status, file), uploader, canvas, cutter, maker);
 
     const tell = (text, bad = false) => { status.textContent = text; status.classList.toggle('error', bad); };
     async function ask(query, options) {
@@ -90,13 +119,29 @@ export function setupOwnSamples({ send, sampler, tempo = () => 120, doc = docume
         if (exists && !confirm(`There is a sample "${wanted}" already. Replace it?`)) return tell('');
         tell('Sending…');
         const { ok, name: kept } = await ask(`?name=${encodeURIComponent(wanted)}&replace=1`, { method: 'POST', body: wavFile(mono) });
-        if (ok) { tell(''); await open(kept, true); }
+        if (!ok) return;
+        tell('');
+        await open(kept, true);
+        if (pcm && name === kept) deliver();
+    }
+    // The file that was just brought goes where the user chose; when it cannot, it waits in the router, and the page tells why.
+    function deliver() {
+        uploader.hidden = true;
+        if (goal.type.value) {
+            const all = { from: 0, to: pcm.length };
+            if (pcm.length > MAX_SENT * RATE) tell(`It is longer than ${MAX_SENT} s: mark a piece and send that`, true);
+            else if (!sampler.free()) tell('It is in the router: the instrument is busy, send it from here', true);
+            else if (goal.isSound()) sampler.sendSound(name, all, goal.wanted(name));
+            else sampler.sendOwn(name, [all]);
+        }
+        goal.title.value = '';
+        render();
     }
 
     async function open(wanted, again = false) {
         if (wanted === name && pcm && !again) return;
         stop();
-        name = wanted; pcm = null; slices = []; chosen = 0; title.value = '';
+        name = wanted; pcm = null; slices = []; chosen = 0; place.title.value = '';
         render();
         if (!wanted) return;
         try {
@@ -169,6 +214,9 @@ export function setupOwnSamples({ send, sampler, tempo = () => 120, doc = docume
         }
         list.value = name;
         remove.hidden = !name;
+        goal.update('Name of the file');
+        add.classList.toggle('on', !uploader.hidden);
+        add.setAttribute('aria-expanded', String(!uploader.hidden));
         record.textContent = recording ? 'Stop' : 'Record';
         record.classList.toggle('on', recording);
         const sounds = sampler.sounds();
@@ -183,10 +231,7 @@ export function setupOwnSamples({ send, sampler, tempo = () => 120, doc = docume
         all.hidden = fits < 2;
         one.disabled = all.disabled = !piece || !sampler.free();
         if (sounds) {
-            const types = Object.keys(sounds.types);
-            if (type.dataset.of !== types.join()) { type.dataset.of = types.join(); type.replaceChildren(...options(types)); type.value = types.at(-1); listCategories(); }
-            title.maxLength = sounds.nameLength;
-            title.placeholder = soundName(name, sounds.nameLength);
+            place.update(soundName(name, sounds.nameLength));
             asSound.textContent = `Piece ${chosen + 1} → sound`;
             asSound.disabled = !piece || !sampler.free();
         }
