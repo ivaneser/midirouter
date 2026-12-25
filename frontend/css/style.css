@@ -775,6 +775,7 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .sampler-pad:active { background: #2c3943; }
 /* Under every pad its switches; they share the width of the pad. */
 .sampler-slot { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.sampler-slot > .sampler-pad { flex: 1 1 auto; }   /* a long name makes the pads of its row as high */
 .sampler-switches { display: flex; flex-wrap: wrap; gap: 4px; }
 .sampler-switches button { flex: 1 1 auto; min-width: 0; min-height: 30px; padding: 2px 5px; font-size: .6875rem; font-weight: 500; white-space: nowrap; }
 .sampler-switches button.on { border-color: var(--accent); color: var(--accent); }
