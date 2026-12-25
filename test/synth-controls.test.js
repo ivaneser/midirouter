@@ -774,6 +774,19 @@ test('SEQTRAK shows its eleven fixed tracks, each with its own controls, channel
         assert.ok(kick.some(t => name(t) === 'Drum Pitch') && !kick.some(t => /Amount|ARP|Portamento/.test(name(t))));
         assert.ok(dx.some(t => name(t) === 'Amount') && !dx.some(t => name(t) === 'Drum Pitch'));
 
+        // Choke: one switch for a pair, left of the type of its tracks, and only while both have the same type.
+        const choke = n => findAll(cards[n - 1], el => /device-choke\b/.test(el.className || ''))[0], chokes = of => [4, 5, 6, 7].map(n => of(choke(n)));
+        assert.equal(choke(4).hidden, true, 'nothing is known of it yet');
+        manager.updatePartTypes({ port: 'seq', types: { 4: 'Drum', 5: 'Drum', 6: 'Drum', 7: 'Synth' } });
+        manager.updateChokes({ port: 'seq', chokes: { 4: true, 5: true, 6: false, 7: false }, pairs: [[4, 5], [6, 7]] });
+        assert.deepEqual([chokes(c => c.hidden), choke(3).hidden, choke(8).hidden], [[false, false, false, false], true, true]);
+        assert.ok(/device-part-type/.test(cards[3].children[cards[3].children.indexOf(choke(4)) + 1].className));
+        assert.deepEqual([chokes(c => c.classList.contains('on')), chokes(c => c.disabled)], [[true, true, false, false], [false, false, true, true]]);
+        manager.updatePartTypes({ port: 'seq', types: { 4: 'Drum', 5: 'Synth', 6: 'Synth', 7: 'Synth' } });
+        assert.deepEqual(chokes(c => c.disabled), [false, false, false, false], 'one that is on can still be switched off');
+        choke(6).listeners.click();
+        assert.deepEqual(sent.pop(), { type: 'device-choke', target: 'seq', part: 6, on: true });
+
         // Mute and solo: two circles per track. Solo is the mutes of all the others.
         const circle = (n, kind) => findAll(cards[n - 1], el => new RegExp(`device-${kind}\\b`).test(el.className || '') && el.type === 'button')[0];
         const filled = kind => cards.map((_, i) => circle(i + 1, kind).classList.contains('on') ? i + 1 : 0).filter(Boolean);

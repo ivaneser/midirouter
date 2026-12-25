@@ -59,10 +59,16 @@ export async function trackState(link, track) {
 const CHOKES = [[3, 4], [5, 6]], groupAt = t => [0x30, 0x50 | t, 8];   // Hat 1 and 2, Perc 1 and 2
 const choked = groups => groups[0] !== 0 && groups[0] === groups[1];
 
-/** Switches the choke of a track and its partner; { track: on } of both, as the instrument has it then. */
+export const CHOKE_PAIRS = CHOKES.map(pair => pair.map(t => t + 1));   // as people count them
+
+/** Switches the choke of a track and its partner, on only when both are of one type; { track: on } of both, as the instrument has it then. */
 export async function setChoke(link, track, on) {
     const at = CHOKES.findIndex(pair => pair.includes(track)), pair = CHOKES[at];
     if (!pair) throw new SequencerError(`track ${track + 1} has no choke: it is for the pairs ${CHOKES.map(p => p.map(t => t + 1).join(' and ')).join(', ')}`);
+    if (on) {
+        const [one, other] = (await link.readAll(pair.map(typeAt))).map(byte);
+        if (one !== other) throw new SequencerError(`tracks ${pair.map(t => t + 1).join(' and ')} are of different types: they cut each other off only when both have the same type`);
+    }
     const groups = async () => (await link.readAll(pair.map(groupAt))).map(byte);
     if (choked(await groups()) !== on) for (const t of pair) await link.write(groupAt(t), [on ? at + 1 : 0]);
     if (choked(await groups()) !== on) throw new SequencerError('The instrument did not take the choke');

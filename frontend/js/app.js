@@ -1,6 +1,6 @@
 /* === MIDI Router — auto-connect all to all === */
 
-import { DeviceManager } from './device-manager.js?v=138';
+import { DeviceManager } from './device-manager.js?v=139';
 import { DAWUI } from './daw-ui.js?v=102';
 import { ConfigEditor } from './config-editor.js';
 import { PianoRoll } from './piano-roll.js?v=61';

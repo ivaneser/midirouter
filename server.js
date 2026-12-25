@@ -557,7 +557,7 @@ function noteTrackState(port, { values = {}, controls = {} }) {
     router._broadcast({ type: 'device-sound-values', port, values, controls });
 }
 // The tracks of an instrument that can cut each other off (two hats): { part: on }. Asked for with the mutes, or just switched.
-const chokesMessage = port => ({ type: 'device-chokes', port, chokes: trackStates.get(port)?.chokes ?? {} });
+const chokesMessage = port => ({ type: 'device-chokes', port, chokes: trackStates.get(port)?.chokes ?? {}, pairs: trackStates.get(port)?.chokePairs ?? [] });
 function noteChokes(port, chokes) {
     const known = trackStates.get(port);
     if (!known || Object.entries(chokes).every(([part, on]) => known.chokes?.[part] === on)) return;
@@ -610,6 +610,7 @@ async function pollQuietState() {
         if (!result.ok) continue;
         const changed = Object.fromEntries(Object.entries(result.controls).filter(([part, values]) => Object.entries(values).some(([cc, value]) => known.controls[part]?.[cc] !== value)));
         if (Object.keys(changed).length) noteTrackState(port, { controls: changed });
+        known.chokePairs = result.chokePairs;
         noteChokes(port, result.chokes);
         if (known.project !== undefined && known.project !== result.project) readTrackState(port, trackParts(port));
         known.project = result.project;

@@ -77,7 +77,7 @@ export class DeviceManager {
         // SysEx sound parameters (the Blofeld's matrix and effect types) per device+channel+parameter index,
         // from the preset's sound dump and from what this page sent; and each model's SysEx description.
         this._sndpValues = new Map();
-        this._chokes = new Map();   // port -> { part: on }
+        this._chokes = new Map();   // port -> { on: { part: on }, pairs: [[part, part]] }
         this._sysexByModel = new Map();
         this.channels = {};
         this.programs = new Map();
@@ -476,6 +476,7 @@ export class DeviceManager {
             select.value = types?.[select.dataset.part] ?? '';
             select.disabled = false;
         });
+        this._syncMutes();   // the choke needs two tracks of one type
         document.querySelectorAll('.device-program-name, .device-program-group').forEach(select => {
             const dev = this.outputs.find(d => d.id === port);
             const part = select.dataset.part ?? select.closest('.device-part')?.querySelector('.device-part-type')?.dataset.part;
@@ -804,7 +805,7 @@ export class DeviceManager {
         if (shown !== this._headerKnobs) return;   // the cards were drawn again meanwhile
         if (!controls?.length) { this._synthControlCache.delete(model); return; }
         for (const definition of controlsForPart(controls, part).filter(c => c.header)) {
-            if (definition.mute) { box.appendChild(this._createMuteSolo({ device, model, part, definition }, partName)); continue; }
+            if (definition.mute) { box.appendChild(this._createMuteSolo({ device, model, part, definition }, partName, card)); continue; }
             const row = this._createDeviceControl(device, model, { ...definition, name: definition.header }, part);
             row.title = `${definition.name} (CC ${definition.cc})`;
             const input = row.querySelector('.midi-knob-input') ?? row.querySelector('input') ?? row.querySelector('select');
@@ -816,7 +817,7 @@ export class DeviceManager {
 
     // Mute and solo of a part as two circles. Mute is filled while the part is muted. Solo is filled while the part is the
     // only one that plays: it is made of the mutes of all parts, so the circles always agree, on every page.
-    _createMuteSolo(entry, partName) {
+    _createMuteSolo(entry, partName, card) {
         const box = document.createElement('div');
         box.className = 'device-mute-solo';
         const circle = (kind, letter, click) => {
@@ -844,8 +845,10 @@ export class DeviceManager {
         // The pair of tracks that cut each other off (two hats) has one switch, shown on both; the other tracks have none.
         entry.choke = circle('choke', 'C', () => {
             if (window.app?.ws?.readyState !== WebSocket.OPEN) { window.app?.log?.('Connect to the router to switch the choke.'); return; }
-            window.app.ws.send(JSON.stringify({ type: 'device-choke', target: entry.device.id, part: Number(entry.part), on: !this._chokes.get(entry.device.id)?.[entry.part] }));
+            window.app.ws.send(JSON.stringify({ type: 'device-choke', target: entry.device.id, part: Number(entry.part), on: !this._chokes.get(entry.device.id)?.on[entry.part] }));
         });
+        const type = card.querySelector('.device-part-type');
+        if (type) card.insertBefore(entry.choke, type);   // it depends on the types of both tracks
         this._headerKnobs.push(entry);
         this._syncMutes();
         return box;
@@ -882,17 +885,20 @@ export class DeviceManager {
             entry.solo.setAttribute('aria-pressed', String(solo));
             entry.solo.title = solo ? 'Solo: click to play all parts' : 'Solo: play only this part';
             entry.solo.hidden = this._mutesOf(entry.device).length < 2;
-            const choke = this._chokes.get(entry.device.id)?.[entry.part];
+            const known = this._chokes.get(entry.device.id), choke = known?.on[entry.part], types = partTypesOf(entry.device.id);
+            const partner = known?.pairs.find(pair => pair.includes(Number(entry.part)))?.find(part => part !== Number(entry.part));
+            const alike = partner !== undefined && types[partner] !== undefined && types[partner] === types[entry.part];
             entry.choke.hidden = choke === undefined;
+            entry.choke.disabled = !alike && !choke;   // one that is on can always be switched off
             entry.choke.classList.toggle('on', Boolean(choke));
             entry.choke.setAttribute('aria-pressed', String(Boolean(choke)));
-            entry.choke.title = choke ? 'Choke is on: this track and its partner cut each other off' : 'Choke is off: this track and its partner sound together';
+            entry.choke.title = choke ? 'Choke is on: this track and its partner cut each other off' : !alike ? 'Choke needs both tracks of the pair to have the same type' : 'Choke is off: this track and its partner sound together';
         }
     }
 
     // Which tracks cut each other off ({ part: on }), read from the instrument.
-    updateChokes({ port, chokes, error }) {
-        this._chokes.set(port, chokes ?? {});
+    updateChokes({ port, chokes, pairs, error }) {
+        this._chokes.set(port, { on: chokes ?? {}, pairs: pairs ?? [] });
         if (error) window.app?.log?.(`Choke not switched: ${error}`);
         this._syncMutes();
     }

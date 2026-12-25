@@ -515,10 +515,10 @@ export class DeviceSequencers {
         return { values, controls, sounds };
     }
 
-    async _quietState({ sounds }, quietState, link, { parts }) {
+    async _quietState({ sounds, chokePairs = [] }, quietState, link, { parts }) {
         const { project, controls, chokes = {} } = await quietState(link, parts.map(part => part - 1));
         // Another number of free sounds: some were made or removed on the instrument.
-        return { project, ...(sounds ? { freeSounds: await sounds.free(link) } : {}), controls: fromOne(controls), chokes: fromOne(chokes) };
+        return { project, ...(sounds ? { freeSounds: await sounds.free(link) } : {}), controls: fromOne(controls), chokes: fromOne(chokes), chokePairs };
     }
 
     // Asked when the instrument was connected: whether it is in song mode is learnt with it.

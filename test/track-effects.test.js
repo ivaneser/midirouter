@@ -56,7 +56,7 @@ test('mutes and the project are asked for; another request waits for a reading i
     const { h, seq } = hub();
     seq.receive([0xb4, 23, 127]);
     const [quiet, status] = await Promise.all([h.run('SEQTRAK', 'quiet_state', { parts: [4, 5] }), h.run('SEQTRAK', 'status')]);
-    assert.deepEqual(quiet, { project: 0, freeSounds: 2048, controls: { 4: { 23: 0 }, 5: { 23: 127 } }, chokes: { 4: false, 5: false } });
+    assert.deepEqual(quiet, { project: 0, freeSounds: 2048, controls: { 4: { 23: 0 }, 5: { 23: 127 } }, chokes: { 4: false, 5: false }, chokePairs: [[4, 5], [6, 7]] });
     assert.equal(status.project, 1);
 });
 
@@ -71,6 +71,10 @@ test('hats 1 and 2, and percs 1 and 2, cut each other off when they are switched
     assert.deepEqual([4, 5].map(group), [0, 0]);
     seq.mem.set(`48 ${0x50 | 6} 8`, [9]);   // made on the instrument: in two different groups
     assert.deepEqual(await chokes(), { 4: false, 5: false, 6: false, 7: false });
+    seq.mem.set('1 20 60', [2]);   // hat 2 is a synth track now
+    await assert.rejects(h.run('SEQTRAK', 'track_choke', { part: 4, on: true }), /tracks 4 and 5 are of different types/);
+    assert.deepEqual([4, 5].map(group), [0, 0]);
+    assert.deepEqual(await h.run('SEQTRAK', 'track_choke', { part: 4, on: false }), { chokes: { 4: false, 5: false } });
     await assert.rejects(h.run('SEQTRAK', 'track_choke', { part: 3, on: true }), /track 3 has no choke.*4 and 5, 6 and 7/);
 });
 
