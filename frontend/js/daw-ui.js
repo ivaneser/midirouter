@@ -1138,7 +1138,7 @@ Every pattern with notes of its ${parts.length} tracks becomes the clip with the
             const filled = msg.written.filter(w => w.notes > 0);
             const tracks = [...new Set(filled.map(w => w.track))];
             const dropped = msg.written.reduce((sum, w) => sum + (w.dropped || 0), 0);
-            this._flashSessionStatus(`Session written and checked: ${filled.length} pattern${filled.length === 1 ? "" : "s"} on track ${tracks.join(', ') || '–'}, everything else emptied${this._sceneText(msg)}${msg.samplesError ? `. The samples of the pads are not all there: ${msg.samplesError}` : msg.samples ? `, ${msg.samples} pads with their samples` : ''}${dropped ? `; ${dropped} notes left out (one note per step on drum tracks)` : ''}${msg.followsMidiClock ? '' : '. The instrument does not follow MIDI clock: set its MIDI Sync to Auto'}`);
+            this._flashSessionStatus(`Session written and checked: ${filled.length} pattern${filled.length === 1 ? "" : "s"} on track ${tracks.join(', ') || '–'}, everything else emptied${this._sceneText(msg)}${msg.samplesError ? `. The samples of the pads are not all there: ${msg.samplesError}` : msg.samples ? `, ${msg.samples} pads with their samples` : ''}${dropped ? `; ${dropped} notes left out (one note per step on drum tracks)` : ''}${msg.followsMidiClock ? '' : '. The instrument does not follow MIDI clock: set its MIDI Sync to Auto'}`, Boolean(msg.scenesError || msg.samplesError), msg.scenesError || msg.samplesError ? 15000 : 4000);
         } else if (msg.ok && msg.op === 'send_tracks') {
             const { track, pattern } = msg.written.at(-1);
             const dropped = msg.written.reduce((sum, w) => sum + (w.dropped || 0), 0);

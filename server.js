@@ -142,7 +142,7 @@ class MIDIRouterWorker {
                 this.partTypeRead?.(msg.target, { [msg.part]: msg.value });
                 break;
             case 'device_part_sound':
-                this.partSoundChanged?.(msg.target, msg.part, true);
+                this.partSoundChanged?.(msg.target, msg.part, 'own');
                 break;
             case 'device_controls_moved':
                 for (const { target, channel, cc, value } of msg.controls) this.showControl(target, channel, cc, value);
@@ -573,26 +573,28 @@ async function setChoke(port, part, on) {
     if (result.ok) noteChokes(port, result.chokes);
     return result;
 }
-function readTrackState(port, parts, { keepSounds = false, tries = 3 } = {}) {
-    router.sequencer(port, 'track_state', { parts, keepSounds }).then(result => {
+function readTrackState(port, parts, { keepSounds = false, sent = false, tries = 3 } = {}) {
+    router.sequencer(port, 'track_state', { parts, keepSounds, sent }).then(result => {
         if (result.ok) noteTrackState(port, result);
         // Busy with another request (a pattern written, a type read): later.
-        else if (tries > 1) setTimeout(() => readTrackState(port, parts, { keepSounds, tries: tries - 1 }), 1500);
+        else if (tries > 1) setTimeout(() => readTrackState(port, parts, { keepSounds, sent, tries: tries - 1 }), 1500);
         else console.log(`[DEVICES] Track settings of ${port} unknown: ${result.error}`);
     });
 }
 // A new sound brings its own settings: read them once the instrument has loaded it (several changes share one read).
-// `own`: it was chosen on the instrument, so its preset is read as well.
+// `by`: 'own': it was chosen on the instrument, so its preset is read as well; 'session': a loaded one sent it with its knob values.
 const stateRereads = new Map();
-router.partSoundChanged = (port, part, own = false) => {
+router.partSoundChanged = (port, part, by = 'chosen') => {
     if (!trackStates.has(port)) return;   // never read: the instrument cannot answer
-    const waiting = stateRereads.get(port) ?? { own: new Set(), chosen: new Set() };
-    waiting[own ? 'own' : 'chosen'].add(part);
+    const waiting = stateRereads.get(port) ?? { own: new Set(), session: new Set(), chosen: new Set() };
+    waiting[by].add(part);
     clearTimeout(waiting.timer);
     waiting.timer = setTimeout(() => {
         stateRereads.delete(port);
-        const own = [...waiting.own].filter(p => !waiting.chosen.has(p));
-        for (const [parts, keepSounds] of [[own, false], [[...waiting.chosen], true]]) if (parts.length) readTrackState(port, parts.sort((a, b) => a - b), { keepSounds });
+        const { own, session, chosen } = waiting;
+        for (const [parts, how] of [[[...own].filter(p => !session.has(p) && !chosen.has(p)), {}], [[...session].filter(p => !chosen.has(p)), { keepSounds: true, sent: true }], [[...chosen], { keepSounds: true }]]) {
+            if (parts.length) readTrackState(port, parts.sort((a, b) => a - b), how);
+        }
     }, 700);
     stateRereads.set(port, waiting);
 };
@@ -601,7 +603,7 @@ router.controlNoted = (target, channel, cc, value) => {
     for (const [port, { controls }] of trackStates) if (deviceChannelKey(port) === deviceChannelKey(target)) controls[channel] = { ...controls[channel], [cc]: value };
 };
 // A loaded session sent its own knob values and presets: the others are as the instrument has them.
-router.controlsRestored = () => { for (const port of trackStates.keys()) if (portNames().includes(port)) for (const part of trackParts(port)) router.partSoundChanged(port, part); };
+router.controlsRestored = () => { for (const port of trackStates.keys()) if (portNames().includes(port)) for (const part of trackParts(port)) router.partSoundChanged(port, part, 'session'); };
 // Mutes and the project are never told by the instrument: they are asked for while a page is open, and rarely when the answers
 // take long (Bluetooth), so that the notes keep their time.
 const QUIET_MS = 3000;

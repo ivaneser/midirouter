@@ -600,6 +600,14 @@ export const sameScenes = (a, b) => a.length === b.length && a.every((x, i) => [
     && ['patterns', 'muted'].every(k => x[k].every((v, t) => v === b[i][k][t])));
 
 export const inSongMode = async link => await link.byte(AT.mode) >= SONG_MODE;
+async function setSongMode(link, on) {
+    await link.write(AT.mode, [on ? SONG_MODE : 0]);
+    for (let i = 0; i < 5; i++) {
+        if (await inSongMode(link) === on) return;
+        await sleep(100);
+    }
+    throw new SequencerError(on ? 'The instrument did not go back into its song mode' : 'The instrument did not leave its song mode: leave it there, and send the scenes again');
+}
 
 async function scenesNow(link) {
     const all = await link.readAll(Array.from({ length: SCENES }, (_, i) => SCENE.info(i)));
@@ -639,12 +647,13 @@ async function putScenes(link, want) {
 export async function writeScenes(link, scenes, { project, was, keep }) {
     await assertStill(link);
     const before = await readScenes(link);
-    if (before.songMode) throw new SequencerError('The instrument is in song mode: leave it first, and enter it again to play the scenes');
     if (project != null && before.project !== project) throw new SequencerError(`Project ${before.project + 1} is chosen on the instrument now, not ${project + 1}. Read the scenes again`);
     if (was && !sameScenes(was, before.scenes)) throw new SequencerError('The scenes were changed on the instrument meanwhile. Read them again');
+    await keep({ project: before.project, scenes: before.scenes });
+    // In its song mode the instrument plays scenes it took before: it is left for the writing.
+    if (before.songMode) await setSongMode(link, false);
     const current = await link.byte(SCENE.current);
     const selected = await link.readAll(Array.from({ length: TRACKS }, (_, t) => AT.selected(t)));
-    await keep({ project: before.project, scenes: before.scenes });
     const put = async want => {
         try { await putScenes(link, want); } finally {
             // Making scenes changes the current one, and their patterns the selected ones.
@@ -660,6 +669,9 @@ export async function writeScenes(link, scenes, { project, was, keep }) {
             await put(before.scenes);
         } catch (again) { throw new SequencerError(`${error.message}. The old scenes could not be put back (${again.message}); their copy is kept`); }
         throw new SequencerError(`${error.message}. The old scenes were put back`);
+    } finally {
+        // Not worth an error: the scenes are there, and its song mode is one press away.
+        if (before.songMode) await setSongMode(link, true).catch(error => console.error(`[SEQUENCER] ${error.message}`));
     }
     return { project: before.project, scenes };
 }

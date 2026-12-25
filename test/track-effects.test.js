@@ -116,6 +116,9 @@ test('what was read replaces the remembered values and presets, but not a knob m
     worker._deviceStateRead('SEQTRAK', { controls }, asked);
     assert.deepEqual([...worker._deviceControls.values()].map(c => [c.channel, c.cc, c.value]), [[8, 91, 50], [9, 91, 99]], 'values nobody moved are not remembered');
     assert.deepEqual(controls[9], { 94: 7 }, 'the page keeps the newer value too');
+    const loaded = { 8: { 91: 48, 94: 7 } };
+    worker._deviceStateRead('SEQTRAK', { controls: loaded }, performance.now() + 1, true);
+    assert.deepEqual([loaded, [...worker._deviceControls.values()][0].value], [{ 8: { 94: 7 } }, 50], 'what a session has just sent stays as it is in the session');
     worker._deviceStateRead('SEQTRAK', { controls: {}, sounds: { 8: 100 } }, asked);
     assert.deepEqual(worker._exportDevicePresets(), [{ target: 'SEQTRAK', channel: 8, preset: 100, presetName: 'Bell' }]);
     assert.equal(worker._deviceControls.size, 1, 'another sound has knob values of its own');
@@ -129,4 +132,17 @@ test('what the instrument tells of its settings is shown, but not kept for the s
     worker._deviceMoved('SEQTRAK', 1, 91, 50);
     await new Promise(resolve => setTimeout(resolve, 80));
     assert.deepEqual([...worker._deviceControls.values()].map(c => [c.cc, c.value]), [[91, 50]], 'one set from the DAW keeps up');
+});
+
+test('the slider that most effects keep upside down is read as its controller has it', async () => {
+    const { h, seq } = hub(), read = async type => {
+        seq.mem.set(`49 ${0x21} 0`, [type >> 7, type & 127]);
+        for (const [l, v] of [[0x5c, 20], [0x5d, 107], [0x5e, 30]]) seq.mem.set(`1 17 ${l}`, [v]);
+        const c = (await h.run('SEQTRAK', 'track_state', { parts: [2] })).controls[2];
+        return [c[107], c[108], c[109]];
+    };
+    assert.deepEqual(await read(912), [20, 20, 30], 'AMP SIMULATOR 2');
+    assert.deepEqual(await read(1072), [20, 107, 30], 'UNI COMP DOWN');
+    assert.deepEqual(await read(1456), [107, 107, 30], 'BIT CRUSHER: its first one');
+    assert.deepEqual(await read(1660), [20, 20, 97], 'BEAT REPEAT: its third one too');
 });

@@ -1,7 +1,7 @@
 // The settings of an instrument's tracks as the values of the controls of its device file ({ cc: value }), read from the
 // instrument, and what it tells when one is changed on it. For the protocol of device-sequencer.js; the addresses are from
 // github.com/jaeggerr/seqtrak-docs, all of them answered by a SEQTRAK.
-import { DRUM_TYPE, MODEL, SequencerError, trackEffects, trackSound } from './device-sequencer.js';
+import { DRUM_TYPE, EFFECT_SNDP, MODEL, SequencerError, trackEffects, trackSound } from './device-sequencer.js';
 
 const byte = d => d[0];
 const SYNTH_TYPE = 2, DX_TRACK = 9;
@@ -40,6 +40,10 @@ const CONTROLS = [
     slider(102, 0, 0x59), slider(103, 0, 0x5a), slider(104, 0, 0x5b), slider(105, 1, 0x59), slider(106, 2, 0x59),
     slider(110, 0, 0x5f), slider(111, 0, 0x60), slider(112, 0, 0x61), slider(113, 1, 0x5f), slider(114, 1, 0x60), slider(115, 1, 0x61),
 ];
+// Most effects of a track have the position of their second slider upside down there: controller 20 is read as 107 (each of the 85
+// types measured on a SEQTRAK with controllers 20 and 100). The effects of the project have none like that.
+const UPRIGHT = new Set([0, 256, 272, 320, 336, 544, 672, 1040, 1072, 1080, 1456, 1593, 1595, 1711, 1712]);
+const INVERTED = { 107: type => type === 1456, 108: type => !UPRIGHT.has(type), 109: type => type === 1660 };
 const longSound = (t, type) => (t < 7 ? type === SYNTH_TYPE : t <= DX_TRACK);
 const typeAt = t => [1, 0x10 | t, 0x3c];
 
@@ -52,6 +56,7 @@ export async function trackState(link, track) {
     const answers = await link.readAll(wanted.map(c => c.at(track)), { missing: true });
     const controls = {};
     wanted.forEach((control, i) => { if (answers[i]?.length) controls[control.cc] = (control.value ?? byte)(answers[i]); });
+    for (const [cc, inverted] of Object.entries(INVERTED)) if (cc in controls && inverted(effects[EFFECT_SNDP.a])) controls[cc] = 127 - controls[cc];
     return { effects, controls, sound: await trackSound(link, track) };
 }
 

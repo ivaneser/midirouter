@@ -24,6 +24,7 @@ export class DeviceSequencers {
         this.padsBefore = new Map();   // instrument and pad -> the sample and settings it had before another sample was put there
         this.waves = new Map();   // instrument, number and name of an own sample -> its outline
         this.padsChanged = new Set();   // instrument and pad: another sample was put there through the router since the session was loaded or kept
+        this.writingScenes = new Set();
         this.songMode = new Set();   // instruments that play their own song: they choose the patterns, except on tracks that play a song of the DAW
     }
 
@@ -41,9 +42,10 @@ export class DeviceSequencers {
         if (this.links.get(port)?.receive(bytes)) return true;
         const told = this.driver(port)?.unasked?.(bytes);
         if (told?.partType) this.onPartType(port, told.partType.part, told.partType.value);
-        if (told?.songMode !== undefined) this._setSongMode(port, told.songMode);
+        const writing = this.writingScenes.has(port);   // it leaves its song mode only for that
+        if (told?.songMode !== undefined && !writing) this._setSongMode(port, told.songMode);
         // Its patterns are those of the scene now.
-        if (this.songMode.has(port) && (told?.songMode || told?.scene !== undefined)) this.onScene(port);
+        if (!writing && this.songMode.has(port) && (told?.songMode || told?.scene !== undefined)) this.onScene(port);
         if (told?.sound) this.onSound(port, told.sound.part);   // its effects may have changed with it
         if (told?.changed) this.onSound(port, told.changed.part);
         if (told?.control) this.onControl(port, told.control.part, told.control.cc, told.control.value);
@@ -288,6 +290,16 @@ export class DeviceSequencers {
         return this._put(target, driver, link, [{ track: track - 1, clips }]);
     }
 
+    async _writeScenes(target, driver, writeScenes, link, scenes, options) {
+        this.writingScenes.add(target);
+        try { return await writeScenes(link, scenes, options); } finally {
+            // Another link error is told by the writing itself.
+            const songMode = await driver.inSongMode?.(link).catch(() => undefined);
+            this.writingScenes.delete(target);
+            if (songMode !== undefined) this._setSongMode(target, songMode);
+        }
+    }
+
     // DAW tracks -> the instrument's tracks of the same channel: the clips with notes become patterns 1, 2, ...
     // From then on the instrument plays them and the router stays silent on these tracks.
     async _sendTracks(target, driver, link, { tracks, tempo }) {
@@ -520,7 +532,7 @@ export class DeviceSequencers {
             return { steps: 0, patterns, muted, solo: 0, elements: scene.elements };
         });
         let backup;
-        const { project } = await writeScenes(link, wanted, { project: now.project, was: now.scenes, keep: content => { backup = this._keep(target, content, 'scenes'); } });
+        const { project } = await this._writeScenes(target, driver, writeScenes, link, wanted, { project: now.project, was: now.scenes, keep: content => { backup = this._keep(target, content, 'scenes'); } });
         return { project: project + 1, scenes: wanted.length, backup, ...(unsure.size ? { notExported: [...unsure] } : {}) };
     }
 
@@ -564,7 +576,7 @@ export class DeviceSequencers {
         const name = backup ?? this._copies(target, 'scenes').at(-1);
         if (!name || !this._copies(target, 'scenes').includes(name)) throw new SequencerError(name ? `there is no copy "${name}" of scenes` : 'there is no copy of scenes to put back');
         const content = JSON.parse(readFileSync(join(this.folder, folderName(target), 'scenes', `${name}.json`), 'utf8'));
-        const { project, scenes } = await writeScenes(link, content.scenes, { project: content.project, keep: now => { this._keep(target, now, 'scenes'); } });
+        const { project, scenes } = await this._writeScenes(target, this.driver(target), writeScenes, link, content.scenes, { project: content.project, keep: now => { this._keep(target, now, 'scenes'); } });
         return { restored: name, project: project + 1, scenes: scenes.length };
     }
 

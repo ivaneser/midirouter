@@ -3953,7 +3953,7 @@ class MIDIRouterWorker {
             const result = msg.op === 'sampler_keep' ? await this._keepPadsOf(msg.target, { force: true })
                 : await this._sequencerHub().run(msg.target, msg.op, msg.op === 'sampler_restore' ? { pads: this._padsToRestore(msg.target) } : msg.args || {});
             if (msg.op === 'replace_project') Object.assign(result, await this._sendKeptPads(msg.target));
-            if (result.controls) this._deviceStateRead(msg.target, result, asked);
+            if (result.controls) this._deviceStateRead(msg.target, result, asked, msg.args?.sent);
             reply({ ok: true, ...result });
         } catch (error) {
             console.error('[SEQUENCER]', error instanceof SequencerError ? `${msg.op}: ${error.message}` : error);
@@ -3986,8 +3986,9 @@ class MIDIRouterWorker {
 
     // What was read from an instrument replaces what is remembered of it: its presets (`sounds`) and the values of knobs moved
     // earlier. Knobs nobody moved are not remembered: a session keeps only those that were. A knob moved while the reading
-    // (begun at `asked`) went on has a newer value than the one read, which is taken out of `controls`.
-    _deviceStateRead(target, { controls, sounds = {} }, asked) {
+    // (begun at `asked`) went on has a newer value than the one read, which is taken out of `controls`. So are the values a session
+    // has just `sent`: the instrument rounds some, and the session would change a little each time it is loaded and saved.
+    _deviceStateRead(target, { controls, sounds = {} }, asked, sent = false) {
         const catalog = this._deviceCatalog().forPort(target)?.presets?.presets;
         for (const [part, preset] of Object.entries(sounds)) {
             const channel = Number(part), known = this._devicePrograms?.get(`${deviceChannelKey(target)}:${channel}`);
@@ -3997,7 +3998,7 @@ class MIDIRouterWorker {
         }
         for (const [part, values] of Object.entries(controls)) for (const [cc, value] of Object.entries(values)) {
             const key = `${deviceChannelKey(target)}:${part}:${cc}`, known = this._deviceControls?.get(key);
-            if (this._controlMoves?.get(key) >= asked) delete values[cc];
+            if (this._controlMoves?.get(key) >= asked || (sent && known)) delete values[cc];
             else if (known) known.value = value;
         }
     }
