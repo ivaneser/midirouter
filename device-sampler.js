@@ -40,13 +40,13 @@ const POINTS = { start: 0x66, end: 0x6a, loopLength: 0x60 };
 export const SAMPLE_RATE = 44100, MAX_SAMPLE_SECONDS = 16;
 const CONTENT_MODE = [1, 0x10, 1], FREE_WAVES = [1, 0x10, 0x0d];
 const HEADER = 5, AUDIO = 0x0a, WAVEFORM = 9;     // kinds of content messages
-const FIRST_OWN = 8192, SOME_NUMBER = FIRST_OWN + 392;   // the instrument gives the waveform a number itself
+export const FIRST_OWN = 8192, SOME_NUMBER = FIRST_OWN + 392;   // the instrument gives the waveform a number itself
 const PACKET = 3000, BLOCK = 64, KEPT_NAME = 77;
 // The description of one sample ("keybank record"), as the instrument itself writes it, without rate and length. All its fixed
 // values matter: with zeros at 04, 09, 0A, 0D, 0E, 13 and 22 a SEQTRAK took the sample, and then hung on the first note
 // that played it, until it was switched off (tried twice). With these values it plays.
 const RECORD = Buffer.from('007f017fff4000003c40400100020501000000010000000000000000000000000000ffff', 'hex');
-const RECORD_BYTES = 64;
+const RECORD_BYTES = 64, ROOT = 8;   // the note that plays the audio as it is
 // How a pad sounds with a sample of its own at first: the values all factory samples have, played to the end.
 const NEUTRAL = { level: 100, pan: 0, pitch: 0, fine: 0, attack: 0, release: 50, eqLow: 0, eqHigh: 0, loop: false, oneShot: true };
 
@@ -158,7 +158,10 @@ export async function samplerStatus(link) {
 const to14 = n => [n >> 7, n & 127];
 
 /** Gives the instrument audio of its own: `pcm` is an Int16Array, mono, 44100 a second. The number of the new wave. */
-export async function sendWave(link, pcm) {
+export const sendWave = (link, pcm) => sendContent(link, pcm);
+
+/** The same for a content that has audio in it (device-sound.js): its kind of `header`, its `number` and its `last` part. */
+export async function sendContent(link, pcm, { root = FIRST_NOTE, header = HEADER, number = SOME_NUMBER, last } = {}) {
     if (!pcm.length || pcm.length > MAX_SAMPLE_SECONDS * SAMPLE_RATE) throw new SequencerError(`a sample is up to ${MAX_SAMPLE_SECONDS} seconds long`);
     await assertStill(link);
     if (!await link.byte(FREE_WAVES)) throw new SequencerError('The instrument has no room for more samples of its own');
@@ -168,11 +171,12 @@ export async function sendWave(link, pcm) {
     const record = Buffer.alloc(4 + RECORD_BYTES);
     record.writeUInt32LE(1, 0);
     RECORD.copy(record, 4);
+    record[4 + ROOT] = root;
     record.writeUInt32LE(SAMPLE_RATE, 4 + 0x24);
     record.writeUInt32LE(count - 1, 4 + 0x30);
     record.writeUInt32LE(count, 4 + 0x3c);
-    const put = async (kind, data) => {
-        const answer = await link.transfer([kind, ...to14(SOME_NUMBER)], data);
+    const put = async (kind, data, to = SOME_NUMBER) => {
+        const answer = await link.transfer([kind, ...to14(to)], data);
         if (answer.result) throw new SequencerError(`The instrument refused the sample (code ${answer.result})`);
         return answer;
     };
@@ -180,12 +184,13 @@ export async function sendWave(link, pcm) {
     await link.write(CONTENT_MODE, [1]);
     try {
         await wait();
-        await put(HEADER, [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, ...to28(1), ...to28(audio.length)]);
+        await put(header, [0, 1, 0, 0, 0, 0, 0, 0, 0, last ? 1 : 0, ...to28(1), ...to28(audio.length)], number);
         const stream = [0, 0, ...pack(audio)], packets = Math.ceil(stream.length / PACKET);
         for (let i = 0; i < packets; i++) await put(AUDIO, [...to14(packets), ...to14(i), ...stream.slice(i * PACKET, (i + 1) * PACKET)]);
-        const { assigned } = await put(WAVEFORM, [0, 1, 0, 0, ...pack(randomBytes(16)), 0, 0, 0, 0, ...Array(100).fill(0), 2, 0, 0, ...pack(record)]);
+        const { assigned } = await put(WAVEFORM, [0, 1, 0, 0, ...pack(randomBytes(16)), 0, 0, 0, 0, ...Array(100).fill(0), last ? 3 : 2, 0, 0, ...pack(record)]);
         if (assigned < FIRST_OWN) throw new SequencerError('The instrument did not tell where it put the sample');
-        return { wave: assigned - FIRST_OWN, length: count };
+        const end = last && await put(last.kind, last.data, last.number);
+        return { wave: assigned - FIRST_OWN, length: count, ...(end ? { last: end.assigned } : {}) };
     } finally {
         await link.write(CONTENT_MODE, [0]);
         await wait();

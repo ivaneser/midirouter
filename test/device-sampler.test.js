@@ -8,12 +8,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DAWEngine } from '../daw.js';
 import { DeviceCatalog } from '../device-catalog.js';
+import { SequencerError } from '../device-sequencer.js';
 import { DeviceSequencers } from '../device-sequencers.js';
 import { readDeviceConfig } from '../device-config.js';
 import { createMcpServer } from '../mcp-server.js';
 import { wavOf } from '../audio-record.js';
-import { SampleStore, handleSamplesRequest, readWav, recordSample, sendToPads } from '../samples.js';
+import { SampleStore, handleSamplesRequest, readWav, recordSample, sendAsSound, sendToPads } from '../samples.js';
 import { RATE, analyze, commonGain, cutPiece, findHits, sliceAudio } from '../frontend/js/sample-slice.js';
+import { soundName } from '../frontend/js/own-samples.js';
+import { SOUND_TYPES } from '../device-sound.js';
+import { driverFor } from '../sequencer-drivers.js';
 import { movePoint, samplesByGroup } from '../frontend/js/sampler.js';
 import { VirtualSeqtrak } from '../testing/virtual-seqtrak.js';
 
@@ -33,7 +37,7 @@ function setup(t) {
     const make = () => new DeviceSequencers({ daw, folder, protocolOf: () => 'patterns-7f1c0c', samplesOf: () => samples, send: (_, bytes) => synth.receive(Array.from(bytes)), link: { replyMs: 5, gapMs: 0, settleMs: 0 } });
     const sequencers = make();
     synth.reply = bytes => setImmediate(() => sequencers.receive(PORT, bytes));
-    return { synth, daw, folder, run: (op, args = {}) => sequencers.run(PORT, op, args) };
+    return { synth, daw, folder, sequencers, run: (op, args = {}) => sequencers.run(PORT, op, args) };
 }
 
 test('the pads are read, also when a dump is lost, and get the samples and values they are given', async t => {
@@ -88,6 +92,52 @@ test('own audio arrives as it was sent, described so that the instrument can pla
     await assert.rejects(run('sampler_send', { pad: 1, name: 'x', pcm: new Int16Array(17 * RATE) }), /up to 16 seconds/);
     daw.playing = true;
     await assert.rejects(run('sampler_send', { pad: 1, name: 'x', pcm }), /Stop the DAW/);
+});
+
+test('own audio becomes a sound in the list of the instrument', async t => {
+    const { synth, daw, run } = setup(t), pcm = tone(0.3), wanted = { type: 'synth', category: 'pad', name: 'Juno Pad', note: 57 };
+    const { sound, freeSounds } = await run('sound_send', { ...wanted, pcm });
+    assert.deepEqual([sound, freeSounds], [4096, 2047]);
+    const [{ content, wave }] = synth.sounds, { audio, root, playable } = synth.waves.get(wave);
+    assert.deepEqual([content.length, content[0x6d], content[0x6e], root, playable], [1792, 1, 5, 57, true]);
+    assert.equal(content.subarray(8, 24).toString('latin1'), '\0Juno Pa\0d\0\0\0\0\0\0');
+    assert.ok(pcm.every((v, i) => audio.readInt16LE(i * 2) === v));
+    assert.ok(synth.pads.every((pad, p) => (pad[0x41][3] << 7 | pad[0x41][4]) === p * 10), 'no pad changes');
+    assert.deepEqual(synth.mem.get('1 16 1'), [0], 'content mode is off again');
+    assert.deepEqual((await run('sampler_read')).soundTypes, SOUND_TYPES);
+
+    synth.refuseContent = true;
+    await assert.rejects(run('sound_send', { ...wanted, pcm }), /refused the sample \(code 7\)/);
+    synth.refuseContent = false;
+    await assert.rejects(run('sound_send', { ...wanted, category: 'kick', pcm }), /category of a synth sound/);
+    await assert.rejects(run('sound_send', { ...wanted, name: 'Звук', pcm }), /Latin letters/);
+    await assert.rejects(run('sound_send', { ...wanted, note: 128, pcm }), /0 to 127/);
+    synth.mem.set('1 16 9', [0, 0]);
+    await assert.rejects(run('sound_send', { ...wanted, pcm }), /no room for more sounds/);
+    daw.playing = true;
+    await assert.rejects(run('sound_send', { ...wanted, pcm }), /Stop the DAW/);
+    assert.equal(synth.sounds.length, 1);
+    assert.equal(soundName('Юно Pad é №1', 28), 'Pad e 1');
+    assert.equal(soundName('Звук', 28), 'Sound');
+});
+
+test('a sound whose answer is lost is sent once more, but never twice', async t => {
+    const { synth, sequencers, run } = setup(t), pcm = tone(0.1), wanted = { type: 'drum', category: 'snare', name: 'S', note: 60 };
+    await run('sampler_read');
+    const link = [...sequencers.links.values()][0], transfer = link.transfer.bind(link);
+    // The answers of the real one are waited for 10 s; here the loss is told at once.
+    let lose = 0x0a, after = false;
+    link.transfer = async (address, data) => {
+        if (address[0] !== lose) return transfer(address, data);
+        lose = null;
+        if (after) await transfer(address, data);
+        throw Object.assign(new SequencerError('lost'), { unanswered: true });
+    };
+    assert.equal((await run('sound_send', { ...wanted, pcm })).sound, 4096);
+    assert.equal(synth.sounds.length, 1);
+    lose = 7; after = true;
+    await assert.rejects(run('sound_send', { ...wanted, pcm }), /has a new sound, but did not confirm/);
+    assert.equal(synth.sounds.length, 2);
 });
 
 test('hits are found where they are, and the pieces follow the method', () => {
@@ -175,6 +225,7 @@ test('an LLM finds, sets, cuts and sends samples', async t => {
     const server = createMcpServer({
         catalog, getOutputs: () => [{ id: PORT, name: PORT }], getChannel: (name, part) => part || 1, getParts: () => [], getDawState: () => ({ tracks: [] }), presetName: () => null, sequencer,
         samples: store, samplesChanged: () => told.push('samples'), padsChanged: (...args) => told.push(args[1]), sendToPads: (target, what) => sendToPads({ store, sequencer }, target, what),
+        sendAsSound: (target, what) => sendAsSound({ store, sequencer }, target, driverFor('patterns-7f1c0c').sounds, what),
     });
     const call = async args => {
         const { result } = (await server.handlePost({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'device_sampler', arguments: args } })).body;
@@ -199,6 +250,10 @@ test('an LLM finds, sets, cuts and sends samples', async t => {
     assert.equal(synth.waves.size, 395);
     const one = await call({ device, action: 'send', name: 'Loop', pad: 1, from: 0.6, to: 0.8, title: 'Hit' });
     assert.deepEqual([one.pads[0].name, Math.round(one.pads[0].length * 100)], ['Hit', 20]);
+    const sound = await call({ device, action: 'sound', name: 'Loop', from: 0.6, to: 0.8, type: 'drum', category: 'snare', title: 'Crack' });
+    assert.deepEqual([sound.name, sound.type, sound.category, sound.note, sound.sound], ['Crack', 'drum', 'snare', 60, 4096]);
+    assert.match(await call({ device, action: 'sound', name: 'Loop', type: 'synth', category: 'violin' }), /must be one of: bass/);
+    assert.match(await call({ device, action: 'sound', name: 'Loop' }), /type must be drum or synth/);
     assert.match(await call({ device, action: 'send', name: 'Loop', pad: 1, from: 2 }), /inside the sample/);
     assert.deepEqual(await call({ action: 'delete', name: 'Loop' }), { deleted: 'Loop' });
     assert.deepEqual(await call({ action: 'list' }), { samples: [] });

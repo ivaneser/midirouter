@@ -151,6 +151,19 @@ export async function sendToPads({ store, sequencer }, target, { name, slices, p
     return { ...status, pads: sent.flatMap(r => r.pads), replaced: sent.map(r => r.replaced) };
 }
 
+/** Makes a sound of an instrument out of a sample or a piece of it; `sounds` is the driver's (sequencer-drivers.js). `note` is the one heard in it. */
+export async function sendAsSound({ store, sequencer }, target, sounds, { name, slice, type, category, title, note = 60, normalize = true }) {
+    if (!sounds) throw new SampleError('the router cannot make sounds in this instrument');
+    const pcm = store.read(name), piece = slice ?? { from: 0, to: pcm.length }, wanted = { type, category: category ?? sounds.types[type]?.[0], name: title ?? name, note };
+    if (!Number.isInteger(piece.from) || !Number.isInteger(piece.to) || piece.from < 0 || piece.to <= piece.from || piece.to > pcm.length) throw new SampleError('the piece is not inside the sample');
+    if (piece.to - piece.from > sounds.maxSeconds * RATE) throw new SampleError(`a sound holds up to ${sounds.maxSeconds} seconds: cut a piece`);
+    const problem = sounds.problem(wanted);
+    if (problem) throw new SampleError(problem);
+    const { ok, error, ...result } = await sequencer(target, 'sound_send', { ...wanted, pcm: cutPiece(pcm, piece, { gain: normalize ? commonGain(pcm, [piece]) : 1 }) });
+    if (!ok) throw new SampleError(error);
+    return result;
+}
+
 /**
  * The samples over HTTP, for the page and for scripts:
  *   GET    /samples                        { samples: [{ name, seconds }] }

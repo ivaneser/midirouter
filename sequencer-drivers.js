@@ -24,9 +24,12 @@
 //   sound as it is; every other note is that sound transposed, which the instrument shows as a changed pitch of the step.
 // A sampler track (sampler): { pads, channel (from 1), firstNote, status(link), read(link, pads) -> the pads, set(link, pad, values, length), load(link, pad, number),
 //   maxSeconds, sampleRate, send(link, pcm) -> { wave, length } (own audio into the instrument), put(link, pad, { wave, length, name }, values) }.
+// Own audio as a sound of the instrument, played over the keys (sounds): { types: { <type>: [categories] }, nameLength, maxSeconds, free(link),
+//   problem({ type, category, name, note }), send(link, pcm, { type, category, name, note }) -> { sound (its number), freeSounds } }.
 import * as p7f1c0c from './device-sequencer.js';
 import * as state7f1c0c from './device-state.js';
 import * as sampler7f1c0c from './device-sampler.js';
+import * as sound7f1c0c from './device-sound.js';
 
 export { SequencerError } from './device-sequencer.js';
 
@@ -58,6 +61,7 @@ const patterns7f1c0c = {
     writeScenes: p7f1c0c.writeScenes,
     sampler: { pads: sampler7f1c0c.PADS, channel: sampler7f1c0c.TRACK + 1, firstNote: sampler7f1c0c.FIRST_NOTE, status: sampler7f1c0c.samplerStatus, read: sampler7f1c0c.readPads, set: sampler7f1c0c.setPad, load: sampler7f1c0c.loadSample,
         maxSeconds: sampler7f1c0c.MAX_SAMPLE_SECONDS, sampleRate: sampler7f1c0c.SAMPLE_RATE, send: sampler7f1c0c.sendWave, put: sampler7f1c0c.putWave },
+    sounds: { types: sound7f1c0c.SOUND_TYPES, nameLength: sound7f1c0c.NAME_LENGTH, maxSeconds: sampler7f1c0c.MAX_SAMPLE_SECONDS, free: sound7f1c0c.freeSounds, problem: sound7f1c0c.soundProblem, send: sound7f1c0c.sendSound },
 };
 
 export const DRIVERS = { 'patterns-7f1c0c': patterns7f1c0c };

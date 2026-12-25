@@ -61,6 +61,7 @@ export class DeviceSequencers {
             send_scenes: () => this._sendScenes(target, driver, needs('writeScenes'), link), import_scenes: () => this._importScenes(target, driver, needs('readScenes'), link), restore_scenes: () => this._restoreScenes(target, needs('writeScenes'), link, args),
             sampler_read: () => this._readSampler(target, needs('sampler'), link, args), sampler_set: () => this._setPad(target, needs('sampler'), link, args),
             sampler_load: () => this._loadSample(target, needs('sampler'), link, args), sampler_undo: () => this._undoSample(target, needs('sampler'), link, args), sampler_send: () => this._sendSample(target, needs('sampler'), link, args),
+            sound_send: () => this._sendSound(needs('sounds'), link, args),
             part_types: () => this._partTypes(target, driver, needs('partType'), link, args), track_state: () => this._trackState(needs('trackState'), link, args), quiet_state: () => this._quietState(needs('quietState'), link, args),
             set_part_type: () => this._setPartType(target, driver, link, args) }[op];
         if (!action) throw new SequencerError(`unknown action "${op}"`);
@@ -113,7 +114,8 @@ export class DeviceSequencers {
 
     async _readSampler(target, sampler, link, { pad } = {}) {
         const pads = this._padsOf(target, await sampler.read(link, pad === undefined ? undefined : [pad - 1]));
-        return { channel: sampler.channel, pads, ...(await sampler.status(link)) };
+        const { types, nameLength } = this.driver(target).sounds ?? {};
+        return { channel: sampler.channel, pads, ...(types ? { soundTypes: types, soundNameLength: nameLength } : {}), ...(await sampler.status(link)) };
     }
 
     async _setPad(target, sampler, link, { pad, values }) {
@@ -141,6 +143,12 @@ export class DeviceSequencers {
         if (this.daw.playing) throw new SequencerError('Stop the DAW first: the instrument plays nothing while it receives a sample');
         const result = await this._replaceSample(target, sampler, link, pad, async () => sampler.put(link, pad - 1, { ...await sampler.send(link, pcm), name }, values));
         return { ...result, ...(await sampler.status(link)) };
+    }
+
+    // Own audio becomes a sound in the instrument's list; no track and no pad changes.
+    async _sendSound(sounds, link, { pcm, ...wanted }) {
+        if (this.daw.playing) throw new SequencerError('Stop the DAW first: the instrument plays nothing while it receives a sound');
+        return { ...wanted, ...(await sounds.send(link, pcm, wanted)) };
     }
 
     async _undoSample(target, sampler, link, { pad }) {

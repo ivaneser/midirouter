@@ -42,6 +42,8 @@ export class VirtualSeqtrak {
         });
         this.pads.forEach((_, p) => this._factory(p, p * 10));
         for (const [key, value] of [['1 16 17', [0]], ['1 16 19', [3, 126]], ['1 16 13', [12, 112]], ['1 16 1', [0]], ['48 64 99', [0]]]) this.mem.set(key, value);
+        this.mem.set('1 16 9', [16, 0]);
+        this.sounds = [];   // its own ones, from 4096 on
         this.bank = [];
         this.content = null;
         this.played = [];
@@ -85,15 +87,21 @@ export class VirtualSeqtrak {
         const sum = b.slice(7, -1).reduce((n, v) => n + v, 0) % 128, size = b[5] << 7 | b[6];
         if (sum || size !== b.length - 9 || this.mem.get('1 16 1')[0] !== 1 || this.mem.get('1 16 32')[0] || this.refuseContent) return accept(7);
         const unpack = list => { const out = []; for (let i = 0; i < list.length; i += 8) for (let k = 1; k < 8 && i + k < list.length; k++) out.push((list[i] >> (7 - k) & 1) << 7 | list[i + k]); return Buffer.from(out); };
-        if (kind === 5) { this.content = { bytes: data.slice(14, 18).reduce((n, v) => n * 128 + v, 0), stream: [], next: 0 }; return accept(0); }
+        if (kind === 5 || kind === 3) { this.content = { bytes: data.slice(14, 18).reduce((n, v) => n * 128 + v, 0), stream: [], next: 0 }; return accept(0); }
         if (kind === 0x0a) {
             if ((data[2] << 7 | data[3]) !== this.content.next++) return accept(127);
             this.content.stream.push(...data.slice(4));
             return accept(0);
         }
+        if (kind === 7) {   // the sound, after its audio and waveform; it plays the wave that came with it
+            this.sounds.push({ content: unpack(data.slice(129)), wave: Math.max(...this.waves.keys()) });
+            const room = this.mem.get('1 16 9'), rest = (room[0] << 7 | room[1]) - 1;
+            this.mem.set('1 16 9', [rest >> 7, rest & 127]);
+            return accept(0, 4095 + this.sounds.length);
+        }
         const audio = unpack(this.content.stream.slice(2)), record = unpack(data.slice(130)).subarray(4), number = Math.max(...this.waves.keys()) + 1;
         if (audio.length !== this.content.bytes) return accept(127);
-        this.waves.set(number, { length: record.readUInt32LE(0x3c), audio, rate: record.readUInt32LE(0x24), playable: record[4] === 0xff && record[9] === 0x40 && record[0x0d] === 2 && record[0x22] === 0xff });
+        this.waves.set(number, { length: record.readUInt32LE(0x3c), audio, rate: record.readUInt32LE(0x24), root: record[8], playable: record[4] === 0xff && record[9] === 0x40 && record[0x0d] === 2 && record[0x22] === 0xff });
         const free = this.mem.get('1 16 13'), left = (free[0] << 7 | free[1]) - 1;
         this.mem.set('1 16 13', [left >> 7, left & 127]);
         accept(0, 8192 + number);

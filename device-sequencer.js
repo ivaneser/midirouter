@@ -148,7 +148,7 @@ export class SequencerLink {
         const body = [MODEL[2], ...address, ...data], sum = body.reduce((n, b) => n + b, 0) % 128;
         return new Promise((resolve, reject) => {
             const done = answer => { clearTimeout(timer); this.accepting = null; resolve({ result: answer[0], assigned: from14(answer[6], answer[7]) }); };
-            const timer = setTimeout(() => { this.accepting = null; reject(new SequencerError('The instrument stopped answering while it received the sample')); }, TRANSFER_MS);
+            const timer = setTimeout(() => { this.accepting = null; reject(Object.assign(new SequencerError('The instrument stopped answering while it received the sample'), { unanswered: true })); }, TRANSFER_MS);
             this.accepting = done;
             this.send([...HEAD, 0, MODEL[0], MODEL[1], ...to14(body.length), ...body, (128 - sum) % 128, 0xf7]);
         });

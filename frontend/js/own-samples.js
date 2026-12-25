@@ -1,11 +1,14 @@
 /* === Own samples of the router: bring an audio file or record what it hears, cut it, send the pieces to the pads. === */
 import { RATE, METHODS, commonGain, cutPiece, sliceAudio } from './sample-slice.js?v=1';
+import { noteName } from './piano-roll.js?v=61';
 
 const MAX_SECONDS = 180;
 const LABELS = { hits: 'Hits', equal: 'Equal parts', beats: 'Beats' };
 const time = samples => `${(samples / RATE).toFixed(2)} s`;
 /** A file name as a sample name: only what the router takes, up to 40 characters. */
 export const sampleName = file => file.normalize('NFC').replace(/\.[^.]*$/, '').replace(/[^\p{L}\p{N} _().#+-]+/gu, '_').replace(/^[^\p{L}\p{N}]+/u, '').slice(0, 40).trim() || 'Sample';
+/** A sample name as a sound of an instrument may be called: Latin letters, digits and signs. */
+export const soundName = (name, length) => name.normalize('NFD').replace(/[^ -~]+/g, '').trim().slice(0, length).trim() || 'Sound';
 /** A name nobody has: "Take 1", "Take 2", … */
 export const freeName = (names, base = 'Take') => { for (let i = 1; ; i++) if (!names.includes(`${base} ${i}`)) return `${base} ${i}`; };
 export function wavFile(pcm) {
@@ -53,7 +56,18 @@ export function setupOwnSamples({ send, sampler, tempo = () => 120, doc = docume
     const one = button('', 'Send the marked piece to the chosen pad', () => sampler.sendOwn(name, [slices[chosen]]));
     const all = button('', 'Send the pieces to the pads, from the chosen one on', () => sampler.sendOwn(name, slices.slice(0, sampler.room())));
     const cutter = make('div', { className: 'sample-cutter' }, method, count.label, bpm.label, beats.label, one, all);
-    box.append(make('div', { className: 'sampler-choice' }, list, add, record, remove, status, file), canvas, cutter);
+    // The marked piece as a sound of the instrument, played over the keys.
+    const type = make('select', { title: 'The list of the instrument it goes to' }), category = make('select', { title: 'Its category in that list' });
+    type.setAttribute('aria-label', 'Type of sound'); category.setAttribute('aria-label', 'Category');
+    const words = text => text[0].toUpperCase() + text.slice(1), options = values => values.map(value => make('option', { value, textContent: words(value) }));
+    const root = make('select', { title: 'The note that is heard in the sample: this key plays it as it is' }, ...Array.from({ length: 128 }, (_, n) => make('option', { value: String(n), textContent: noteName(n) })));
+    root.value = '60';
+    const title = make('input', { type: 'text', className: 'sound-name' });
+    const listCategories = () => category.replaceChildren(...options(sampler.sounds().types[type.value]));
+    type.addEventListener('change', listCategories);
+    const asSound = button('', 'Make the marked piece a new sound in the list of the instrument', () => sampler.sendSound(name, slices[chosen], { type: type.value, category: category.value, note: Number(root.value), title: soundName(title.value || name, sampler.sounds().nameLength) }));
+    const maker = make('div', { className: 'sample-cutter' }, make('label', {}, 'Sound', type), category, make('label', {}, 'Note in it', root), make('label', {}, 'Name', title), asSound);
+    box.append(make('div', { className: 'sampler-choice' }, list, add, record, remove, status, file), canvas, cutter, maker);
 
     const tell = (text, bad = false) => { status.textContent = text; status.classList.toggle('error', bad); };
     async function ask(query, options) {
@@ -82,7 +96,7 @@ export function setupOwnSamples({ send, sampler, tempo = () => 120, doc = docume
     async function open(wanted, again = false) {
         if (wanted === name && pcm && !again) return;
         stop();
-        name = wanted; pcm = null; slices = []; chosen = 0;
+        name = wanted; pcm = null; slices = []; chosen = 0; title.value = '';
         render();
         if (!wanted) return;
         try {
@@ -157,7 +171,9 @@ export function setupOwnSamples({ send, sampler, tempo = () => 120, doc = docume
         remove.hidden = !name;
         record.textContent = recording ? 'Stop' : 'Record';
         record.classList.toggle('on', recording);
+        const sounds = sampler.sounds();
         canvas.hidden = cutter.hidden = !pcm;
+        maker.hidden = !pcm || !sounds;
         if (!pcm) return;
         count.label.hidden = method.value === 'beats';
         bpm.label.hidden = beats.label.hidden = method.value !== 'beats';
@@ -166,6 +182,14 @@ export function setupOwnSamples({ send, sampler, tempo = () => 120, doc = docume
         all.textContent = fits < slices.length ? `First ${fits} → pads ${pad}–${pad + fits - 1}` : `All ${fits} → pads ${pad}–${pad + fits - 1}`;
         all.hidden = fits < 2;
         one.disabled = all.disabled = !piece || !sampler.free();
+        if (sounds) {
+            const types = Object.keys(sounds.types);
+            if (type.dataset.of !== types.join()) { type.dataset.of = types.join(); type.replaceChildren(...options(types)); type.value = types.at(-1); listCategories(); }
+            title.maxLength = sounds.nameLength;
+            title.placeholder = soundName(name, sounds.nameLength);
+            asSound.textContent = `Piece ${chosen + 1} → sound`;
+            asSound.disabled = !piece || !sampler.free();
+        }
         const about = piece ? `Piece ${chosen + 1} of ${slices.length}: ${time(piece.to - piece.from)}` : '';
         canvas.title = about;
         canvas.setAttribute('aria-label', `${name}. ${about}`);

@@ -17,7 +17,7 @@ import { scaleById } from './frontend/js/scales.js';
 import { serveLiveAudio } from './audio-capture.js';
 import { createAudioThread } from './audio-thread.js';
 import { serveRecording } from './audio-record.js';
-import { MAX_SECONDS, SampleError, SampleStore, handleSamplesRequest, recordSample, sendToPads } from './samples.js';
+import { MAX_SECONDS, SampleError, SampleStore, handleSamplesRequest, recordSample, sendAsSound, sendToPads } from './samples.js';
 import { driverFor } from './sequencer-drivers.js';
 import { createListenServer, listenOnFirstFree } from './listen-server.js';
 import { AudioSettings, PACKING_FRAMES } from './audio-settings.js';
@@ -493,6 +493,7 @@ const samplesToPads = (target, what, progress) => {
     const { pads, maxSeconds } = driverFor(deviceCatalog.mapFor(target)?.sequencer)?.sampler ?? {};
     return sendToPads({ store: sampleStore, sequencer: (...request) => router.sequencer(...request) }, target, { ...what, pads, maxSeconds }, progress);
 };
+const sampleToSound = (target, what) => sendAsSound({ store: sampleStore, sequencer: (...request) => router.sequencer(...request) }, target, driverFor(deviceCatalog.mapFor(target)?.sequencer)?.sounds, what);
 // A preset's profiled patch becomes the remembered NRPN values of the channel: the knobs show it without asking the synth.
 function storePatch(target, channel, index) {
     const values = deviceCatalog.storedPatch(target, index + 1);
@@ -696,6 +697,7 @@ const mcp = createMcpServer({
     sequencer: (target, op, args) => router.sequencer(target, op, args),
     samples: sampleStore, samplesChanged,
     sendToPads: (target, what) => samplesToPads(target, what, result => tellPads(target, 'sampler_send', result)),
+    sendAsSound: sampleToSound,
     padsChanged: (target, op, result) => tellPads(target, op, result),
     recordSample: (name, options) => recordSample(sampleStore, audioCapture, name, options).then(kept => { samplesChanged(); return kept; }),
     noteControl: (target, channel, cc, value) => router.noteControl(target, channel, cc, value),
@@ -1073,6 +1075,10 @@ function startServer() {
                         if (op === 'sampler_send') {
                             const { name, slices, pad } = args;
                             samplesToPads(target, { name, slices, pad }, (result, done, all) => { if (done < all) answer({ ...result, done, all }); tellPads(target, op, result, ws); })
+                                .then(result => answer({ ok: true, ...result }), error => { if (!(error instanceof SampleError)) console.error('[SAMPLER]', error); answer({ ok: false, error: error.message }); });
+                        } else if (op === 'sound_send') {
+                            const { name, slice, type, category, title, note } = args;
+                            sampleToSound(target, { name, slice, type, category, title, note })
                                 .then(result => answer({ ok: true, ...result }), error => { if (!(error instanceof SampleError)) console.error('[SAMPLER]', error); answer({ ok: false, error: error.message }); });
                         } else if (['sampler_read', 'sampler_set', 'sampler_load', 'sampler_undo'].includes(op)) {
                             router.sequencer(target, op, args).then(result => {

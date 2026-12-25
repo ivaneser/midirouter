@@ -3,7 +3,7 @@
 import { attachMidiKnob } from './midi-knob.js?v=27';
 import { createEnvelope, createLevels } from './universal-widgets.js?v=13';
 
-const RATE = 44100, BLOCK = 16, RETRY_MS = 1500, ANSWER_MS = 20000, SEND_MS = 90000;
+const RATE = 44100, BLOCK = 16, RETRY_MS = 1500, ANSWER_MS = 20000, SEND_MS = 90000, SOUND_MS = 180000;
 const both = value => (value > 0 ? `+${value}` : String(value));
 const seconds = samples => `${(samples / RATE).toFixed(samples < RATE ? 3 : 2)} s`;
 const KNOBS = [   // key, label, lowest, highest, value of a double click, text
@@ -33,7 +33,7 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
     const el = id => doc.getElementById(id);
     const panel = el('sampler-panel'), padBox = el('sampler-pads'), editor = el('sampler-editor'), status = el('sampler-status'), refresh = el('sampler-refresh');
     const make = (tag, props = {}, ...children) => { const node = Object.assign(doc.createElement(tag), props); node.append(...children); return node; };
-    let online = false, running = false, shown = false, target = null, channel = 11, pads = [], samples = [], chosen = 1;
+    let online = false, running = false, shown = false, target = null, channel = 11, pads = [], samples = [], chosen = 1, sounds = null;
     // One request at a time; values moved meanwhile wait together and go in the next one.
     let busy = null, timer = null, retry = null, waiting = new Map(), again = false, hear = null;
 
@@ -43,7 +43,7 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
     function request(op, args) {
         busy = { op, args };
         clearTimeout(timer);
-        timer = setTimeout(() => { busy = null; tell('No answer from the router', true); render(); }, op === 'sampler_send' ? SEND_MS : ANSWER_MS);
+        timer = setTimeout(() => { busy = null; tell('No answer from the router', true); render(); }, { sampler_send: SEND_MS, sound_send: SOUND_MS }[op] ?? ANSWER_MS);
         send({ type: 'device-sampler', target, op, args });
         if (op !== 'sampler_set') render();
     }
@@ -187,7 +187,7 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
     async function select(name) {
         if (target === name) return;
         target = name;
-        pads = []; samples = []; waiting = new Map(); busy = null;
+        pads = []; samples = []; sounds = null; waiting = new Map(); busy = null;
         tell('');
         render();
         if (!name) return;
@@ -225,8 +225,10 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
             if (mine) { clearTimeout(timer); busy = null; }
             if (msg.ok) {
                 if (msg.channel) channel = msg.channel;
-                put(msg.pads);
-                if (mine && msg.op === 'sampler_send') tell('Save the project on the instrument to keep it');
+                if (msg.soundTypes) sounds = { types: msg.soundTypes, nameLength: msg.soundNameLength };
+                put(msg.pads ?? []);
+                if (mine && msg.op === 'sound_send') tell(`"${msg.name}" is in the instrument: ${msg.type}, ${msg.category}`);
+                else if (mine && msg.op === 'sampler_send') tell('Save the project on the instrument to keep it');
                 else if (mine && msg.op !== 'sampler_set') tell('');
                 const heard = mine && hear && !running ? pads.find(p => p.pad === hear) : null;
                 if (heard) { play(target, channel, heard.note, true); setTimeout(() => play(target, channel, heard.note, false), 400); }
@@ -249,6 +251,14 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
             hear = chosen;
             request('sampler_send', { name, slices, pad: chosen });
             tell(slices.length > 1 ? `Sending: 0 of ${slices.length}` : 'Sending…');
+        },
+        // What sounds the instrument takes ({ types, nameLength }), or null; and one piece as a new sound in its list.
+        sounds: () => sounds,
+        sendSound(name, slice, wanted) {
+            if (busy || !sounds) return;
+            if (running) return tell('Stop the DAW first', true);
+            request('sound_send', { name, slice, ...wanted });
+            tell('Sending…');
         },
         connected(on) { online = on; busy = null; waiting.clear(); down.clear(); clearTimeout(timer); if (on) read(); render(); },
         playing(on) { running = on; },
