@@ -525,7 +525,7 @@ test('the scenes of the DAW go to the instrument as patterns and come back as cl
     assert.deepEqual(daw.scenes.map(s => s.clips[0]), [0, 2], 'pattern 3 has no clip here: the silent scene at the end is left out');
 });
 
-test('scenes that read back differently are put back; a running sequencer is left alone, song mode only for the writing', async t => {
+test('scenes that read back differently are put back; song mode and a running sequencer are left alone', async t => {
     const { synth, daw, run, sequencers } = setup(t);
     const original = structuredClone(synth.scenes);
     daw.setClipNotes(0, 0, [note(60, 0)], 1);
@@ -557,20 +557,8 @@ test('scenes that read back differently are put back; a running sequencer is lef
     synth.mem.set('1 16 23', [2]);
     await run('part_types', { parts: [8] });   // asked when it is connected
     assert.equal(sequencers.selectPattern(PORT, 1, 1), false);
-    // Song mode is left for the writing and entered again; the router takes neither for the user's doing.
-    const seen = [], receive = synth.receive.bind(synth);
-    synth.receive = bytes => { if (bytes[0] === 0xf0 && bytes[6] === 1 && bytes[7] === 0x10 && bytes[8] === 0x17 && bytes.length === 11) { seen.push(bytes[9]); mode(bytes[9] === 2); } receive(bytes); };
-    begun = left = 0;
-    assert.equal((await run('send_scenes')).scenes, 3);
-    assert.deepEqual([seen, synth.mem.get('1 16 23'), begun, left, sequencers.songMode.has(PORT)], [[0, 2], [2], 0, 0, true]);
-    synth.scenes = structuredClone(original);
-    synth.corruptScenes = true;
-    daw.setScenes([{ clips: [1] }, { clips: [1] }, { clips: [2] }]);
-    await assert.rejects(run('send_scenes'), /were put back/);
-    assert.deepEqual(synth.mem.get('1 16 23'), [2], 'after a failure too');
-    synth.corruptScenes = false;
-    synth.receive = receive;
-    synth.scenes = structuredClone(original);
+    await assert.rejects(run('send_scenes'), /song mode, nothing was written/);
+    assert.equal((await run('status')).songMode, true);
     synth.mem.set('1 16 23', [0]);
     synth.mem.set('1 16 32', [1]);
     await assert.rejects(run('send_scenes'), /running/);
@@ -596,14 +584,16 @@ test('the export and the import of the whole session take the scenes along', asy
     const read = await run('import_project');
     assert.equal(read.scenes, 2);
     assert.deepEqual(daw.scenes, scenes);
-    // A changed scene arrives in song mode as well.
+    // Nothing is written in song mode.
     synth.mem.set('1 16 23', [2]);
-    daw.setScenes([{ clips: [0, 0] }, { clips: [1, -1] }]);
-    const again = await run('replace_project', { tracks: [0, 1] });
-    assert.deepEqual([again.scenes, again.scenesError, synth.scenes.map(s => s[2 + 7]), synth.mem.get('1 16 23')], [2, undefined, [0, 1], [2]]);
+    daw.setClipNotes(0, 0, [note(65, 0)], 8);
+    const before = structuredClone([...synth.mem]);
+    await assert.rejects(run('replace_project', { tracks: [0, 1] }), /song mode, nothing was written/);
+    assert.deepEqual([...synth.mem], before);
+    synth.mem.set('1 16 23', [0]);
     // Scenes that cannot be written do not spoil the export of the patterns.
     synth.corruptScenes = true;
-    daw.setScenes([{ clips: [1, 0] }]);
+    daw.setScenes([{ clips: [1, 0] }, { clips: [1, -1] }]);
     const partly = await run('replace_project', { tracks: [0, 1] });
     assert.ok(partly.written.length);
     assert.match(partly.scenesError, /read back differently/);

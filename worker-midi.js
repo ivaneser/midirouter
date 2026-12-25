@@ -48,6 +48,7 @@ const MIDI_DEBUG = process.env.MIDI_DEBUG === '1';
 // Pause between the sounds of a restored session so a busy synth does not drop one.
 const PRESET_RESTORE_GAP_MS = 300;
 const CONTROL_GAP_MS = 40;   // between the values of a knob that is turned on an instrument
+const WRITES_PROJECT = new Set(['replace_project', 'send_scenes', 'restore_scenes', 'sampler_restore']);   // not in the song mode of the instrument
 const SCENE_LEAD_MS = 700;    // the next scene of the scenes' song is queued this long before the one that plays ends
 const PATTERN_LEAD_MS = 20;   // an instrument's pattern change goes this long before the clip switch (_queueDevicePattern)
 // A patch dump of ~1000 CCs takes about 2.5 s; it is complete once the synth has been quiet this long.
@@ -3945,14 +3946,31 @@ class MIDIRouterWorker {
         return this._waveFiles.get(id) ?? null;
     }
 
+    // Writes outside the song mode of the instrument and goes back into it at the end, after a failure too.
+    async _outsideSongMode(target, write) {
+        const { paused } = await this._askSampler(target, 'song_pause');
+        if (!paused) return write();
+        let result, back;
+        try { result = await write(); } finally {
+            back = await this._askSampler(target, 'song_resume').then(() => true, error => { console.error(`[SEQUENCER] ${error.message}`); return false; });
+        }
+        return { ...result, songModeLeft: !back };
+    }
+
+    async _runSequencer({ target, op, args = {} }) {
+        if (op === 'sampler_keep') return this._keepPadsOf(target, { force: true });
+        const result = await this._sequencerHub().run(target, op, op === 'sampler_restore' ? { pads: this._padsToRestore(target) } : args || {});
+        if (op === 'replace_project') Object.assign(result, await this._sendKeptPads(target));
+        return result;
+    }
+
     // Requests for the sequencer inside an instrument (see device-sequencers.js); the answer carries the request's id.
     async _sequencerRequest(msg) {
         const reply = result => parentPort?.postMessage({ type: 'device_sequencer_result', id: msg.id, ...result });
         try {
             const asked = performance.now();
-            const result = msg.op === 'sampler_keep' ? await this._keepPadsOf(msg.target, { force: true })
-                : await this._sequencerHub().run(msg.target, msg.op, msg.op === 'sampler_restore' ? { pads: this._padsToRestore(msg.target) } : msg.args || {});
-            if (msg.op === 'replace_project') Object.assign(result, await this._sendKeptPads(msg.target));
+            const run = () => this._runSequencer(msg);
+            const result = WRITES_PROJECT.has(msg.op) ? await this._outsideSongMode(msg.target, run) : await run();
             if (result.controls) this._deviceStateRead(msg.target, result, asked, msg.args?.sent);
             reply({ ok: true, ...result });
         } catch (error) {

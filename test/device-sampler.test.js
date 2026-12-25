@@ -494,3 +494,42 @@ test('a session file has the samples of the pads; loading it tells when the pads
     assert.deepEqual(keptIn([{ device: 'x', pads: [{ pad: 1 }, null, { pad: 2, sample: 3 }] }, 5]), [{ device: 'x', pads: [{ pad: 2, sample: 3 }] }]);
     assert.deepEqual(otherSamples([{ pad: 1, name: 'a', length: 5 }, { pad: 2, sample: 3, name: 'b' }, { pad: 3, empty: true }], [{ pad: 1, name: 'a', length: 5, sample: null }, { pad: 2, sample: 4 }, { pad: 3, sample: 1 }]).map(k => k.pad), [2]);
 });
+
+test('a whole session goes to an instrument in song mode: it is left before all writing and entered again at the end', async t => {
+    const { synth, daw, sequencers, run } = setup(t), worker = Object.create(MIDIRouterWorker.prototype), seen = [], left = [];
+    Object.assign(worker, { daw, _sequencers: sequencers, _broadcastState() {} });
+    sequencers.onSongModeLeft = () => left.push(1);
+    const receive = synth.receive.bind(synth), inMode = () => synth.mem.get('1 16 23')?.[0];
+    synth.receive = bytes => {
+        const mode = bytes[0] === 0xf0 && bytes[2] === 0x10 && bytes[6] === 1 && bytes[7] === 0x10 && bytes[8] === 0x17;
+        if (bytes[0] === 0xf0 && bytes[2] !== 0x30) seen.push(mode ? (bytes[9] ? 'enter' : 'leave') : inMode() ? 'write in song mode' : 'write');
+        receive(bytes);
+        if (mode) sequencers.receive(PORT, bytes);   // the instrument tells it, too
+    };
+    const { kept } = await run('sampler_keep', {});
+    await run('sampler_load', { pad: 1, sample: 99 });
+    sequencers.padsChanged.clear();
+    worker._keptPads = new Map([['SEQTRAK', kept]]);
+    daw.setClipNotes(0, 0, [{ note: 60, start: 0, dur: 1, velocity: 100 }], 8);
+    daw.setScenes([{ clips: [0] }]);
+    synth.mem.set('1 16 23', [2]);
+    sequencers.songMode.add(PORT);
+    seen.length = 0;
+    const send = () => worker._outsideSongMode(PORT, () => worker._runSequencer({ target: PORT, op: 'replace_project', args: { tracks: [0] } }));
+    const result = await send();
+    assert.deepEqual([result.scenes, result.scenesError, result.samples, result.songModeLeft], [1, undefined, 7, false]);
+    assert.deepEqual([seen[0], seen.at(-1), seen.includes('write in song mode'), seen.includes('write')], ['leave', 'enter', false, true]);
+    assert.deepEqual([inMode(), sequencers.songMode.has(PORT), left.length], [2, true, 0], 'nobody takes it for the doing of the user');
+    assert.equal((await run('sampler_read')).pads[0].sample, kept[0].sample);
+
+    await assert.rejects(worker._outsideSongMode(PORT, async () => { throw new Error('no'); }), /no/);
+    assert.equal(inMode(), 2, 'after a failure too');
+    synth.mem.set('1 16 32', [1]);
+    seen.length = 0;
+    await assert.rejects(send(), /running/);
+    assert.deepEqual([inMode(), seen], [2, []], 'a song that plays is not stopped');
+    synth.mem.set('1 16 32', [0]);
+    synth.mem.set('1 16 23', [0]);
+    assert.equal((await send()).songModeLeft, undefined);
+    assert.equal(inMode(), 0, 'outside song mode it stays outside');
+});

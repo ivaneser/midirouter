@@ -24,7 +24,7 @@ export class DeviceSequencers {
         this.padsBefore = new Map();   // instrument and pad -> the sample and settings it had before another sample was put there
         this.waves = new Map();   // instrument, number and name of an own sample -> its outline
         this.padsChanged = new Set();   // instrument and pad: another sample was put there through the router since the session was loaded or kept
-        this.writingScenes = new Set();
+        this.songPaused = new Set();   // instruments whose song mode the router left for a moment, to write into them
         this.songMode = new Set();   // instruments that play their own song: they choose the patterns, except on tracks that play a song of the DAW
     }
 
@@ -42,10 +42,10 @@ export class DeviceSequencers {
         if (this.links.get(port)?.receive(bytes)) return true;
         const told = this.driver(port)?.unasked?.(bytes);
         if (told?.partType) this.onPartType(port, told.partType.part, told.partType.value);
-        const writing = this.writingScenes.has(port);   // it leaves its song mode only for that
-        if (told?.songMode !== undefined && !writing) this._setSongMode(port, told.songMode);
+        const paused = this.songPaused.has(port);
+        if (told?.songMode !== undefined && !paused) this._setSongMode(port, told.songMode);
         // Its patterns are those of the scene now.
-        if (!writing && this.songMode.has(port) && (told?.songMode || told?.scene !== undefined)) this.onScene(port);
+        if (!paused && this.songMode.has(port) && (told?.songMode || told?.scene !== undefined)) this.onScene(port);
         if (told?.sound) this.onSound(port, told.sound.part);   // its effects may have changed with it
         if (told?.changed) this.onSound(port, told.changed.part);
         if (told?.control) this.onControl(port, told.control.part, told.control.cc, told.control.value);
@@ -67,6 +67,7 @@ export class DeviceSequencers {
         };
         const action = { status: () => driver.status(link), enable_replies: () => needs('enableReplies')(link), read: () => this._read(driver, link, args), write: () => this._write(target, driver, link, args),
             send_tracks: () => this._sendTracks(target, driver, link, args), replace_project: () => this._replaceProject(target, driver, link, args), import_tracks: () => this._importTracks(target, driver, link, args), import_project: () => this._importProject(target, driver, link, args), restore: () => this._restore(target, driver, link, args),
+            song_pause: () => this._pauseSong(target, driver, link), song_resume: () => this._resumeSong(target, driver, link),
             send_scenes: () => this._sendScenes(target, driver, needs('writeScenes'), link), import_scenes: () => this._importScenes(target, driver, needs('readScenes'), link), restore_scenes: () => this._restoreScenes(target, needs('writeScenes'), link, args),
             sampler_read: () => this._readSampler(target, needs('sampler'), link, args), sampler_set: () => this._setPad(target, needs('sampler'), link, args),
             sampler_load: () => this._loadSample(target, needs('sampler'), link, args), sampler_undo: () => this._undoSample(target, needs('sampler'), link, args), sampler_send: () => this._sendSample(target, needs('sampler'), link, args),
@@ -290,14 +291,21 @@ export class DeviceSequencers {
         return this._put(target, driver, link, [{ track: track - 1, clips }]);
     }
 
-    async _writeScenes(target, driver, writeScenes, link, scenes, options) {
-        this.writingScenes.add(target);
-        try { return await writeScenes(link, scenes, options); } finally {
-            // Another link error is told by the writing itself.
-            const songMode = await driver.inSongMode?.(link).catch(() => undefined);
-            this.writingScenes.delete(target);
-            if (songMode !== undefined) this._setSongMode(target, songMode);
+    // A project is written outside the song mode: { paused } tells whether it was left, and is to be entered again (song_resume).
+    async _pauseSong(target, driver, link) {
+        if (!driver.setSongMode || !await driver.inSongMode(link)) return { paused: false };
+        this.songPaused.add(target);
+        try { await driver.setSongMode(link, false); } catch (error) { this.songPaused.delete(target); throw error; }
+        return { paused: true };
+    }
+
+    async _resumeSong(target, driver, link) {
+        try { await driver.setSongMode(link, true); } finally {
+            const on = await driver.inSongMode(link).catch(() => false);
+            this.songPaused.delete(target);
+            this._setSongMode(target, on);
         }
+        return {};
     }
 
     // DAW tracks -> the instrument's tracks of the same channel: the clips with notes become patterns 1, 2, ...
@@ -315,6 +323,7 @@ export class DeviceSequencers {
     async _replaceProject(target, driver, link, { tracks, tempo = true }) {
         const { tracks: TRACKS, patterns: PATTERNS } = driver.limits;
         const planned = this._plan(driver, tracks);
+        await driver.assertNoSongMode?.(link);   // before the patterns: the scenes go with them
         const full = [...Array(TRACKS).keys()].map(track => {
             const own = planned.find(p => p.track === track);
             const clips = own ? [...own.clips] : [];
@@ -532,7 +541,7 @@ export class DeviceSequencers {
             return { steps: 0, patterns, muted, solo: 0, elements: scene.elements };
         });
         let backup;
-        const { project } = await this._writeScenes(target, driver, writeScenes, link, wanted, { project: now.project, was: now.scenes, keep: content => { backup = this._keep(target, content, 'scenes'); } });
+        const { project } = await writeScenes(link, wanted, { project: now.project, was: now.scenes, keep: content => { backup = this._keep(target, content, 'scenes'); } });
         return { project: project + 1, scenes: wanted.length, backup, ...(unsure.size ? { notExported: [...unsure] } : {}) };
     }
 
@@ -576,7 +585,7 @@ export class DeviceSequencers {
         const name = backup ?? this._copies(target, 'scenes').at(-1);
         if (!name || !this._copies(target, 'scenes').includes(name)) throw new SequencerError(name ? `there is no copy "${name}" of scenes` : 'there is no copy of scenes to put back');
         const content = JSON.parse(readFileSync(join(this.folder, folderName(target), 'scenes', `${name}.json`), 'utf8'));
-        const { project, scenes } = await this._writeScenes(target, this.driver(target), writeScenes, link, content.scenes, { project: content.project, keep: now => { this._keep(target, now, 'scenes'); } });
+        const { project, scenes } = await writeScenes(link, content.scenes, { project: content.project, keep: now => { this._keep(target, now, 'scenes'); } });
         return { restored: name, project: project + 1, scenes: scenes.length };
     }
 

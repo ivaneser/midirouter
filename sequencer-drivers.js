@@ -21,7 +21,7 @@
 //   when both are of one type), chokePairs: [[track, track]] (from 1);
 //   quietState gives the same of all of them as `chokes`.
 // A song of scenes (limits.scenes, limits.sceneSteps): readScenes(link) -> { project, songMode, scenes: [{ steps (0: automatic),
-//   patterns, solo, muted, elements }] }, writeScenes(link, scenes, { project, was, keep }), inSongMode(link); while songMode is on the
+//   patterns, solo, muted, elements }] }, writeScenes(link, scenes, { project, was, keep }), inSongMode(link), assertNoSongMode(link), setSongMode(link, on); while songMode is on the
 //   instrument chooses the patterns of its scenes, except on the tracks that play a song of the DAW.
 // Tracks with one sound (oneSound: { type, note }): a track of that type (the `value` of a type in the device file) plays `note` with the
 //   sound as it is; every other note is that sound transposed, which the instrument shows as a changed pitch of the step.
@@ -67,6 +67,8 @@ const patterns7f1c0c = {
     unasked: bytes => p7f1c0c.unasked(bytes) ?? state7f1c0c.toldControl(bytes),
     readScenes: p7f1c0c.readScenes,
     inSongMode: p7f1c0c.inSongMode,
+    assertNoSongMode: p7f1c0c.assertNoSongMode,
+    setSongMode: p7f1c0c.setSongMode,
     writeScenes: p7f1c0c.writeScenes,
     sampler: { pads: sampler7f1c0c.PADS, channel: sampler7f1c0c.TRACK + 1, firstNote: sampler7f1c0c.FIRST_NOTE, status: sampler7f1c0c.samplerStatus, read: sampler7f1c0c.readPads, set: sampler7f1c0c.setPad, mute: sampler7f1c0c.mutePads, load: sampler7f1c0c.loadSample,
         maxSeconds: sampler7f1c0c.MAX_SAMPLE_SECONDS, sampleRate: sampler7f1c0c.SAMPLE_RATE, send: sampler7f1c0c.sendWave, put: sampler7f1c0c.putWave, wave: sampler7f1c0c.readWave },
