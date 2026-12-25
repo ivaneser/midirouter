@@ -65,6 +65,13 @@ async function toRate({ rate, frames, at }) {
     return out;
 }
 
+/** The audio of a WAV file as the router keeps it: Int16Array, mono, 44100. */
+export function pcmOf(file) {
+    const wav = readWav(file);
+    if (wav.frames / wav.rate > MAX_SECONDS) throw new SampleError(`a sample may be ${MAX_SECONDS / 60} minutes long`);
+    return toRate(wav);
+}
+
 export class SampleStore {
     constructor(folder) { this.folder = folder; }
 
@@ -103,9 +110,7 @@ export class SampleStore {
 
     async import(name, file, options) {
         cleanName(name);
-        const wav = readWav(file);
-        if (wav.frames / wav.rate > MAX_SECONDS) throw new SampleError(`a sample may be ${MAX_SECONDS / 60} minutes long`);
-        return this.save(name, await toRate(wav), options);
+        return this.save(name, await pcmOf(file), options);
     }
 
     remove(name) {
@@ -116,24 +121,28 @@ export class SampleStore {
     }
 }
 
-/** Records what the router hears, from the first sound until `quietFor` seconds of silence or `signal`, as a new sample. */
-export async function recordSample(store, capture, name, { maxSeconds = 30, quietFor = 1.5, replace, signal } = {}) {
+/** Records what the router hears, from the first sound until `quietFor` seconds of silence or `signal`, as a new sample.
+ *  `listening` is called when a sound would be heard: the moment to play it. */
+export async function recordSample(store, capture, name, { maxSeconds = 30, quietFor = 1.5, replace, signal, listening } = {}) {
     cleanName(name);
     if (!replace && store.list().some(s => s.name === cleanName(name))) throw new SampleError(`there is a sample "${cleanName(name)}" already`);
     const release = capture.onDemand ? capture.hold() : () => {};
     try {
         const status = capture.onDemand ? await capture.ready(0.3) : capture.status();
         if (status.state !== 'live') throw new SampleError(status.error || 'the router hears no audio input now');
-        const { pcm, sampleRate, channels, heardSound } = await recordUntilQuiet(capture, { maxSeconds, quietFor, signal });
+        const recording = recordUntilQuiet(capture, { maxSeconds, quietFor, signal });
+        listening?.();
+        const { pcm, sampleRate, channels, heardSound } = await recording;
         if (!heardSound) throw new SampleError('nothing was heard');
         return await store.import(name, wavOf(pcm, sampleRate, channels), { replace });
     } finally { release(); }
 }
 
 /** Sends a sample, or its pieces [{ from, to }] one after another, to the pads of an instrument from `pad` on.
- *  `sequencer(target, op, args)` is the way to the instrument; `progress(result, done, all)` is told every piece. */
-export async function sendToPads({ store, sequencer }, target, { name, slices, pad, pads = 7, maxSeconds = 16, normalize = true, values, title }, progress = () => {}) {
-    const pcm = store.read(name), pieces = slices ?? [{ from: 0, to: pcm.length }];
+ *  `sequencer(target, op, args)` is the way to the instrument; `progress(result, done, all)` is told every piece.
+ *  `pcm` is audio that is not in the store. */
+export async function sendToPads({ store, sequencer }, target, { name, pcm = store.read(name), slices, pad, pads = 7, maxSeconds = 16, normalize = true, values, title }, progress = () => {}) {
+    const pieces = slices ?? [{ from: 0, to: pcm.length }];
     if (!Array.isArray(pieces) || !pieces.length || !pieces.every(s => Number.isInteger(s?.from) && Number.isInteger(s?.to) && s.from >= 0 && s.to > s.from && s.to <= pcm.length)) throw new SampleError('the pieces are not inside the sample');
     if (!Number.isInteger(pad) || pad < 1 || pad > pads) throw new SampleError(`the pads are 1-${pads}`);
     if (pad + pieces.length - 1 > pads) throw new SampleError(`${pieces.length} pieces do not fit on the pads from ${pad} on: there are ${pads}`);
