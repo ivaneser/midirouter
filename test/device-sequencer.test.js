@@ -35,6 +35,15 @@ test('clip notes become events on the grid (drum steps: at their middle), and ba
     assert.deepEqual(drum.events.map(e => e.tick), [60, 1919]);
 });
 
+test('two hits in one step of a drum track are kept when a step beside it is free', () => {
+    const drum = (...starts) => { const { events, dropped } = eventsOf(starts.map(s => note(60, s)), 16, true); return [events.map(e => e.tick), dropped]; };
+    assert.deepEqual(drum(1.67, 1.83), [[862, 960], 0], 'the later one goes to the start of the next step');
+    assert.deepEqual(drum(1.67, 1.83, 2), [[839, 938, 1020], 0], 'or the earlier one to the end of the step before');
+    assert.deepEqual(drum(1.5, 1.67, 1.83, 2), [[780, 862, 1020], 1], 'no room on either side');
+    assert.deepEqual(drum(1, 1.01), [[540], 1], 'one hit doubled');
+    assert.deepEqual(drum(1.72, 1.76), [[886], 1], 'too far from both edges');
+});
+
 test('many requests are on their way at once, fewer after a lost answer, and the answers keep their order', async () => {
     let waiting = 0, most = 0, lose = new Set();
     const link = new SequencerLink(bytes => {

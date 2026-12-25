@@ -15,6 +15,8 @@ export const TICKS_PER_BEAT = 480, TICKS_PER_STEP = 120, MAX_STEPS = 128, PATTER
 // Where a note on the grid stands in its step: tick 60 on a drum track (the instrument puts it there), tick 0 in an event
 // list. Measured on a SEQTRAK by its audio output: list notes at tick 60 sounded half a step late, drum notes on time.
 const CENTRE = 60;
+// Two hits in one step: one of them goes to the edge of a free step beside it, when that is at most this far (a third of a step).
+const MAX_NUDGE = 40, SAME_HIT = 12;
 const centreOf = drum => (drum ? CENTRE : 0);
 // A drum step plays with a chance: one of eight levels, 0-7 on the wire. Measured on a SEQTRAK by its audio (every step of a
 // pattern at one level, about 145 steps a level): 146, 133, 111, 96, 71, 54, 32 and 20 hits, so level n plays (8 - n) / 8 of
@@ -329,17 +331,34 @@ async function select(link, track, pattern) {
 
 // ---- Clips and events ----
 
-// Clip notes (beats) as events of a pattern of `steps` steps. A drum track has one note in a step: the first stays. On the
+function spreadHits(events, steps) {
+    const stepOf = e => Math.floor(e.tick / TICKS_PER_STEP), all = new Set(events.map(stepOf)), at = new Map();
+    let dropped = 0;
+    for (const event of events) {
+        const step = stepOf(event), first = at.get(step);
+        if (!first) { at.set(step, event); continue; }
+        if (event.tick - first.tick <= SAME_HIT) { dropped++; continue; }
+        const later = (step + 1) * TICKS_PER_STEP, earlier = step * TICKS_PER_STEP - 1;
+        const ways = [{ to: step + 1, tick: later, by: later - event.tick, event, stays: first }, { to: step - 1, tick: earlier, by: first.tick - earlier, event: first, stays: event }]
+            .filter(w => w.to >= 0 && w.to < steps && !all.has(w.to) && w.by <= MAX_NUDGE).sort((a, b) => a.by - b.by);
+        if (!ways.length) { dropped++; continue; }
+        const [{ to, tick, event: moved, stays }] = ways;
+        moved.tick = tick;
+        all.add(to);
+        at.set(to, moved).set(step, stays);
+    }
+    return { events: [...at.values()].sort((a, b) => a.tick - b.tick), dropped };
+}
+
+// Clip notes (beats) as events of a pattern of `steps` steps. A drum track has one note in a step: of two
+// hits close together one moves to the nearest edge of a free step beside it (some ms); without room, or as one hit doubled, the first stays. On the
 // other tracks the instrument ends a note where the same one begins again; it is sent that way, so that it reads back as sent.
 export function eventsOf(notes, steps, drum) {
-    const events = [], taken = new Set(), sounding = new Map();
+    const events = [], sounding = new Map();
     let dropped = 0, noChance = 0, outside = 0;
     for (const n of [...notes].sort((a, b) => a.start - b.start || b.velocity - a.velocity)) {
         if (n.start * 4 >= steps) { outside++; continue; }   // past the end of the pattern
         const tick = Math.min(steps * TICKS_PER_STEP - 1, Math.round(n.start * TICKS_PER_BEAT) + centreOf(drum));
-        const step = Math.floor(tick / TICKS_PER_STEP);
-        if (drum && taken.has(step)) { dropped++; continue; }
-        taken.add(step);
         const event = { tick, note: n.note, velocity: Math.max(1, Math.min(127, n.velocity || 80)), gate: Math.max(1, Math.min(MAX_GATE, Math.round(n.dur * TICKS_PER_BEAT))) };
         if (n.chance < 100) {
             if (drum) event.level = levelOf(n.chance);
@@ -353,7 +372,8 @@ export function eventsOf(notes, steps, drum) {
         }
         events.push(event);
     }
-    return { events, dropped: dropped + outside, noChance };
+    const spread = drum ? spreadHits(events, steps) : { events, dropped };
+    return { events: spread.events, dropped: spread.dropped + outside, noChance };
 }
 
 export const notesOf = events => events.filter(e => !e.raw || e.raw[2] === 0).map(e => ({

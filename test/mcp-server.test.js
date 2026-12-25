@@ -424,3 +424,22 @@ test('on a drum track with one sound the note sets its pitch; the answer warns w
     assert.ok((await call('play_notes', { device: 'SEQTRAK', channel: 1, notes: hit(55) })).data.pitchChanged);
     assert.equal(sent[0][1][1], 55);
 });
+
+test('a clip takes no note that begins after its end', async () => {
+    const { call, daw, state } = setup({ getParts: () => [], setPart: () => true });
+    state.tracks = [{ clips: [{ notes: 0 }] }];
+    state.metronomeBeatsPerMeasure = 3;
+    const at = start => [{ note: 60, start, duration: 0.25 }];
+    const set = args => call('daw_set_clip', { track: 0, slot: 0, channel: 1, ...args });
+    assert.match((await set({ steps: 64, notes: at(16) })).data, /at beat 16.*16 beats long.*last bar at 13/);
+    assert.ok((await set({ bars: 2, notes: at(6) })).error);
+    assert.equal(daw.length, 0);
+    assert.ok(!(await set({ steps: 64, notes: at(15.75) })).error);
+    assert.ok(!(await set({ bars: 2, notes: at(5.5) })).error);
+    assert.ok(!(await set({ notes: at(40) })).error, 'without a length the clip gets as long as its notes need');
+    daw.length = 0;
+    const made = await call('daw_create_session', { name: 'X', instruments: [{ device: 'microfreak', channel: 3 }], tracks: [{ channel: 3, clips: [{ notes: at(0) }, { steps: 64, notes: at(17.75) }] }] });
+    assert.match(made.data, /track 1: clip 2: 1 note\(s\) begin after the end/);
+    assert.ok((await call('daw_create_session', { name: 'X', beats_per_measure: 3, instruments: [{ device: 'microfreak', channel: 3 }], tracks: [{ channel: 3, clips: [{ bars: 1, notes: at(3) }] }] })).error, 'bars of the new session');
+    assert.equal(daw.length, 0, 'nothing was changed');
+});

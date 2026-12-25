@@ -56,7 +56,7 @@ export const TOOLS = [
         tracks: { type: 'array', minItems: 1, maxItems: 16, items: obj({ channel: CHANNEL, clips: { type: 'array', maxItems: 16, items: obj({ bars: { type: 'integer', minimum: 1, maximum: 64 }, steps: { type: 'integer', minimum: 1, maximum: 128, description: 'Length in 16th steps instead of whole bars (as a pattern of an instrument\'s own sequencer, 1-128)' }, notes: { type: 'array', minItems: 1, maxItems: 1024, items: obj({ note: NOTE, start: { type: 'number', minimum: 0, description: 'Beats from the clip start' }, duration: { type: 'number', exclusiveMinimum: 0, description: 'Beats' }, velocity: { type: 'integer', minimum: 1, maximum: 127 }, probability: { type: 'integer', minimum: 1, maximum: 100, description: 'Percent chance the note plays on each pass (default 100)' } }, ['note', 'start', 'duration']) } }, ['notes']) }, song: { type: 'array', maxItems: 256, items: { anyOf: [{ type: 'integer', minimum: -1, maximum: 15 }, { type: 'string', enum: ['00'] }] }, description: 'Optional song: 0-based numbers of this track\'s clips in the order they play round and round, e.g. [0, 1, 1, 2]; "00" (or -1) is a pause of one bar, e.g. [0, "00", "00", 1]. Start it later with daw_set_song' } }, ['channel']) },
         scenes: { ...SCENES, description: 'Optional scenes, in the order their song plays them: for each a clip number (0-based) or -1 for every track in the order of tracks. Start one with daw_scenes launch, or all one after another with daw_scenes song' },
     }, ['name', 'instruments', 'tracks']) },
-    { name: 'daw_set_clip', description: 'Write a looping clip without recording. Give device (its channel is used) or channel. notes: [{note, start beats, duration beats, velocity, probability %}], beat 0 = clip start. Length rounds up to whole bars (or set bars, or steps: 1-128 16ths for any length). Start it with daw_trigger_pad once daw_transport play is running.', inputSchema: obj({
+    { name: 'daw_set_clip', description: 'Write a looping clip without recording. Give device (its channel is used) or channel. notes: [{note, start beats, duration beats, velocity, probability %}], beat 0 = clip start, so the 4th bar of 4/4 begins at beat 12; a note must begin before the end of the clip. Length rounds up to whole bars (or set bars, or steps: 1-128 16ths for any length). Start it with daw_trigger_pad once daw_transport play is running.', inputSchema: obj({
         track: { type: 'integer', minimum: 0, maximum: 15 }, slot: { type: 'integer', minimum: 0, maximum: 15 }, device: DEVICE, channel: CHANNEL, bars: { type: 'integer', minimum: 1, maximum: 64 }, steps: { type: 'integer', minimum: 1, maximum: 128, description: 'Length in 16th steps instead of whole bars (as a pattern of an instrument\'s own sequencer, 1-128)' },
         notes: { type: 'array', maxItems: 1024, items: obj({ note: NOTE, start: { type: 'number', minimum: 0 }, duration: { type: 'number', exclusiveMinimum: 0 }, velocity: { type: 'integer', minimum: 1, maximum: 127 }, channel: { type: 'integer', minimum: 1, maximum: 16, description: 'Optional per-note MIDI channel, so one clip can drive several parts' }, probability: { type: 'integer', minimum: 1, maximum: 100, description: 'Percent chance the note plays on each pass (default 100)' } }, ['note', 'start', 'duration']) },
     }, ['track', 'slot', 'notes']) },
@@ -226,6 +226,12 @@ export function createMcpServer(ctx) {
         if (!Number.isInteger(steps) || steps < 1 || steps > 128) throw new ToolError('steps must be 1-128 (16th steps)');
         if (bars !== undefined) throw new ToolError('give bars or steps, not both');
     };
+    // A clip of a given length holds no note that begins after its end: it would never be heard as meant.
+    const checkInside = (notes, { bars, steps }, beatsPerBar) => {
+        const length = steps !== undefined ? steps / 4 : bars !== undefined ? bars * beatsPerBar : Infinity;
+        const late = notes.filter(n => n.start >= length);
+        if (late.length) throw new ToolError(`${late.length} note(s) begin after the end of the clip (the first at beat ${late[0].start}). The clip is ${length} beats long and beats count from 0: notes begin at 0 to below ${length}, its last bar at ${Math.max(0, length - beatsPerBar)}. Move them or make the clip longer`);
+    };
     // Everything daw_create_session needs, checked before anything changes.
     const checkScenes = (scenes, tracks) => {
         if (!Array.isArray(scenes) || scenes.length > 16) throw new ToolError('scenes must be a list of up to 16 scenes');
@@ -236,7 +242,7 @@ export function createMcpServer(ctx) {
             });
         });
     };
-    const planSession = ({ instruments, tracks }) => {
+    const planSession = ({ instruments, tracks, beats_per_measure: beatsPerBar = 4 }) => {
         if (!Array.isArray(instruments) || !instruments.length || instruments.length > 32) throw new ToolError('instruments must hold 1-32 entries');
         if (!Array.isArray(tracks) || !tracks.length || tracks.length > 16) throw new ToolError('tracks must hold 1-16 entries');
         const used = new Map();   // output name -> Map(part or 0 -> channel) as it will be
@@ -276,11 +282,13 @@ export function createMcpServer(ctx) {
                 const song = (track.song ?? []).map(songStep);
                 if (!Array.isArray(song) || song.length > 256 || song.some(step => !Number.isInteger(step) || step < -1 || step >= clips.length)) throw new ToolError(`song must list up to 256 clip numbers, 0-${clips.length - 1} (0-based, in this track's clips), or "00" for a pause of one bar`);
                 if (song.length && !song.some(step => step >= 0)) throw new ToolError('a song needs at least one clip, not only pauses');
-                return { channel: track.channel, song, clips: clips.map(clip => {
+                return { channel: track.channel, song, clips: clips.map((clip, c) => {
                     if (!Array.isArray(clip?.notes) || !clip.notes.length || clip.notes.length > 1024) throw new ToolError('each clip needs 1-1024 notes');
                     if (clip.bars !== undefined && (!Number.isInteger(clip.bars) || clip.bars < 1 || clip.bars > 64)) throw new ToolError('bars must be 1-64');
                     checkSteps(clip.steps, clip.bars);
-                    return { bars: clip.bars, steps: clip.steps, notes: cleanNotes(clip.notes) };
+                    const notes = cleanNotes(clip.notes);
+                    try { checkInside(notes, clip, beatsPerBar); } catch (error) { throw new ToolError(`clip ${c + 1}: ${error.message}`); }
+                    return { bars: clip.bars, steps: clip.steps, notes };
                 }) };
             } catch (error) { throw new ToolError(`track ${t + 1}: ${error.message}`); }
         });
@@ -615,7 +623,7 @@ export function createMcpServer(ctx) {
             if (typeof name !== 'string' || !/^[\w .-]{1,64}$/.test(name) || name.startsWith('.') || name !== name.trim()) throw new ToolError('name is required (Latin letters, digits, space, . _ -)');
             if (!Number.isFinite(tempo) || tempo < 20 || tempo > 300) throw new ToolError('tempo must be 20-300');
             if (!Number.isInteger(beats_per_measure) || beats_per_measure < 1 || beats_per_measure > 16) throw new ToolError('beats_per_measure must be 1-16');
-            const { sounds, plan } = planSession({ instruments, tracks });
+            const { sounds, plan } = planSession({ instruments, tracks, beats_per_measure });
             checkScenes(scenes, plan);
             if (ctx.getDawState()?.recording) throw new ToolError('stop recording first');
             const { sessions = [] } = await ctx.listSessions();
@@ -709,6 +717,7 @@ export function createMcpServer(ctx) {
             // The instrument named, or whatever has a sound on the channel.
             const own = ownNoteOf(device !== undefined ? [{ output: resolve(device), channel: ch }] : sessionSounds());
             const clean = cleanNotes(notes);
+            checkInside(clean, { bars, steps }, state.metronomeBeatsPerMeasure || 4);
             ctx.daw({ type: 'daw_set_clip', trackIdx: track, slot, channel: ch, bars, ...(steps !== undefined ? { steps } : {}), notes: clean });
             return { ok: true, track, slot, channel: ch, notes: clean.length, ...pitchHint(clean, own, ch) };
         },
