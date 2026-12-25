@@ -28,6 +28,7 @@ export const SETTINGS = {
     fine: { at: [SOUND, 0x50], min: -64, max: 63, ...signed(64) },
     attack: { at: [SOUND, 0x33], min: 0, max: 127, ...plain },
     release: { at: [SOUND, 0x37], min: 0, max: 127, ...plain },
+    choke: { at: [SOUND, 0x0a], min: 0, max: 127, ...plain },                // pads of one group cut each other off; 0: none does (heard on a SEQTRAK)
     eqLow: { at: [TONE, 0x36], min: -12, max: 12, ...decibels },
     eqHigh: { at: [TONE, 0x39], min: -12, max: 12, ...decibels },
 };
@@ -150,15 +151,15 @@ export async function mutePads(link, silent) {
     return readPads(link);
 }
 
-/** Puts sample `number` (from 1) of the instrument's own list on a pad, with the settings the sample comes with. */
+/** Puts sample `number` (from 1) of the instrument's own list on a pad, with the settings the sample comes with; the choke group stays the pad's. */
 export async function loadSample(link, pad, number) {
     checkPad(pad);
-    const at = number - 1;
+    const at = number - 1, [{ choke }] = await readPads(link, [pad]);
     for (const message of [[0xb0 | pad, 0, BANK], [0xb0 | pad, 32, at >> 7], [0xc0 | pad, at & 127]]) link.send(message);
     for (let i = 0; i < LOAD_TRIES; i++) {   // nothing tells when it is there
         await new Promise(resolve => setTimeout(resolve, link.settleMs));
         const [now] = await readPads(link, [pad]);
-        if (now.wave === at) return now;
+        if (now.wave === at) return now.choke === choke ? now : setPad(link, pad, { choke });
     }
     throw new SequencerError(`The instrument did not put sample ${number} on pad ${pad + 1}. Check that its MIDI settings for Bank Select and Program Change are on`);
 }

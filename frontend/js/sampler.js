@@ -107,6 +107,20 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
     }
     for (const type of ['pointerup', 'pointercancel']) doc.defaultView.addEventListener(type, event => release(event.pointerId));
     doc.defaultView.addEventListener('blur', () => [...down.keys()].forEach(release));
+    const CHOKE = 'A pad cuts off the sound of the other pads in its group. Off: they sound together';
+    // The choice of a choke group: under every pad, and for the chosen one in its settings. `of` gives the pad.
+    function chokeList(of, words) {
+        const node = make('select', { title: CHOKE });
+        node.addEventListener('change', () => { set({ choke: Number(node.value) }, of()); render(); });
+        return Object.assign(node, { show(p, locked) {
+            const groups = [...new Set([0, 1, 2, 3, 4, 5, 6, 7, p.choke])];   // another one may come from the tools
+            if (node.childElementCount !== groups.length || !groups.every((n, i) => node.children[i].value === String(n))) node.replaceChildren(...groups.map(n => make('option', { value: String(n), textContent: words(n) })));
+            node.value = String(p.choke);
+            node.disabled = locked || Boolean(p.empty);
+            node.classList.toggle('on', p.choke > 0);
+            node.setAttribute('aria-label', `Choke group: pad ${p.pad}`);
+        } });
+    }
     function padButton(p) {
         const key = make('button', { type: 'button', className: 'sampler-pad' }, make('b'), make('span')), now = () => pads.find(other => other.pad === p.pad);
         key.addEventListener('pointerdown', event => { if (!event.button) press(event.pointerId, p.pad); });
@@ -114,7 +128,7 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
         for (const type of ['keyup', 'blur']) key.addEventListener(type, () => release('key'));
         const switches = [button('Mute', 'Silence this pad', () => { set({ muted: !now().muted }, now()); render(); }),
             button('Solo', 'Silence all the other pads; press again to hear those that were heard before', () => pressSolo(p.pad))];
-        return make('div', { className: 'sampler-slot' }, key, make('div', { className: 'sampler-switches' }, ...switches));
+        return make('div', { className: 'sampler-slot' }, key, chokeList(now, n => (n ? `Choke ${n}` : 'Choke off')), make('div', { className: 'sampler-switches' }, ...switches));
     }
 
     // ---- The settings of the chosen pad ----
@@ -136,6 +150,13 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
     const undo = button('Undo', 'Put back the sample this pad had before, with its settings', () => { if (!busy) { hear = chosen; request('sampler_undo', { pad: chosen }); } });
     const loop = button('Loop', 'On: the sample repeats while the pad is held', () => { set({ loop: !pad().loop }); render(); });
     const oneShot = button('One shot', 'On: a note plays the sample to its end. Off: only while it is held', () => { set({ oneShot: !pad().oneShot }); render(); });
+    const choke = chokeList(pad, n => (n ? `Group ${n}` : 'Off'));
+    const chokeAll = button('All pads', 'Give every pad this choke group: with one group for all, each sample stops the one before it', () => {
+        const { choke: group } = pad();
+        for (const p of pads) if (!p.empty && p.choke !== group) set({ choke: group }, p);
+        render();
+    });
+    const chokeBox = make('div', { className: 'sampler-choke' }, make('span', { textContent: 'Choke', title: CHOKE }), choke, chokeAll);
     const whole = button('Whole sample', 'Play the sample from its beginning to its end', () => { set({ start: 0, end: pad().length - 1 }); render(); });
     const title = make('span');   // beside the word "Sound": also while the section is closed
     editor.querySelector('summary').append(title);
@@ -155,7 +176,7 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
         return { input, label: make('label', {}, label, input) };
     }
     const start = point('start', 'Start'), end = point('end', 'End');
-    editor.append(make('div', { className: 'sampler-choice' }, previous, list, following, undo, loop, oneShot),
+    editor.append(make('div', { className: 'sampler-choice' }, previous, list, following, undo, loop, oneShot, chokeBox),
         wave.canvas,
         make('div', { className: 'sampler-points' }, start.label, whole, end.label),
         make('div', { className: 'sampler-sound' }, envelope, make('div', { className: 'sampler-knobs' }, ...KNOBS.map(knob)), eq));
@@ -177,8 +198,9 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
     function render() {
         if (padBox.childElementCount !== pads.length) padBox.replaceChildren(...pads.map(padButton));
         const locked = !online || Boolean(busy?.locks), alone = solo(pads);
-        [...padBox.children].forEach(({ children: [node, switches] }, i) => {
+        [...padBox.children].forEach(({ children: [node, group, switches] }, i) => {
             const p = pads[i];
+            group.show(p, locked);
             [['Mute', p.muted], ['Solo', alone === p.pad]].forEach(([text, on], k) => {
                 const at = switches.children[k];
                 at.disabled = locked || Boolean(p.empty);
@@ -209,9 +231,11 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
             }));
         }
         list.value = p.sample ? String(p.sample) : '';
-        for (const node of [list, previous, following, undo, loop, oneShot, whole, start.input, end.input]) node.disabled = locked;
+        for (const node of [list, previous, following, undo, loop, oneShot, chokeAll, whole, start.input, end.input]) node.disabled = locked;
         undo.disabled ||= !p.canUndo;
         for (const [node, on] of [[loop, p.loop], [oneShot, p.oneShot]]) { node.disabled ||= Boolean(p.empty); node.classList.toggle('on', on); node.setAttribute('aria-pressed', String(on)); }
+        choke.show(p, locked);
+        chokeAll.disabled ||= Boolean(p.empty) || pads.every(other => other.empty || other.choke === p.choke);
         whole.disabled ||= p.start === 0 && p.end >= p.length - 1;
         for (const [key, { input, output, text }] of inputs) {
             input.disabled = locked || p.empty;

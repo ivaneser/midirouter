@@ -58,6 +58,7 @@ export class VirtualSeqtrak {
     }
     _factory(p, wave) {
         this._wave(p, wave);
+        this.pads[p][0x41][0x0a] = 0;   // the settings of the sample come with it
         const name = Buffer.from(`Sample ${wave + 1}`), block = this.pads[p][0x50];
         block.fill(0, 0, 88);
         name.forEach((b, i) => { block[Math.floor(i / 7) * 8 + 1 + i % 7] = b; });

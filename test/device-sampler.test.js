@@ -60,12 +60,19 @@ test('the pads are read, also when a dump is lost, and get the samples and value
     const { pads: [moved] } = await run('sampler_set', { pad: 3, values: { start: 12000, end: 15000 } });
     assert.deepEqual([moved.start, moved.end], [12000, 15007]);
 
+    assert.equal((await run('sampler_set', { pad: 3, values: { choke: 2 } })).pads[0].choke, 2);
+    const { pads: [other] } = await run('sampler_load', { pad: 3, sample: 5 });
+    assert.deepEqual([other.sample, other.choke], [5, 2], 'the choke group belongs to the pad, not to its sample');
+    assert.deepEqual((await run('sampler_undo', { pad: 3 })).pads.map(p => [p.sample, p.choke]), [[373, 2]]);
+    await run('sampler_set', { pad: 3, values: { choke: 0 } });
+    await assert.rejects(run('sampler_set', { pad: 3, values: { choke: 128 } }), /choke must be 0 to 127/);
     await assert.rejects(run('sampler_set', { pad: 3, values: { level: 200 } }), /level must be 0 to 127/);
     await assert.rejects(run('sampler_set', { pad: 3, values: { volume: 1 } }), /a pad has no "volume"/);
     await assert.rejects(run('sampler_set', { pad: 8, values: {} }), /the pads are 1-7/);
     await assert.rejects(run('sampler_load', { pad: 1, sample: 393 }), /the samples are 1-392/);
+    await run('sampler_load', { pad: 3, sample: 21 });
     const { pads: [back] } = await run('sampler_undo', { pad: 3 });
-    assert.deepEqual([back.sample, back.name, back.pan, back.muted, back.canUndo], [21, 'Sample 21', 0, false, false]);
+    assert.deepEqual([back.sample, back.pan, back.muted, back.canUndo], [373, -20, true, false]);
 });
 
 test('own audio arrives as it was sent, described so that the instrument can play it', async t => {

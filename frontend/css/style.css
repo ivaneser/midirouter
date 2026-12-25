@@ -791,6 +791,11 @@ h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.045em; line-height: 
 .sampler-choice, .sample-cutter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .sampler-choice select { flex: 1 1 140px; max-width: 260px; min-width: 0; }
 .sampler-choice button, .sampler-choice select, .sample-cutter button, .sample-cutter select, .sample-cutter input, .sampler-points button { min-height: 36px; padding: 4px 10px; font-size: .75rem; font-weight: 500; }
+.sampler-slot > select { min-height: 30px; padding: 2px 6px; font-size: .6875rem; font-weight: 600; }
+.sampler-slot > select.on { border-color: var(--accent); color: var(--accent); }
+.sampler-choke { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.sampler-choke > span { color: var(--muted); font-size: .75rem; }
+.sampler-choke select { flex: 0 0 auto; width: 104px; }
 .sampler-choice button.on { border-color: var(--accent); color: var(--accent); }
 .sample-wave[inert] { opacity: .6; }
 .sampler-points label { display: flex; align-items: center; gap: 6px; color: var(--muted); }
