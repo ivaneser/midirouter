@@ -395,30 +395,32 @@ test('a Blofeld sound parameter without a CC (effect type) goes out as SysEx to 
     assert.deepEqual(sent.at(-1)[1], [0xF0, 0x3E, 0x13, 0x7F, 0x20, 2, 1, 16, 8, 0xF7], 'part 3 = location 2, parameter 144, Reverb = 8');
 });
 
-test('on a drum track with one sound notes play it at its own pitch; only semitones transposes it', async () => {
+test('on a drum track with one sound the note sets its pitch; the answer warns when it is not its own', async () => {
     const SEQ = { id: 'SEQTRAK:SEQTRAK MIDI 1 24:0', name: 'SEQTRAK:SEQTRAK MIDI 1 24:0' };
     const asked = [];
-    const { call, daw, state, sent } = setup({ getOutputs: () => [FREAK, SEQ], getParts: () => [], setPart: () => true, getChannel: (name, part) => part ?? 3,
-        sequencer: async (target, op, args) => { asked.push(args); return { ok: true, ...(op === 'read' ? { patterns: [{ pattern: 1, notes: [{ note: 60 }, { note: 36 }] }] } : {}) }; } });
+    const { server, call, daw, state, sent } = setup({ getOutputs: () => [FREAK, SEQ], getParts: () => [{ part: 1, channel: 1 }, { part: 8, channel: 8 }], setPart: () => true, getChannel: (name, part) => part ?? 3,
+        sequencer: async (target, op, args) => { asked.push(args); return { ok: true }; } });
     state.tracks = [{ clips: [{ notes: 0 }] }];
-    const kick = [{ note: 36, start: 0, duration: 0.5 }, { note: 36, start: 1, duration: 0.5, semitones: -3 }];
+    const hit = (...notes) => notes.map((note, start) => ({ note, start, duration: 0.5 }));
     const pitches = message => message.notes.map(n => n.note);
+    const devices = (await call('list_devices', {})).data;
+    assert.deepEqual((devices.devices ?? devices).filter(d => d.name === SEQ.name).map(d => d.ownNote), [60, undefined]);
+    const init = await server.handlePost({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } });
+    assert.match(init.body.result.instructions, /note 60/);
     const made = await call('daw_create_session', { name: 'Drums', instruments: [{ device: 'SEQTRAK', channel: 1 }, { device: 'SEQTRAK', channel: 8 }],
-        tracks: [{ channel: 1, clips: [{ notes: kick }] }, { channel: 8, clips: [{ notes: [{ note: 36, start: 0, duration: 1 }] }] }] });
-    assert.match(made.data.note ?? JSON.stringify(made), /own pitch/);
-    assert.deepEqual(daw.filter(m => m.type === 'daw_set_clip').map(pitches), [[60, 57], [36]], 'a synth track keeps its notes');
-    await call('daw_set_clip', { track: 0, slot: 0, device: 'SEQTRAK', channel: 2, notes: kick });
-    assert.deepEqual(pitches(daw.pop()), [60, 57]);
+        tracks: [{ channel: 1, clips: [{ notes: hit(36, 60) }] }, { channel: 8, clips: [{ notes: hit(36) }] }] });
+    assert.match(made.data.pitchChanged, /^1 note.*-24 semitones.*unnatural/, 'the melodic track does not count');
+    assert.deepEqual(daw.filter(m => m.type === 'daw_set_clip').map(pitches), [[36, 60], [36]], 'notes stay as given');
+    const near = await call('daw_set_clip', { track: 0, slot: 0, device: 'SEQTRAK', channel: 2, notes: hit(57, 60, 62) });
+    assert.match(near.data.pitchChanged, /-3 to \+2 semitones.*Fine/);
+    assert.deepEqual(pitches(daw.pop()), [57, 60, 62]);
     state.devicePresets = [{ target: SEQ.id, channel: 1, preset: 79 }];
-    await call('daw_set_clip', { track: 0, slot: 0, channel: 1, notes: kick });
-    assert.deepEqual(pitches(daw.pop()), [60, 57]);
+    assert.equal((await call('daw_set_clip', { track: 0, slot: 0, channel: 1, notes: hit(60, 60) })).data.pitchChanged, undefined);
+    assert.ok((await call('daw_set_clip', { track: 0, slot: 0, channel: 1, notes: hit(38) })).data.pitchChanged);
     state.devicePresets.push({ target: FREAK.id, channel: 1, preset: 1 });
-    await call('daw_set_clip', { track: 0, slot: 0, channel: 1, notes: kick });
-    assert.deepEqual(pitches(daw.pop()), [36, 33], 'another instrument on the channel needs the real notes');
-    await call('device_sequencer', { device: 'SEQTRAK', action: 'write', track: 1, pattern: 1, notes: kick });
-    assert.deepEqual(pitches(asked.pop()), [60, 57]);
-    assert.deepEqual((await call('device_sequencer', { device: 'SEQTRAK', action: 'read', track: 1 })).data.patterns[0].notes, [{ note: 60 }, { note: 60, semitones: -24 }]);
-    await call('play_notes', { device: 'SEQTRAK', channel: 1, notes: [kick[0]] });
-    assert.equal(sent[0][1][1], 60);
-    assert.ok((await call('daw_set_clip', { track: 0, slot: 0, channel: 1, notes: [{ ...kick[0], semitones: 40 }] })).error);
+    assert.equal((await call('daw_set_clip', { track: 0, slot: 0, channel: 1, notes: hit(38) })).data.pitchChanged, undefined, 'another instrument on the channel needs the real notes');
+    assert.ok((await call('device_sequencer', { device: 'SEQTRAK', action: 'write', track: 1, pattern: 1, notes: hit(38) })).data.pitchChanged);
+    assert.deepEqual(pitches(asked.pop()), [38]);
+    assert.ok((await call('play_notes', { device: 'SEQTRAK', channel: 1, notes: hit(55) })).data.pitchChanged);
+    assert.equal(sent[0][1][1], 55);
 });
