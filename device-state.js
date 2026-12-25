@@ -1,10 +1,10 @@
 // The settings of an instrument's tracks as the values of the controls of its device file ({ cc: value }), read from the
 // instrument, and what it tells when one is changed on it. For the protocol of device-sequencer.js; the addresses are from
 // github.com/jaeggerr/seqtrak-docs, all of them answered by a SEQTRAK.
-import { MODEL, SequencerError, trackEffects, trackSound } from './device-sequencer.js';
+import { DRUM_TYPE, MODEL, SequencerError, trackEffects, trackSound } from './device-sequencer.js';
 
 const byte = d => d[0];
-const TYPE = 1, DRUM_TYPE = 1, SYNTH_TYPE = 2, DX_TRACK = 9;
+const SYNTH_TYPE = 2, DX_TRACK = 9;
 const project = t => t === 0;
 // The amounts of the effects are read from 01 1t 59-61, where the instrument keeps the positions of its sliders (0-127, as the
 // CCs have them): measured, they follow the effect's own parameters. t is the effect block there, not a track.
@@ -41,7 +41,7 @@ const CONTROLS = [
     slider(110, 0, 0x5f), slider(111, 0, 0x60), slider(112, 0, 0x61), slider(113, 1, 0x5f), slider(114, 1, 0x60), slider(115, 1, 0x61),
 ];
 const longSound = (t, type) => (t < 7 ? type === SYNTH_TYPE : t <= DX_TRACK);
-const typeAt = t => [TYPE, 0x10 | t, 0x3c];
+const typeAt = t => [1, 0x10 | t, 0x3c];
 
 // The state of a track (from 0): { effects: { sndp: type }, controls: { cc: value }, sound: preset (from 1) or null }.
 // What the instrument has no answer for is left out.

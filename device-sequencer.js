@@ -25,7 +25,8 @@ const GAP_MS = 2, REPLY_MS = 250, SETTLE_MS = 400, DUMP_REPLIES = 4, TRIES = 4, 
 // Requests on their way at once: over Bluetooth an answer takes about 40 ms, and one by one a drum pattern took seconds.
 // Measured on a SEQTRAK over Bluetooth: 128 steps in 3.9 s one by one, 0.35 s with 32 at once, none of 64 at once lost.
 const WINDOW = 32;
-const DRUM_TYPE = 1, MAX_GATE = 16383;
+export const DRUM_TYPE = 1;
+const MAX_GATE = 16383;
 const HEAD = [0xf0, 0x43];
 export const MODEL = [0x7f, 0x1c, 0x0c];
 

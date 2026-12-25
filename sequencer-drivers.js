@@ -20,6 +20,8 @@
 // A song of scenes (limits.scenes, limits.sceneSteps): readScenes(link) -> { project, songMode, scenes: [{ steps (0: automatic),
 //   patterns, solo, muted, elements }] }, writeScenes(link, scenes, { project, was, keep }), inSongMode(link); while songMode is on the
 //   instrument chooses the patterns of its scenes, except on the tracks that play a song of the DAW.
+// Tracks with one sound (oneSound: { type, note }): a track of that type (the `value` of a type in the device file) plays `note` with the
+//   sound as it is; every other note is that sound transposed, which the instrument shows as a changed pitch of the step.
 // A sampler track (sampler): { pads, channel (from 1), firstNote, status(link), read(link, pads) -> the pads, set(link, pad, values, length), load(link, pad, number),
 //   maxSeconds, sampleRate, send(link, pcm) -> { wave, length } (own audio into the instrument), put(link, pad, { wave, length, name }, values) }.
 import * as p7f1c0c from './device-sequencer.js';
@@ -32,6 +34,7 @@ export { SequencerError } from './device-sequencer.js';
 const patterns7f1c0c = {
     limits: { patterns: p7f1c0c.PATTERNS, tracks: p7f1c0c.TRACKS, maxBeats: p7f1c0c.MAX_STEPS / 4, scenes: p7f1c0c.SCENES, sceneSteps: p7f1c0c.SCENE_STEPS },
     link: (send, options) => new p7f1c0c.SequencerLink(send, options),
+    oneSound: { type: p7f1c0c.DRUM_TYPE, note: 60 },
     status: p7f1c0c.status,
     enableReplies: p7f1c0c.enableReplies,
     async readPatterns(link, track, patterns) {

@@ -102,3 +102,13 @@ test('what was read replaces the remembered values and presets, but not a knob m
     assert.deepEqual(worker._exportDevicePresets(), [{ target: 'SEQTRAK', channel: 8, preset: 100, presetName: 'Bell' }]);
     assert.equal(worker._deviceControls.size, 1, 'another sound has knob values of its own');
 });
+
+test('what the instrument tells of its settings is shown, but not kept for the session', async () => {
+    const worker = Object.create(MIDIRouterWorker.prototype);
+    worker._catalog = { mapFor: () => ({ controls: [{ cc: 73 }, { cc: 91 }] }) };
+    worker._rememberDeviceControl('SEQTRAK', 1, 91, 10);
+    worker._deviceMoved('SEQTRAK', 1, 73, 0);
+    worker._deviceMoved('SEQTRAK', 1, 91, 50);
+    await new Promise(resolve => setTimeout(resolve, 80));
+    assert.deepEqual([...worker._deviceControls.values()].map(c => [c.cc, c.value]), [[91, 50]], 'one set from the DAW keeps up');
+});

@@ -3940,8 +3940,9 @@ class MIDIRouterWorker {
         if (!msg.op.startsWith('sampler_') && msg.op !== 'quiet_state') this._broadcastState();   // the pads are not part of the DAW
     }
 
-    // A knob moved on the instrument itself: remembered and shown like one moved on the page. A knob sends many values a
-    // second, so only the newest of a control goes on, every CONTROL_GAP_MS.
+    // A setting changed on the instrument itself: shown on the pages. It tells all its settings after a change of project as
+    // well, so nothing here says that somebody turned a knob: a session, which sends its values again when it is loaded, gets
+    // none of them, only those set from the DAW follow. A knob sends many values a second: only the newest goes on, every CONTROL_GAP_MS.
     _deviceMoved(target, channel, cc, value) {
         const control = this._deviceCatalog().mapFor(target)?.controls?.find(c => c.cc === cc);
         if (!control) return;
@@ -3953,7 +3954,10 @@ class MIDIRouterWorker {
             this._movedTimer = null;
             const controls = [...this._movedControls.values()];
             this._movedControls.clear();
-            for (const c of controls) this._rememberDeviceControl(c.target, c.channel, c.cc, c.value);
+            for (const c of controls) {
+                const known = this._deviceControls?.get(`${deviceChannelKey(c.target)}:${c.channel}:${c.cc}`);
+                if (known) known.value = c.value;
+            }
             parentPort?.postMessage({ type: 'device_controls_moved', controls });
         }, CONTROL_GAP_MS);
     }

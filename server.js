@@ -145,7 +145,7 @@ class MIDIRouterWorker {
                 this.partSoundChanged?.(msg.target, msg.part, true);
                 break;
             case 'device_controls_moved':
-                for (const { target, channel, cc, value } of msg.controls) this.noteControl(target, channel, cc, value);
+                for (const { target, channel, cc, value } of msg.controls) this.showControl(target, channel, cc, value);
                 break;
             case 'device_sequencer_result':
                 this.events.emit('device-sequencer', msg);
@@ -369,6 +369,13 @@ class MIDIRouterWorker {
         // A CC on a parameter that also has an NRPN makes that NRPN value stale (the worker forgets it too).
         const nrpn = deviceCatalog.forPort(target)?.map.controls_cc?.find(c => c.cc === cc && c.nrpn !== undefined)?.nrpn;
         if (nrpn !== undefined && state.deviceNrpns) state.deviceNrpns = state.deviceNrpns.filter(n => !(deviceChannelKey(n.target) === key && n.channel === channel && n.nrpn === nrpn));
+        this.showControl(target, channel, cc, value);
+    }
+
+    // A value an instrument has now, for the pages: one that was set from here keeps up with it, no other is remembered.
+    showControl(target, channel, cc, value) {
+        const known = this.touchedControls(target, channel).find(c => c.cc === cc);
+        if (known) known.value = value;
         this._broadcast({ type: 'device-control', target, channel, cc, value });
         this.controlNoted?.(target, channel, cc, value);
     }

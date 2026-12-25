@@ -21,6 +21,8 @@ const MAX_PLAY_SECONDS = 120;
 
 const obj = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
 const DEVICE = { type: 'string', description: 'Output port: id, full name, or a unique part of the name (see list_devices)' };
+const NOTE = { type: 'integer', minimum: 0, maximum: 127, description: 'On a drum track with one sound (oneSound in list_devices) any number plays the sound at its own pitch: drum map numbers (36, 38, 42) mean nothing there' };
+const SEMITONES = { type: 'integer', minimum: -24, maximum: 24, description: 'Only to transpose the note on purpose; on a drum track with one sound this is the only way to change its pitch' };
 const CHANNEL = { type: 'integer', minimum: 1, maximum: 16, description: 'MIDI channel 1-16; defaults to the channel set for the device in the UI' };
 const SCENES = { type: 'array', maxItems: 16, items: obj({ clips: { type: 'array', maxItems: 16, items: { type: 'integer', minimum: -1, maximum: 15 }, description: '0-based clip for each track in order, -1 silent' }, elements: { type: 'integer', minimum: 0, maximum: 127, description: 'As read' } }, ['clips']) };
 
@@ -52,12 +54,12 @@ export const TOOLS = [
     { name: 'daw_create_session', description: 'Make a whole new DAW session in one call and save it: choose the sound of each synth on its MIDI channel, create the tracks (each plays one channel) with their melodies as clips, and save under name. Replaces the current DAW session (save it first with daw_sessions if it matters). A track may carry a song (clip order, see daw_set_song), and scenes may combine the clips of the tracks (see daw_scenes); nothing of the session before stays. See list_devices and list_presets for devices and sounds. Several instruments of a multitimbral synth go on different channels. Everything is checked before anything changes.', inputSchema: obj({
         name: { type: 'string', description: 'Session name: Latin letters, digits, space, . _ -' }, tempo: { type: 'number', minimum: 20, maximum: 300 }, beats_per_measure: { type: 'integer', minimum: 1, maximum: 16 }, overwrite: { type: 'boolean', description: 'Replace a session of the same name' },
         instruments: { type: 'array', minItems: 1, maxItems: 32, items: obj({ device: DEVICE, channel: CHANNEL, preset: { type: ['integer', 'string'], description: 'Preset number exactly as in list_presets (counted from 1) or preset name' } }, ['device', 'channel']) },
-        tracks: { type: 'array', minItems: 1, maxItems: 16, items: obj({ channel: CHANNEL, clips: { type: 'array', maxItems: 16, items: obj({ bars: { type: 'integer', minimum: 1, maximum: 64 }, steps: { type: 'integer', minimum: 1, maximum: 128, description: 'Length in 16th steps instead of whole bars (as a pattern of an instrument\'s own sequencer, 1-128)' }, notes: { type: 'array', minItems: 1, maxItems: 1024, items: obj({ note: { type: 'integer', minimum: 0, maximum: 127 }, start: { type: 'number', minimum: 0, description: 'Beats from the clip start' }, duration: { type: 'number', exclusiveMinimum: 0, description: 'Beats' }, velocity: { type: 'integer', minimum: 1, maximum: 127 }, probability: { type: 'integer', minimum: 1, maximum: 100, description: 'Percent chance the note plays on each pass (default 100)' } }, ['note', 'start', 'duration']) } }, ['notes']) }, song: { type: 'array', maxItems: 256, items: { anyOf: [{ type: 'integer', minimum: -1, maximum: 15 }, { type: 'string', enum: ['00'] }] }, description: 'Optional song: 0-based numbers of this track\'s clips in the order they play round and round, e.g. [0, 1, 1, 2]; "00" (or -1) is a pause of one bar, e.g. [0, "00", "00", 1]. Start it later with daw_set_song' } }, ['channel']) },
+        tracks: { type: 'array', minItems: 1, maxItems: 16, items: obj({ channel: CHANNEL, clips: { type: 'array', maxItems: 16, items: obj({ bars: { type: 'integer', minimum: 1, maximum: 64 }, steps: { type: 'integer', minimum: 1, maximum: 128, description: 'Length in 16th steps instead of whole bars (as a pattern of an instrument\'s own sequencer, 1-128)' }, notes: { type: 'array', minItems: 1, maxItems: 1024, items: obj({ note: NOTE, semitones: SEMITONES, start: { type: 'number', minimum: 0, description: 'Beats from the clip start' }, duration: { type: 'number', exclusiveMinimum: 0, description: 'Beats' }, velocity: { type: 'integer', minimum: 1, maximum: 127 }, probability: { type: 'integer', minimum: 1, maximum: 100, description: 'Percent chance the note plays on each pass (default 100)' } }, ['note', 'start', 'duration']) } }, ['notes']) }, song: { type: 'array', maxItems: 256, items: { anyOf: [{ type: 'integer', minimum: -1, maximum: 15 }, { type: 'string', enum: ['00'] }] }, description: 'Optional song: 0-based numbers of this track\'s clips in the order they play round and round, e.g. [0, 1, 1, 2]; "00" (or -1) is a pause of one bar, e.g. [0, "00", "00", 1]. Start it later with daw_set_song' } }, ['channel']) },
         scenes: { ...SCENES, description: 'Optional scenes, in the order their song plays them: for each a clip number (0-based) or -1 for every track in the order of tracks. Start one with daw_scenes launch, or all one after another with daw_scenes song' },
     }, ['name', 'instruments', 'tracks']) },
     { name: 'daw_set_clip', description: 'Write a looping clip without recording. Give device (its channel is used) or channel. notes: [{note, start beats, duration beats, velocity, probability %}], beat 0 = clip start. Length rounds up to whole bars (or set bars, or steps: 1-128 16ths for any length). Start it with daw_trigger_pad once daw_transport play is running.', inputSchema: obj({
         track: { type: 'integer', minimum: 0, maximum: 15 }, slot: { type: 'integer', minimum: 0, maximum: 15 }, device: DEVICE, channel: CHANNEL, bars: { type: 'integer', minimum: 1, maximum: 64 }, steps: { type: 'integer', minimum: 1, maximum: 128, description: 'Length in 16th steps instead of whole bars (as a pattern of an instrument\'s own sequencer, 1-128)' },
-        notes: { type: 'array', maxItems: 1024, items: obj({ note: { type: 'integer', minimum: 0, maximum: 127 }, start: { type: 'number', minimum: 0 }, duration: { type: 'number', exclusiveMinimum: 0 }, velocity: { type: 'integer', minimum: 1, maximum: 127 }, channel: { type: 'integer', minimum: 1, maximum: 16, description: 'Optional per-note MIDI channel, so one clip can drive several parts' }, probability: { type: 'integer', minimum: 1, maximum: 100, description: 'Percent chance the note plays on each pass (default 100)' } }, ['note', 'start', 'duration']) },
+        notes: { type: 'array', maxItems: 1024, items: obj({ note: NOTE, semitones: SEMITONES, start: { type: 'number', minimum: 0 }, duration: { type: 'number', exclusiveMinimum: 0 }, velocity: { type: 'integer', minimum: 1, maximum: 127 }, channel: { type: 'integer', minimum: 1, maximum: 16, description: 'Optional per-note MIDI channel, so one clip can drive several parts' }, probability: { type: 'integer', minimum: 1, maximum: 100, description: 'Percent chance the note plays on each pass (default 100)' } }, ['note', 'start', 'duration']) },
     }, ['track', 'slot', 'notes']) },
     { name: 'daw_clear_clip', description: 'Erase one clip (stops it first).', inputSchema: obj({ track: { type: 'integer', minimum: 0, maximum: 15 }, slot: { type: 'integer', minimum: 0, maximum: 15 } }, ['track', 'slot']) },
     { name: 'daw_scenes', description: 'Scenes: fixed combinations of clips, one for each track, started together (daw_get_state shows them as scenes). action "set": scenes is the whole list anew; "launch": start scene (0-based): every track changes to its clip at the same moment, when the longest clip that plays ends; -1 silences the track; a track that plays its own song (daw_set_song) keeps following it; "song": with on true the scenes play one after another by themselves, round and round (each as long as its longest clip), from the scene that plays or the first, and the songs of the tracks are off; on false: the songs that were on start again together when the scene ends, the other tracks go on with the clips of the scene, and scenes are launched by hand again. With the transport stopped the clips are queued for Play. device_sequencer send_scenes / import_scenes exchange them with an instrument that has scenes.', inputSchema: obj({ action: { type: 'string', enum: ['set', 'launch', 'song'] }, on: { type: 'boolean' }, scene: { type: 'integer', minimum: 0, maximum: 15 }, scenes: SCENES }, ['action']) },
@@ -68,7 +70,7 @@ export const TOOLS = [
         track: { type: 'integer', minimum: 1, maximum: 16, description: 'read, write: track of the instrument, from 1; may be left out when device names a part' },
         patterns: { type: 'array', minItems: 1, maxItems: 6, items: { type: 'integer', minimum: 1, maximum: 6 }, description: 'read: pattern numbers; default the selected one' },
         pattern: { type: 'integer', minimum: 1, maximum: 6, description: 'write: pattern number' }, beats: { type: 'number', minimum: 0.25, maximum: 32, description: 'write: length; default whole bars of 4' },
-        notes: { type: 'array', maxItems: 1024, items: obj({ note: { type: 'integer', minimum: 0, maximum: 127 }, start: { type: 'number', minimum: 0 }, duration: { type: 'number', exclusiveMinimum: 0 }, velocity: { type: 'integer', minimum: 1, maximum: 127 }, probability: { type: 'integer', minimum: 1, maximum: 100, description: 'Percent chance the note plays on each pass (default 100)' } }, ['note', 'start', 'duration']), description: 'write: as in daw_set_clip' },
+        notes: { type: 'array', maxItems: 1024, items: obj({ note: NOTE, semitones: SEMITONES, start: { type: 'number', minimum: 0 }, duration: { type: 'number', exclusiveMinimum: 0 }, velocity: { type: 'integer', minimum: 1, maximum: 127 }, probability: { type: 'integer', minimum: 1, maximum: 100, description: 'Percent chance the note plays on each pass (default 100)' } }, ['note', 'start', 'duration']), description: 'write: as in daw_set_clip' },
         daw_tracks: { type: 'array', minItems: 1, maxItems: 16, items: { type: 'integer', minimum: 0, maximum: 15 }, description: 'send_tracks, replace_project, import_tracks, take_back: 0-based DAW tracks' }, set_tempo: { type: 'boolean', description: 'send_tracks: also give the instrument the DAW tempo (replace_project does unless false); import_project: false keeps the DAW tempo' },
         backup: { type: 'string', description: 'restore: name returned by a write' },
     }, ['device', 'action']) },
@@ -98,7 +100,7 @@ export const TOOLS = [
     { name: 'remove_device_config', description: 'Remove the configuration of an instrument from the router. Export it first when the user may want it back; one that is in the router\'s library comes back by itself when the instrument is connected anew.', inputSchema: obj({ id: { type: 'string' } }, ['id']) },
     { name: 'play_notes', description: 'Play timed notes on a device now. An armed DAW recording captures them. notes: [{note 0-127, start beats, duration beats, velocity 1-127}].', inputSchema: obj({
         device: DEVICE, channel: CHANNEL, bpm: { type: 'number', minimum: 20, maximum: 300 },
-        notes: { type: 'array', maxItems: MAX_NOTES, items: obj({ note: { type: 'integer', minimum: 0, maximum: 127 }, start: { type: 'number', minimum: 0 }, duration: { type: 'number', exclusiveMinimum: 0 }, velocity: { type: 'integer', minimum: 1, maximum: 127 } }, ['note', 'start', 'duration']) },
+        notes: { type: 'array', maxItems: MAX_NOTES, items: obj({ note: NOTE, semitones: SEMITONES, start: { type: 'number', minimum: 0 }, duration: { type: 'number', exclusiveMinimum: 0 }, velocity: { type: 'integer', minimum: 1, maximum: 127 } }, ['note', 'start', 'duration']) },
     }, ['device', 'notes']) },
 ];
 
@@ -179,14 +181,38 @@ export function createMcpServer(ctx) {
         return number;
     };
     // Notes as the tools take them -> as the DAW stores them.
-    const cleanNotes = notes => notes.map(n => {
+    // The note with which a drum track of one sound plays that sound as it is, or null on every other track. Another note
+    // would transpose the sound (a drum map's kick, 36, two octaves down) and mark the step as changed.
+    const ownNote = (output, part) => {
+        const own = driverFor(ctx.catalog.forPort(output.name)?.map.sequencer)?.oneSound;
+        const track = own && fixedPart(output.name, part);
+        const type = track?.types?.find(t => t.name === track.type) ?? track?.types?.[0];
+        return type?.value === own?.type && type ? own.note : null;
+    };
+    // The same for what plays on a channel: `sounds` are the sounds of the session ({ output, channel }). Null when an
+    // instrument that needs the real notes plays there too.
+    const ownNoteOf = sounds => channel => {
+        const notes = sounds.filter(s => s.channel === channel).map(s => ownNote(s.output, channel));
+        return notes.length && notes.every(n => n !== null) ? notes[0] : null;
+    };
+    const sessionSounds = () => (ctx.getDawState()?.devicePresets ?? []).flatMap(p => {
+        const output = outputs().find(o => deviceChannelKey(o.id) === deviceChannelKey(p.target));
+        return output ? [{ output, channel: p.channel }] : [];
+    });
+    const checkSemitones = n => { if (n.semitones !== undefined && !(Number.isInteger(n.semitones) && Math.abs(n.semitones) <= 24)) throw new ToolError('semitones must be -24 to 24'); };
+    const pitchOf = (n, own) => Math.max(0, Math.min(127, (own ?? n.note) + (n.semitones ?? 0)));
+    const OWN_PITCH = 'on drum tracks with one sound the notes play it at its own pitch; semitones transposes a note';
+    const movedNote = (given, clean) => (given.some((n, i) => clean[i].note !== pitchOf(n, null)) ? { note: OWN_PITCH } : {});
+    // `own(channel)`: see ownNoteOf; `channel` is that of the notes without one of their own.
+    const cleanNotes = (notes, own = () => null, channel) => notes.map(n => {
         const velocity = n?.velocity === undefined ? 100 : n.velocity;
         if (!Number.isInteger(n?.note) || n.note < 0 || n.note > 127 || !(n.start >= 0) || !(n.duration > 0) || !Number.isInteger(velocity) || velocity < 1 || velocity > 127) {
             throw new ToolError('each note needs note 0-127, start >= 0, duration > 0 and velocity 1-127');
         }
         if (n.channel !== undefined && !validMidiChannel(n.channel)) throw new ToolError('note channel must be 1-16');
         if (n.probability !== undefined && !(Number.isInteger(n.probability) && n.probability >= 1 && n.probability <= 100)) throw new ToolError('probability must be 1-100 (percent)');
-        const clean = { note: n.note, start: n.start, dur: n.duration, velocity };
+        checkSemitones(n);
+        const clean = { note: pitchOf(n, own(n.channel ?? channel)), start: n.start, dur: n.duration, velocity };
         if (n.channel !== undefined) clean.channel = n.channel;
         if (n.probability !== undefined && n.probability < 100) clean.chance = n.probability;
         return clean;
@@ -238,6 +264,7 @@ export function createMcpServer(ctx) {
                 return { output, part, channel, number };
             } catch (error) { throw new ToolError(`instrument ${i + 1}: ${error.message}`); }
         });
+        const own = ownNoteOf(sounds);
         const plan = tracks.map((track, t) => {
             try {
                 if (!validMidiChannel(track?.channel)) throw new ToolError('channel must be 1-16');
@@ -250,7 +277,7 @@ export function createMcpServer(ctx) {
                     if (!Array.isArray(clip?.notes) || !clip.notes.length || clip.notes.length > 1024) throw new ToolError('each clip needs 1-1024 notes');
                     if (clip.bars !== undefined && (!Number.isInteger(clip.bars) || clip.bars < 1 || clip.bars > 64)) throw new ToolError('bars must be 1-64');
                     checkSteps(clip.steps, clip.bars);
-                    return { bars: clip.bars, steps: clip.steps, notes: cleanNotes(clip.notes) };
+                    return { bars: clip.bars, steps: clip.steps, notes: cleanNotes(clip.notes, own, track.channel) };
                 }) };
             } catch (error) { throw new ToolError(`track ${t + 1}: ${error.message}`); }
         });
@@ -329,7 +356,7 @@ export function createMcpServer(ctx) {
                     const channel = ctx.getChannel(o.name, part);
                     const nrpn = nrpnControls(entry?.map).length;
                     const typed = part ? fixedPart(o.name, part) : null;
-                    return { id: o.id, name: o.name, ...(part ? { part, device: `${o.name} part ${part}` } : {}), ...(typed?.types ? { trackType: typed.type ?? null, trackTypes: typed.types.map(t => t.name) } : {}), model: entry?.map.model ?? null, channel, preset: currentPreset(unit, channel)?.preset ?? null, presetName: currentPreset(unit, channel)?.name ?? null, controls: entry?.map.controls.length ?? 0, ...(nrpn ? { nrpnControls: nrpn } : {}), ...(driverFor(entry?.map.sequencer) ? { sequencer: { ...driverFor(entry.map.sequencer).limits } } : {}), ...samplerOf(entry), presetCatalog: Boolean(entry?.presets), presetRange: presetRange(entry, o.name, part) };
+                    return { id: o.id, name: o.name, ...(part ? { part, device: `${o.name} part ${part}` } : {}), ...(typed?.types ? { trackType: typed.type ?? null, trackTypes: typed.types.map(t => t.name) } : {}), ...(part && ownNote(o, part) !== null ? { oneSound: true } : {}), model: entry?.map.model ?? null, channel, preset: currentPreset(unit, channel)?.preset ?? null, presetName: currentPreset(unit, channel)?.name ?? null, controls: entry?.map.controls.length ?? 0, ...(nrpn ? { nrpnControls: nrpn } : {}), ...(driverFor(entry?.map.sequencer) ? { sequencer: { ...driverFor(entry.map.sequencer).limits } } : {}), ...samplerOf(entry), presetCatalog: Boolean(entry?.presets), presetRange: presetRange(entry, o.name, part) };
                 };
                 if (partCount(entry?.model)) return ctx.getParts(o.name).map(({ part, track }) => ({ ...info({ ...o, part }, part), ...(track ? { track, controls: controlsForPart(entry.map.controls, part).length } : {}) }));
                 return [info(o)];
@@ -617,12 +644,13 @@ export function createMcpServer(ctx) {
             ctx.daw({ type: 'daw_scenes', scenes });
             const saved = await ctx.sessionAction('daw_save_session', name);
             if (!saved.ok) throw new ToolError(`the session was built but not saved: ${saved.error}`);
+            const moved = movedNote(tracks.flatMap(t => (t.clips ?? []).flatMap(c => c.notes)), plan.flatMap(t => t.clips.flatMap(c => c.notes)));
             const silent = [...new Set(plan.map(t => t.channel))].filter(ch => !sounds.some(s => s.channel === ch));
             return { ok: true, name: saved.name, overwritten: saved.overwritten, notes: saved.notes, tempo, instruments: chosen,
                 tracks: plan.map((t, track) => ({ track, channel: t.channel, clips: t.clips.length, ...(t.song.length ? { song: t.song } : {}) })),
                 ...(scenes.length ? { scenes: scenes.length } : {}),
                 ...(silent.length ? { warning: `no instrument listed for channel ${silent.join(', ')}` } : {}),
-                next: 'daw_transport play, then daw_trigger_pad for each track and slot (or daw_scenes launch). Each synth must receive on its channel.' };
+                ...moved, next: 'daw_transport play, then daw_trigger_pad for each track and slot (or daw_scenes launch). Each synth must receive on its channel.' };
         },
         daw_set_song({ track, steps, play = true }) {
             if (!Number.isInteger(track) || track < 0 || track > 15) throw new ToolError('track must be 0-15');
@@ -675,9 +703,11 @@ export function createMcpServer(ctx) {
             if (!validMidiChannel(ch)) throw new ToolError('give device or channel (1-16)');
             if (bars !== undefined && (!Number.isInteger(bars) || bars < 1 || bars > 64)) throw new ToolError('bars must be 1-64');
             checkSteps(steps, bars);
-            const clean = cleanNotes(notes);
+            // The instrument named, or whatever has a sound on the channel.
+            const own = ownNoteOf(device !== undefined ? [{ output: resolve(device), channel: ch }] : sessionSounds());
+            const clean = cleanNotes(notes, own, ch);
             ctx.daw({ type: 'daw_set_clip', trackIdx: track, slot, channel: ch, bars, ...(steps !== undefined ? { steps } : {}), notes: clean });
-            return { ok: true, track, slot, channel: ch, notes: clean.length };
+            return { ok: true, track, slot, channel: ch, notes: clean.length, ...movedNote(notes, clean) };
         },
         daw_set_track_channel({ track, channel, device }) {
             const state = ctx.getDawState();
@@ -722,7 +752,7 @@ export function createMcpServer(ctx) {
             if (action === 'write') {
                 if (!Number.isInteger(pattern) || pattern < 1 || pattern > PATTERNS) throw new ToolError(`pattern must be 1-${PATTERNS}`);
                 if (!Array.isArray(notes) || notes.length > 1024) throw new ToolError('notes must hold 0-1024 entries');
-                const clean = cleanNotes(notes);
+                const clean = cleanNotes(notes, () => ownNote(output, part));
                 const end = clean.reduce((max, n) => Math.max(max, n.start + (n.dur ?? n.duration)), 0);
                 const length = beats ?? Math.max(4, Math.ceil((end - 0.001) / 4) * 4);
                 if (!(length >= 0.25 && length <= maxBeats) || !Number.isInteger(length * 4)) throw new ToolError(`a pattern is 0.25-${maxBeats} beats long, in steps of 0.25`);
@@ -746,7 +776,10 @@ export function createMcpServer(ctx) {
             if ((action === 'restore' || action === 'restore_scenes') && backup !== undefined) args = { backup };
             const { ok, error, ...result } = await ctx.sequencer(output.id, action, args);
             if (!ok) throw new ToolError(error);
-            return { device: output.name, ...result };
+            const own = action === 'read' ? ownNote(output, part) : null;
+            // Told as it is written: the sound's own pitch, transposed by semitones.
+            if (own !== null) for (const p of result.patterns ?? []) for (const n of p.notes ?? []) { if (n.note !== own) n.semitones = n.note - own; n.note = own; }
+            return { device: output.name, ...result, ...(action === 'write' ? movedNote(notes, args.notes) : {}) };
         },
         async device_sampler({ device, action, pad, sample, query, values, name, replace, title, wav_base64, max_seconds = 30, method, count, bpm, beats, at, from, to, normalize }) {
             const sampler = () => {
@@ -972,7 +1005,9 @@ export function createMcpServer(ctx) {
                 if (!Number.isInteger(n?.note) || n.note < 0 || n.note > 127 || !(n.start >= 0) || !(n.duration > 0)) throw new ToolError('each note needs note 0-127, start >= 0 and duration > 0');
                 const velocity = n.velocity === undefined ? 100 : n.velocity;
                 if (!Number.isInteger(velocity) || velocity < 1 || velocity > 127) throw new ToolError('velocity must be 1-127');
-                events.push([n.start * seconds, [0x90 | (ch - 1), n.note, velocity]], [(n.start + n.duration) * seconds, [0x80 | (ch - 1), n.note, 0]]);
+                checkSemitones(n);
+                const pitch = pitchOf(n, ownNote(output, ch));
+                events.push([n.start * seconds, [0x90 | (ch - 1), pitch, velocity]], [(n.start + n.duration) * seconds, [0x80 | (ch - 1), pitch, 0]]);
                 end = Math.max(end, (n.start + n.duration) * seconds);
             }
             if (end > MAX_PLAY_SECONDS) throw new ToolError(`melody longer than ${MAX_PLAY_SECONDS}s`);
