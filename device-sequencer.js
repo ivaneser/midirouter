@@ -329,9 +329,10 @@ async function select(link, track, pattern) {
 
 // ---- Clips and events ----
 
-// Clip notes (beats) as events of a pattern of `steps` steps. A drum track has one note in a step: the first stays.
+// Clip notes (beats) as events of a pattern of `steps` steps. A drum track has one note in a step: the first stays. On the
+// other tracks the instrument ends a note where the same one begins again; it is sent that way, so that it reads back as sent.
 export function eventsOf(notes, steps, drum) {
-    const events = [], taken = new Set();
+    const events = [], taken = new Set(), sounding = new Map();
     let dropped = 0, noChance = 0, outside = 0;
     for (const n of [...notes].sort((a, b) => a.start - b.start || b.velocity - a.velocity)) {
         if (n.start * 4 >= steps) { outside++; continue; }   // past the end of the pattern
@@ -343,6 +344,12 @@ export function eventsOf(notes, steps, drum) {
         if (n.chance < 100) {
             if (drum) event.level = levelOf(n.chance);
             else noChance++;
+        }
+        if (!drum) {
+            const before = sounding.get(n.note);
+            if (before?.tick === tick) { dropped++; continue; }
+            if (before) before.gate = Math.min(before.gate, tick - before.tick);
+            sounding.set(n.note, event);
         }
         events.push(event);
     }
@@ -395,13 +402,20 @@ async function openPatterns(link, patterns) {
 
 // ---- Writing ----
 
+async function setLength(link, track, pattern, steps) {
+    await link.write(AT.steps(track, pattern), to14(steps));
+    if (await link.byte(AT.steps(track, pattern)) !== steps) throw new SequencerError(`The length of pattern ${pattern + 1} on track ${track + 1} was not taken over`);
+}
+
 async function putContent(link, track, store, { pattern, steps, events }) {
     await select(link, track, pattern);
     await link.write(AT.clear(track), [pattern]);
-    await link.write(AT.steps(track, pattern), to14(steps));
-    if (await link.byte(AT.steps(track, pattern)) !== steps) throw new SequencerError(`The length of pattern ${pattern + 1} on track ${track + 1} was not taken over`);
-    if ((await store.read(link, steps)).length) throw new SequencerError(`Pattern ${pattern + 1} of track ${track + 1} could not be emptied`);
+    // A pattern that was shortened keeps the notes past its end, and takes them only while it is long enough.
+    const room = Math.min(MAX_STEPS, events.reduce((most, e) => Math.max(most, Math.floor(e.tick / TICKS_PER_STEP) + 1), steps));
+    await setLength(link, track, pattern, room);
+    if ((await store.read(link, room)).length) throw new SequencerError(`Pattern ${pattern + 1} of track ${track + 1} could not be emptied`);
     for (const event of events) await store.add(link, event);
+    if (room !== steps) await setLength(link, track, pattern, steps);
     if (await link.byte(AT.selected(track)) !== pattern) throw new SequencerError('Another pattern was selected on the instrument during the writing');
     if (!same(await store.read(link, steps), events)) throw new SequencerError(`Pattern ${pattern + 1} of track ${track + 1} reads back differently from what was sent`);
 }
@@ -411,13 +425,18 @@ export async function restorePatterns(link, backup) {
     await assertStill(link);
     if (await link.byte(AT.project) !== backup.project) throw new SequencerError(`The copy belongs to project ${backup.project + 1}: choose it on the instrument first`);
     await openPatterns(link, backup.tracks.flatMap(t => [t.selected, ...t.patterns.map(p => p.pattern)]));
+    // One pattern that cannot be put back does not keep the others from it.
+    let failed = null;
     for (const { track, selected, patterns } of backup.tracks) {
         const store = await storeOf(link, track);
-        for (const content of patterns) await putContent(link, track, store, content);
+        for (const content of patterns) {
+            try { await putContent(link, track, store, content); } catch (error) { failed ??= error; }
+        }
         await select(link, track, selected);
     }
     if (backup.tempo != null) await link.write(AT.tempo, to14(backup.tempo));
     await link.write(AT.allPatterns, [backup.allPatterns]);
+    if (failed) throw failed;
 }
 
 // Writes clips into the instrument. `tracks`: [{ track, clips: [{ pattern, length, notes }] }], track and pattern from 0.
@@ -457,6 +476,10 @@ export async function writePatterns(link, tracks, { tempo, keep }) {
                 written.push({ track: track + 1, pattern: clip.pattern + 1, steps, notes: events.length, ...(dropped ? { dropped } : {}), ...(noChance ? { chanceLeftOut: noChance } : {}) });
             }
             await select(link, track, clips[0].pattern);
+        }
+        // Every pattern has the length of its clip in the end, those left as they were too.
+        for (const w of written) {
+            if (await link.byte(AT.steps(w.track - 1, w.pattern - 1)) !== w.steps) await setLength(link, w.track - 1, w.pattern - 1, w.steps);
         }
         if (tempo != null) {
             const bpm = Math.max(5, Math.min(300, Math.round(tempo)));

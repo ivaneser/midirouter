@@ -113,6 +113,43 @@ test('a write that reads back wrong is undone and reported', async t => {
     assert.equal(daw.getState().tracks[0].onDevice, null);
 });
 
+test('a pattern gets the length of its clip, also when a note begins again before it has ended', async t => {
+    const { synth, daw, run } = setup(t);
+    const steps = (track, pattern) => { const [h, l] = synth.get(`48 ${0x50 | track} ${0x16 + 2 * pattern}`); return h << 7 | l; };
+    daw.setClipNotes(0, 0, [note(65, 0, 0.9), note(65, 0.5, 0.9), note(65, 0.5, 0.2), note(69, 0.2, 0.9), note(65, 15, 0.9)], 8);
+    daw.setClipNotes(0, 1, [note(65, 0)], 8);
+    const { written } = await run('send_tracks', { tracks: [0] });
+    assert.deepEqual(written.map(w => [w.steps, w.dropped]), [[64, 1], [16, undefined]]);
+    assert.equal(steps(7, 0), 64);
+    assert.deepEqual(synth.patterns[7][0].map(e => e[6] << 7 | e[7]), [240, 432, 432, 432]);
+    // Changed on the instrument meanwhile: the next export sets it again, though the notes are the same.
+    synth._write(0x30, 0x57, 0x16, [0, 32]);
+    await run('send_tracks', { tracks: [0] });
+    assert.equal(steps(7, 0), 64);
+    assert.equal((await run('send_tracks', { tracks: [0] })).written.every(w => w.unchanged), true);
+});
+
+test('a shortened pattern is put back with the notes past its end, and one that fails does not stop the others', async t => {
+    const { synth, daw, run } = setup(t);
+    synth.patterns[7][0] = [[0, 0, 0, 38, 100, 0, 3, 0], [60, 0, 0, 38, 100, 0, 3, 0]];   // ticks 0 and 7680, 64 steps long
+    synth._write(0x30, 0x57, 0x16, [0, 64]);
+    synth.patterns[8][0] = [[0, 0, 0, 50, 100, 0, 3, 0]];
+    const before = structuredClone(synth.patterns), memory = JSON.stringify([...synth.mem]);
+    daw.setClipNotes(0, 0, [note(60, 0)], 8);
+    daw.setClipNotes(1, 0, [note(60, 0)], 9);
+    await run('send_tracks', { tracks: [0, 1] });
+    await run('restore');
+    assert.deepEqual(synth.patterns, before);
+    assert.equal(JSON.stringify([...synth.mem]), memory);
+    await run('send_tracks', { tracks: [0, 1] });
+    const { patterns: [content] } = await run('read', { track: 9, patterns: [1] });
+    assert.equal(content.notes[0].note, 60);
+    const write = synth._write.bind(synth);
+    synth._write = (h, m, l, d) => { if (h === 0x72 && m >> 4 === 0 && d[3] === 38) return; write(h, m, l, d); };
+    await assert.rejects(run('restore'), /reads back differently/);
+    assert.deepEqual(synth.patterns[8], before[8], 'track 9 is put back all the same');
+});
+
 test('nothing is written when it would go wrong', async t => {
     const { synth, daw, run, sequencers } = setup(t);
     daw.setClipNotes(0, 0, [note(60, 0)], 1);

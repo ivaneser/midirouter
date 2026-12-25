@@ -163,7 +163,12 @@ export class VirtualSeqtrak {
             else if ((m & 0x70) === 0x10 && at >= 0 && l === 3) list[at].retrigger = d[1];
             else if ((m & 0x70) === 0x10 && at >= 0 && l === 4) list[at].level = d[1];
             sort(list);
-        } else if (h === 0x72 || h === 0x22) { const e = d.slice(); if (this.corrupt) e[4] = 1; const list = this.events((h === 0x72 ? 7 : 0) + (m >> 4)); list.push(e); sort(list); }
+        } else if (h === 0x72 || h === 0x22) { const e = d.slice(); if (this.corrupt) e[4] = 1;
+            const t = (h === 0x72 ? 7 : 0) + (m >> 4), list = this.events(t), at = e[0] << 7 | e[1], [high, low] = this.mem.get(`48 ${0x50 | t} ${0x16 + 2 * this.selected(t)}`);
+            if (at >= (high << 7 | low) * 120) return;   // past the end of the pattern
+            // A note ends where the same one begins again.
+            for (const x of list) { const from = x[0] << 7 | x[1]; if (!e[2] && !x[2] && x[3] === e[3] && from < at && from + (x[6] << 7 | x[7]) > at) { x[6] = (at - from) >> 7; x[7] = (at - from) & 127; } }
+            list.push(e); sort(list); }
         else if (h === 1 && l === 0x37) this.patterns[m & 15][d[0]] = [];
         else if (h === 1 && m === 0x33 && l === 0) {   // a drum track becomes DRUM 1 / SYNTH 2 / DRUMKIT 3: its patterns are gone
             const [t, type] = d, refused = this.mem.get('1 16 32')[0] === 1 ? 2 : this.refuseType ?? 0;

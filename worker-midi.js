@@ -3934,7 +3934,7 @@ class MIDIRouterWorker {
             if (result.controls) this._deviceStateRead(msg.target, result, asked);
             reply({ ok: true, ...result });
         } catch (error) {
-            if (!(error instanceof SequencerError)) console.error('[SEQUENCER]', error);
+            console.error('[SEQUENCER]', error instanceof SequencerError ? `${msg.op}: ${error.message}` : error);
             reply({ ok: false, error: error.message });
         }
         if (!msg.op.startsWith('sampler_') && msg.op !== 'quiet_state') this._broadcastState();   // the pads are not part of the DAW
