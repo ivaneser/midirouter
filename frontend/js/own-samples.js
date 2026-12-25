@@ -1,5 +1,6 @@
 /* === Own samples of the router: bring an audio file or record what it hears, cut it, send the pieces to the pads. === */
 import { RATE, METHODS, commonGain, cutPiece, sliceAudio } from './sample-slice.js?v=1';
+import { createWave, pcmRange } from './wave-canvas.js?v=1';
 import { noteName } from './piano-roll.js?v=61';
 
 const MAX_SECONDS = 180, MAX_SENT = 16;   // in the router, in the instrument
@@ -72,8 +73,12 @@ export function setupOwnSamples({ send, sampler, tempo = () => 120, doc = docume
     });
     const status = make('span', { className: 'sampler-status' });
     status.setAttribute('role', 'status');
-    const canvas = make('canvas', { className: 'sample-wave', tabIndex: 0 });
-    canvas.setAttribute('role', 'img');
+    const wave = createWave({ doc,
+        onMove(end, at) { stop(); trim = moveEnd(trim, end, at, pcm.length); showEnds(); draw(); },
+        onMoved: () => cut(),
+        onPress: at => choose(slices.findIndex(s => at >= s.from && at < s.to)) });
+    const { canvas } = wave;
+    canvas.tabIndex = 0;
     const method = make('select', { title: 'Where to cut' }, ...['whole', ...METHODS].filter(m => LABELS[m]).map(value => make('option', { value, textContent: LABELS[value] })));
     method.setAttribute('aria-label', 'Cut by');
     const number = (label, value, min, max, step) => {
@@ -219,66 +224,11 @@ export function setupOwnSamples({ send, sampler, tempo = () => 120, doc = docume
         source.start();
     }
     function choose(index) { if (!slices[index]) return; chosen = index; render(); hear(slices[index]); }
-    canvas.addEventListener('pointerdown', event => {
-        if (!pcm || event.button) return;
-        const width = canvas.clientWidth, x = at => at / pcm.length * width, reach = event.pointerType === 'touch' ? 24 : 12;
-        const away = { from: Math.abs(event.offsetX - x(trim.from)), to: Math.abs(event.offsetX - x(trim.to)) }, near = away.from <= away.to ? 'from' : 'to';
-        dragged = { end: away[near] <= reach ? near : null, x: event.offsetX, by: event.offsetX - x(trim[near]), moved: false, id: event.pointerId };
-        canvas.setPointerCapture(event.pointerId);
-    });
-    // An end is moved; a press that moves nothing plays the piece under it.
-    let dragged = null;
-    canvas.addEventListener('pointermove', event => {
-        if (!dragged) { canvas.style.cursor = pcm && ['from', 'to'].some(key => Math.abs(event.offsetX - trim[key] / pcm.length * canvas.clientWidth) <= 12) ? 'ew-resize' : ''; return; }
-        if (event.pointerId !== dragged.id || !dragged.end || !pcm) return;
-        if (!dragged.moved && Math.abs(event.offsetX - dragged.x) < 3) return;
-        if (!dragged.moved) { dragged.moved = true; stop(); }
-        trim = moveEnd(trim, dragged.end, (event.offsetX - dragged.by) / canvas.clientWidth * pcm.length, pcm.length);
-        showEnds();
-        draw();
-    });
-    canvas.addEventListener('pointerup', event => {
-        if (event.pointerId !== dragged?.id) return;
-        const { moved } = dragged, at = event.offsetX / canvas.clientWidth * pcm?.length;
-        dragged = null;
-        if (moved) return cut();
-        choose(slices.findIndex(s => at >= s.from && at < s.to));
-    });
-    canvas.addEventListener('pointercancel', () => { const moved = dragged?.moved; dragged = null; if (moved) cut(); });
     canvas.addEventListener('keydown', event => {
         const to = { ArrowLeft: chosen - 1, ArrowRight: chosen + 1, Enter: chosen, ' ': chosen }[event.key];
         if (to !== undefined) { event.preventDefault(); choose(to); }
     });
-    function draw() {
-        const width = canvas.clientWidth, height = canvas.clientHeight, scale = doc.defaultView.devicePixelRatio || 1;
-        if (!width || !pcm) return;
-        canvas.width = Math.round(width * scale); canvas.height = Math.round(height * scale);
-        const g = canvas.getContext('2d'), style = doc.defaultView.getComputedStyle(canvas), x = at => at / pcm.length * canvas.width, middle = canvas.height / 2;
-        slices.forEach((s, i) => {
-            g.fillStyle = style.getPropertyValue(i === chosen ? '--piece-chosen' : i % 2 ? '--piece-odd' : '--piece-even');
-            g.fillRect(x(s.from), 0, Math.max(1, x(s.to) - x(s.from)), canvas.height);
-        });
-        g.fillStyle = style.color;
-        const step = pcm.length / canvas.width;
-        for (let column = 0; column < canvas.width; column++) {
-            let low = 0, high = 0;
-            for (let i = Math.floor(column * step), end = Math.min(pcm.length, (column + 1) * step); i < end; i++) { if (pcm[i] < low) low = pcm[i]; if (pcm[i] > high) high = pcm[i]; }
-            const top = middle - high / 32768 * middle, bottom = middle - low / 32768 * middle;
-            g.fillRect(column, top, 1, Math.max(scale, bottom - top));
-        }
-        g.fillStyle = style.getPropertyValue('--piece-edge');
-        for (const s of slices) g.fillRect(x(s.from), 0, scale, canvas.height);
-        // What is cut off is dimmed; each end has a handle with a grip.
-        g.fillStyle = style.getPropertyValue('--piece-off');
-        g.fillRect(0, 0, x(trim.from), canvas.height);
-        g.fillRect(x(trim.to), 0, canvas.width - x(trim.to), canvas.height);
-        g.fillStyle = style.getPropertyValue('--piece-end');
-        const bar = 2 * scale, grip = 8 * scale, tall = 28 * scale;
-        g.fillRect(x(trim.from), 0, bar, canvas.height);
-        g.fillRect(x(trim.from), middle - tall / 2, grip, tall);
-        g.fillRect(x(trim.to) - bar, 0, bar, canvas.height);
-        g.fillRect(x(trim.to) - grip, middle - tall / 2, grip, tall);
-    }
+    const draw = () => wave.show({ length: pcm.length, from: trim.from, to: trim.to, range: pcmRange(pcm), slices, chosen });
     function showEnds() {
         start.input.value = (trim.from / RATE).toFixed(2);
         stopAt.input.value = (trim.to / RATE).toFixed(2);
@@ -326,7 +276,6 @@ export function setupOwnSamples({ send, sampler, tempo = () => 120, doc = docume
         canvas.setAttribute('aria-label', `${name}. ${about}`);
         draw();
     }
-    new ResizeObserver(draw).observe(canvas);
 
     return {
         render,

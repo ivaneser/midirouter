@@ -1,3 +1,4 @@
+import { pack } from '../device-sampler.js';
 // A SEQTRAK's sequencer as far as the router uses it, answering like the real one is documented to (including its traps:
 // patterns 4-6 silently refused in normal mode, drum tracks answering only step requests, lost requests).
 export class VirtualSeqtrak {
@@ -97,9 +98,23 @@ export class VirtualSeqtrak {
         if (h === 0x50 && l === 0x6a && d.every((b, i) => block[l + i] === b)) return this._set28(block, l, d.reduce((n, b) => n * 128 + b, 0) - 16);
         d.forEach((b, i) => { block[l + i] = b; });
     }
+    // A wave that is asked for: header, packets of audio and the waveform, each after the one before was acknowledged. Factory
+    // waves come back empty; outside the content mode it refuses (code 9).
+    _giveWave(number) {
+        const at = [number >> 7, number & 127], wave = this.waves.get(number - 8192), refuse = code => this._bulk([1, 0x22, 0], [code, 5, ...at, 0, 0, 0, 0]);
+        this.gave = (this.gave ?? 0) + 1;
+        if (this.mem.get('1 16 1')[0] !== 1) return refuse(9);
+        if (!wave?.audio) return this._bulk([5, ...at], []);
+        const stream = [0, 0, ...pack(wave.audio)], count = Math.ceil(stream.length / 3000), to14 = n => [n >> 7, n & 127];
+        this.parts = Array.from({ length: count }, (_, i) => [[0x0a, ...at], [...to14(count), ...to14(i), ...stream.slice(i * 3000, (i + 1) * 3000)]]);
+        if (this.dropPart !== undefined) this.parts.splice(this.dropPart, 1);
+        this.parts.push([[9, ...at], [0, 1, 0, 0, ...Array(100).fill(0)]]);
+        this._bulk([5, ...at], [0, 1, ...Array(16).fill(0)]);
+    }
     // Content sent to it: header (5), packets of audio (0A), the waveform (9). Every part is accepted on its own.
     _receiveContent(b) {
         const [kind, high, low] = b.slice(8, 11), data = b.slice(11, -2);
+        if (kind === 1 && high === 0x21) { if (this.parts?.length) this._bulk(...this.parts.shift()); return; }
         if (kind === 1 && high === 0x22) { if (this.pages?.length) this._bulk(this.listAddress, this.pages.shift()); return; }
         const accept = (result, number = 0) => this._bulk([1, 0x21, 0], [result, kind, high, low, 0, 0, number >> 7, number & 127]);
         const sum = b.slice(7, -1).reduce((n, v) => n + v, 0) % 128, size = b[5] << 7 | b[6];
@@ -147,6 +162,7 @@ export class VirtualSeqtrak {
         if (b[0] !== 0xf0) return;
         if ((b[2] & 0xf0) === 0) return this._receiveContent(b);
         const [h, m, l] = b.slice(6, 9), data = b.slice(9, -1);
+        if (b[2] === 0x20 && h === 5) return this._giveWave(m << 7 | l);
         if (b[2] === 0x20) return this.replies ? this._dump(h, m, l) : undefined;
         if (b[2] === 0x30) {
             if (!this.replies || (this.lose && ++this.requests % this.lose === 0)) return;

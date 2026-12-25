@@ -18,7 +18,9 @@ import { RATE, analyze, commonGain, cutPiece, findHits, sliceAudio } from '../fr
 import { soundName, moveEnd, slicesWithin } from '../frontend/js/own-samples.js';
 import { SOUND_TYPES, soundContent } from '../device-sound.js';
 import { driverFor } from '../sequencer-drivers.js';
-import { movePoint, samplesByGroup } from '../frontend/js/sampler.js';
+import { COLUMNS, peaksOf } from '../sample-peaks.js';
+import { pcmRange, peaksRange } from '../frontend/js/wave-canvas.js';
+import { movePoint, mutesAfterSolo, samplesByGroup, solo } from '../frontend/js/sampler.js';
 import { VirtualSeqtrak } from '../testing/virtual-seqtrak.js';
 
 const PORT = 'SEQTRAK:SEQTRAK MIDI 1 40:0';
@@ -34,7 +36,7 @@ const hitsAt = (times, seconds, loud = () => 20000) => {
 
 function setup(t) {
     const folder = folderFor(t), synth = new VirtualSeqtrak(), daw = new DAWEngine();
-    const make = () => new DeviceSequencers({ daw, folder, protocolOf: () => 'patterns-7f1c0c', samplesOf: () => samples, send: (_, bytes) => synth.receive(Array.from(bytes)), link: { replyMs: 5, gapMs: 0, settleMs: 0 } });
+    const make = () => new DeviceSequencers({ daw, folder, wavesOf: () => [[16000, 'gH8=']], protocolOf: () => 'patterns-7f1c0c', samplesOf: () => samples, send: (_, bytes) => synth.receive(Array.from(bytes)), link: { replyMs: 5, gapMs: 0, settleMs: 0 } });
     const sequencers = make();
     synth.reply = bytes => setImmediate(() => sequencers.receive(PORT, bytes));
     return { synth, daw, folder, sequencers, run: (op, args = {}) => sequencers.run(PORT, op, args) };
@@ -92,6 +94,49 @@ test('own audio arrives as it was sent, described so that the instrument can pla
     await assert.rejects(run('sampler_send', { pad: 1, name: 'x', pcm: new Int16Array(17 * RATE) }), /up to 16 seconds/);
     daw.playing = true;
     await assert.rejects(run('sampler_send', { pad: 1, name: 'x', pcm }), /Stop the DAW/);
+});
+
+test('a pad shows what its sample looks like: an own one is read from the instrument, a factory one comes from the file', async t => {
+    const { synth, daw, run } = setup(t), pcm = Int16Array.from({ length: 6400 }, (_, i) => (i < 3200 ? 0 : i % 2 ? 16000 : -8000));
+    assert.deepEqual(await run('sampler_wave', { pad: 1 }), { pad: 1, wave: { length: 16000, peaks: 'gH8=' } });
+    assert.deepEqual(await run('sampler_wave', { pad: 2 }), { pad: 2, wave: null }, 'not in the file');
+    assert.equal(synth.gave, undefined, 'a factory sample is not asked for');
+    // One the router did not send itself, as after its restart.
+    await run('sampler_send', { pad: 3, name: 'Mine', pcm });
+    const looks = { pad: 3, wave: { length: 6400, peaks: peaksOf(pcm) } }, sent = await run('sampler_wave', { pad: 3 });
+    assert.deepEqual([sent, synth.gave], [looks, undefined], 'what was just sent need not be read');
+    const again = new DeviceSequencers({ daw, folder: folderFor(t), protocolOf: () => 'patterns-7f1c0c', samplesOf: () => samples, send: (_, bytes) => synth.receive(Array.from(bytes)), link: { replyMs: 5, gapMs: 0, settleMs: 0 } });
+    synth.reply = bytes => setImmediate(() => again.receive(PORT, bytes));
+    daw.playing = true;
+    await assert.rejects(again.run(PORT, 'sampler_wave', { pad: 3 }), /Stop the DAW/);
+    daw.playing = false;
+    synth.dropPart = 1;
+    await assert.rejects(again.run(PORT, 'sampler_wave', { pad: 3 }), /part missing/);
+    assert.deepEqual(synth.mem.get('1 16 1'), [0], 'content mode is off again');
+    synth.dropPart = undefined;
+    assert.deepEqual(await again.run(PORT, 'sampler_wave', { pad: 3 }), looks);
+    assert.deepEqual(await again.run(PORT, 'sampler_wave', { pad: 3 }), looks);
+    assert.equal(synth.gave, 2, 'read once');
+    assert.deepEqual(synth.mem.get('1 16 1'), [0]);
+    // Drawn by the page: silence, then sound twice as high as low.
+    const range = peaksRange(looks.wave);
+    assert.deepEqual([range(0, 1000), range(4000, 5000).map(v => Math.round(v * 10) / 10)], [[0, 0], [-0.5, 1]]);
+    assert.deepEqual(pcmRange(pcm)(0, 3200), [0, 0]);
+    assert.equal(Buffer.from(peaksOf(new Int16Array(44100)), 'base64').length, COLUMNS * 2);
+});
+
+test('Solo silences the others at once, and gives back what was heard before', async t => {
+    const { run } = setup(t), silent = pads => pads.filter(p => p.muted).map(p => p.pad), press = async (pads, number, before) => (await run('sampler_mute', { pads: mutesAfterSolo(pads, number, before) })).pads;
+    let { pads } = await run('sampler_mute', { pads: [2, 5] });
+    assert.deepEqual([silent(pads), solo(pads)], [[2, 5], null]);
+    pads = await press(pads, 3, null);
+    assert.deepEqual([silent(pads), solo(pads)], [[1, 2, 4, 5, 6, 7], 3]);
+    pads = await press(pads, 6, [2, 5]);
+    assert.deepEqual([silent(pads), solo(pads)], [[1, 2, 3, 4, 5, 7], 6], 'another one instead');
+    pads = await press(pads, 6, [2, 5]);
+    assert.deepEqual([silent(pads), solo(pads)], [[2, 5], null]);
+    assert.deepEqual(silent(await press(await press(pads, 1, null), 1, null)), [], 'after the page was loaded again nobody knows: all are heard');
+    await assert.rejects(run('sampler_mute', { pads: [8] }), /the pads are 1-7/);
 });
 
 test('own audio becomes a sound in the list of the instrument', async t => {

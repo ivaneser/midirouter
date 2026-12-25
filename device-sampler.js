@@ -71,6 +71,12 @@ export function pack(raw) {
     return out;
 }
 
+export function unpack(packed) {
+    const out = Buffer.alloc(Math.floor(packed.length / 8) * 7 + Math.max(0, packed.length % 8 - 1));
+    for (let i = 0, n = 0; i < packed.length; i += 8) for (let k = 0; k < 7 && i + 1 + k < packed.length; k++) out[n++] = packed[i + 1 + k] | (packed[i] >> (6 - k) & 1) << 7;
+    return out;
+}
+
 const block = (pad, group) => [group, pad << 4 | TRACK];
 
 async function readPad(link, pad, mutes) {
@@ -137,6 +143,13 @@ export async function setPad(link, pad, values, length) {
     return now;
 }
 
+/** Silences exactly these pads (numbers from 0), all at the same moment; the pads as they are then. */
+export async function mutePads(link, silent) {
+    silent.forEach(checkPad);
+    await link.write(MUTES, [silent.reduce((bits, pad) => bits | 1 << pad, 0)]);
+    return readPads(link);
+}
+
 /** Puts sample `number` (from 1) of the instrument's own list on a pad, with the settings the sample comes with. */
 export async function loadSample(link, pad, number) {
     checkPad(pad);
@@ -191,6 +204,23 @@ export async function sendContent(link, pcm, { root = FIRST_NOTE, header = HEADE
         if (assigned < FIRST_OWN) throw new SequencerError('The instrument did not tell where it put the sample');
         const end = last && await put(last.kind, last.data, last.number);
         return { wave: assigned - FIRST_OWN, length: count, ...(end ? { last: end.assigned } : {}) };
+    } finally {
+        await link.write(CONTENT_MODE, [0]);
+        await wait();
+    }
+}
+
+/** The audio of a wave of the user's own that is in the instrument, as it is there: Int16Array, one channel of it. About 300 KB a second. */
+export async function readWave(link, wave) {
+    await assertStill(link);
+    const wait = () => new Promise(resolve => setTimeout(resolve, link.settleMs));
+    await link.write(CONTENT_MODE, [1]);
+    try {
+        await wait();
+        const files = await link.content(HEADER, FIRST_OWN + wave);
+        if (!files?.length) return null;
+        const audio = unpack(files[0].slice(2));
+        return Int16Array.from({ length: audio.length >> 1 }, (_, i) => audio.readInt16LE(i * 2));
     } finally {
         await link.write(CONTENT_MODE, [0]);
         await wait();

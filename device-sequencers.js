@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { clipSignature, filledClips } from './daw.js';
+import { peaksOf } from './sample-peaks.js';
 import { SequencerError, driverFor } from './sequencer-drivers.js';
 
 const KEEP_COPIES = 30;
@@ -11,12 +12,13 @@ const folderName = target => deviceName(target).replace(/[^\w-]+/g, '_') || 'dev
 // The sequencers of the connected instruments, one request at a time for each, whatever their protocol: each speaks
 // through its driver (sequencer-drivers.js). Before anything is written, what was there goes to `folder`/<instrument>/<time>.json.
 export class DeviceSequencers {
-    constructor({ daw, folder, protocolOf, send, link, samplesOf = () => [], onPartType = () => {}, onSound = () => {}, onControl = () => {}, onPreset = () => {}, onScene = () => {}, onSongModeLeft = () => {} }) {
-        Object.assign(this, { daw, folder, protocolOf, send, linkOptions: link, samplesOf, onPartType, onSound, onControl, onPreset, onScene, onSongModeLeft });
+    constructor({ daw, folder, protocolOf, send, link, samplesOf = () => [], wavesOf = () => null, onPartType = () => {}, onSound = () => {}, onControl = () => {}, onPreset = () => {}, onScene = () => {}, onSongModeLeft = () => {} }) {
+        Object.assign(this, { daw, folder, protocolOf, send, linkOptions: link, samplesOf, wavesOf, onPartType, onSound, onControl, onPreset, onScene, onSongModeLeft });
         this.links = new Map();
         this.busy = new Set();
         this.reading = new Map();   // instrument -> its settings being read: any other request waits for that
         this.padsBefore = new Map();   // instrument and pad -> the sample and settings it had before another sample was put there
+        this.waves = new Map();   // instrument, number and name of an own sample -> its outline
         this.songMode = new Set();   // instruments that play their own song: they choose the patterns, except on tracks that play a song of the DAW
     }
 
@@ -61,6 +63,8 @@ export class DeviceSequencers {
             send_scenes: () => this._sendScenes(target, driver, needs('writeScenes'), link), import_scenes: () => this._importScenes(target, driver, needs('readScenes'), link), restore_scenes: () => this._restoreScenes(target, needs('writeScenes'), link, args),
             sampler_read: () => this._readSampler(target, needs('sampler'), link, args), sampler_set: () => this._setPad(target, needs('sampler'), link, args),
             sampler_load: () => this._loadSample(target, needs('sampler'), link, args), sampler_undo: () => this._undoSample(target, needs('sampler'), link, args), sampler_send: () => this._sendSample(target, needs('sampler'), link, args),
+            sampler_mute: async () => ({ pads: this._padsOf(target, await needs('sampler').mute(link, args.pads.map(p => p - 1))) }),
+            sampler_wave: () => this._padWave(target, needs('sampler'), link, args),
             sound_delete: () => this._deleteSound(needs('sounds'), link, args),
             sound_send: () => this._sendSound(needs('sounds'), link, args), own_sounds: async () => ({ sounds: await needs('sounds').list(link) }),
             part_types: () => this._partTypes(target, driver, needs('partType'), link, args), track_state: () => this._trackState(needs('trackState'), link, args), quiet_state: () => this._quietState(driver, needs('quietState'), link, args),
@@ -124,6 +128,24 @@ export class DeviceSequencers {
         return { pads: this._padsOf(target, [await sampler.set(link, pad - 1, values, this._lengthOf(target, was))]) };
     }
 
+    // What the sample on a pad looks like: { wave: { length, peaks (sample-peaks.js) } or null }. Factory samples: from a file, since
+    // the instrument does not give them. Own ones: read from the instrument once; it plays nothing meanwhile.
+    async _padWave(target, sampler, link, { pad }) {
+        const [now] = await sampler.read(link, [pad - 1]);
+        if (now.empty) return { pad, wave: null };
+        if (!this._isOwn(target, now.wave)) {
+            const [length, peaks] = this.wavesOf(target)?.[now.wave] ?? [];
+            return { pad, wave: peaks ? { length, peaks } : null };
+        }
+        const key = `${target}:${now.wave}:${now.name}`;
+        if (!this.waves.has(key)) {
+            if (this.daw.playing) throw new SequencerError('Stop the DAW to see the waveform of this sample');
+            const pcm = await sampler.wave(link, now.wave);
+            this.waves.set(key, pcm?.length ? { length: pcm.length, peaks: peaksOf(pcm) } : null);
+        }
+        return { pad, wave: this.waves.get(key) };
+    }
+
     // What a pad had is kept until the next sample goes on it (undo).
     async _replaceSample(target, sampler, link, pad, put) {
         const [was] = await sampler.read(link, [pad - 1]), { freeSamples } = await sampler.status(link);
@@ -142,7 +164,11 @@ export class DeviceSequencers {
     // Own audio (pcm: Int16Array, mono, at the rate of the sampler) goes into the instrument and on a pad.
     async _sendSample(target, sampler, link, { pad, name, pcm, values = {} }) {
         if (this.daw.playing) throw new SequencerError('Stop the DAW first: the instrument plays nothing while it receives a sample');
-        const result = await this._replaceSample(target, sampler, link, pad, async () => sampler.put(link, pad - 1, { ...await sampler.send(link, pcm), name }, values));
+        const result = await this._replaceSample(target, sampler, link, pad, async () => {
+            const sent = await sampler.send(link, pcm);
+            this.waves.set(`${target}:${sent.wave}:${name}`, { length: pcm.length, peaks: peaksOf(pcm) });
+            return sampler.put(link, pad - 1, { ...sent, name }, values);
+        });
         return { ...result, ...(await sampler.status(link)) };
     }
 

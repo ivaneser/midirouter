@@ -20,6 +20,7 @@ import { createAudioOutputs } from './metronome-controller.js';
 import { isCardChoice, cardOfDevice } from './audio-devices.js';
 import { aconnectPortDisplayName, isInputSubscribed } from './alsa-subscriptions.js';
 import * as fs from 'fs';
+import { deviceOfPort } from './frontend/js/synth-catalog.js';
 import * as path from 'path';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'url';
@@ -3908,6 +3909,7 @@ class MIDIRouterWorker {
             daw: this.daw, folder: path.join(__dirname, 'device_patterns'),
             protocolOf: target => this._deviceCatalog().mapFor(target)?.sequencer,
             samplesOf: target => this._deviceCatalog().mapFor(target)?.samples ?? [],
+            wavesOf: target => this._factoryWaves(target),
             send: (target, bytes) => {
                 const output = this.outputs.get(target);
                 if (!output) throw new SequencerError(`no output "${target}"`);
@@ -3924,6 +3926,20 @@ class MIDIRouterWorker {
                 this._rememberDeviceProgram(target, channel, preset - 1, name);
             },
         });
+    }
+
+    // The outlines of the factory samples of an instrument, in the order of its list: [[length, peaks], ...] (scripts/record-waves.mjs).
+    _factoryWaves(target) {
+        this._deviceCatalog();   // it knows the instruments
+        const id = deviceOfPort(target)?.id;
+        this._waveFiles ??= new Map();
+        if (id && !this._waveFiles.has(id)) {
+            let waves = null;
+            try { waves = JSON.parse(fs.readFileSync(path.join(__dirname, 'device_waves', `${id}.json`), 'utf8')).waves; }
+            catch (error) { if (error.code !== 'ENOENT') console.error(`[SAMPLER] device_waves/${id}.json: ${error.message}`); }
+            this._waveFiles.set(id, waves);
+        }
+        return this._waveFiles.get(id) ?? null;
     }
 
     // Requests for the sequencer inside an instrument (see device-sequencers.js); the answer carries the request's id.

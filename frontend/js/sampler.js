@@ -1,6 +1,7 @@
 /* === Sampler: the pads of a sampler track inside a connected instrument. A press plays the pad and opens its settings;
    another sample from the instrument's own list goes on it at once. Everything is kept by the instrument, in its project. === */
 import { attachMidiKnob } from './midi-knob.js?v=27';
+import { createWave, peaksRange } from './wave-canvas.js?v=1';
 import { createEnvelope, createLevels } from './universal-widgets.js?v=14';
 
 const RATE = 44100, BLOCK = 16, RETRY_MS = 1500, ANSWER_MS = 20000, SEND_MS = 90000, SOUND_MS = 180000;
@@ -12,6 +13,11 @@ const KNOBS = [   // key, label, lowest, highest, value of a double click, text
 ];
 const EQ_STEP = 0.375;   // dB
 const EQ = [['eqLow', 'Low EQ'], ['eqHigh', 'High EQ']].map(([key, label]) => ({ name: key, label, min: -32, max: 32, default: 0, format: v => `${both(Number((v * EQ_STEP).toFixed(1)))} dB` }));
+
+/** Which pads are silent (numbers) after Solo was pressed on pad `number`: all the others, or, when it plays alone already,
+ *  those that were silent `before` (null: not known, then none). */
+export const solo = pads => (pads.filter(p => !p.empty && !p.muted).length === 1 && pads.filter(p => !p.empty).length > 1 ? pads.find(p => !p.empty && !p.muted).pad : null);
+export const mutesAfterSolo = (pads, number, before) => (solo(pads) === number ? before ?? [] : pads.filter(p => p.pad !== number).map(p => p.pad));
 
 /** The samples of the list by group, in the order of their numbers: [[group, [[number, name], …]], …]. */
 export function samplesByGroup(samples) {
@@ -41,27 +47,34 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
     const pad = () => pads.find(p => p.pad === chosen);
     const tell = (text, bad = false) => { status.textContent = text; status.classList.toggle('error', bad); };
     function request(op, args) {
-        busy = { op, args };
+        busy = { op, args, locks: !['sampler_set', 'sampler_mute'].includes(op) };
         clearTimeout(timer);
-        timer = setTimeout(() => { busy = null; tell('No answer from the router', true); render(); }, { sampler_send: SEND_MS, sound_send: SOUND_MS }[op] ?? ANSWER_MS);
+        timer = setTimeout(() => { busy = null; tell('No answer from the router', true); render(); }, { sampler_send: SEND_MS, sampler_wave: SEND_MS, sound_send: SOUND_MS }[op] ?? ANSWER_MS);
         send({ type: 'device-sampler', target, op, args });
-        if (op !== 'sampler_set') render();
+        if (busy.locks) render();
     }
     function next() {
         if (busy || !open()) return;
         const [first] = waiting;
         if (first) { waiting.delete(first[0]); request('sampler_set', { pad: first[0], values: first[1] }); }
+        else if (mutes) { const silent = mutes; mutes = null; request('sampler_mute', { pads: silent }); }
         else if (again) { again = false; request('sampler_read', {}); }
+        else if (pad() && !pad().empty && !waves.has(waveKey(pad()))) {   // what the chosen pad looks like; only an own sample takes a while
+            const p = pad();
+            request('sampler_wave', { pad: p.pad });
+            Object.assign(busy, { wave: waveKey(p) });
+            if (!p.sample) tell('Reading the waveform…');
+        }
     }
     const read = () => { again = true; next(); };
-    function set(values) {
-        Object.assign(pad(), values);
-        waiting.set(chosen, { ...waiting.get(chosen), ...values });
+    function set(values, p = pad()) {
+        Object.assign(p, values);
+        waiting.set(p.pad, { ...waiting.get(p.pad), ...values });
         next();
     }
     function put(changed) {
         for (const now of changed) {
-            const at = pads.findIndex(p => p.pad === now.pad), next = { ...now, ...waiting.get(now.pad) };   // what is moved right now stays under the finger
+            const at = pads.findIndex(p => p.pad === now.pad), next = { ...now, ...waiting.get(now.pad), ...(mutes ? { muted: mutes.includes(now.pad) } : {}) };   // what is moved right now stays under the finger
             if (at < 0) pads.push(next); else pads[at] = next;
         }
     }
@@ -72,6 +85,17 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
         request('sampler_load', { pad: now.pad, sample: number });
     }
 
+    // Solo: the others fall silent together, in one message.
+    let mutes = null, before = null;   // the pads that are to be silent; those that were before Solo
+    function pressSolo(number) {
+        const silent = mutesAfterSolo(pads, number, before);
+        if (solo(pads) === null) before = pads.filter(p => p.muted).map(p => p.pad); else if (solo(pads) === number) before = null;
+        for (const p of pads) { p.muted = silent.includes(p.pad); const wait = waiting.get(p.pad); if (wait) delete wait.muted; }
+        mutes = silent;
+        render();
+        next();
+    }
+
     // ---- The pads: a press is heard at once, for as long as it is held ----
     const down = new Map();   // pointer or key -> the pad it holds
     const release = id => { const held = down.get(id); if (held) { down.delete(id); play(held.target, held.channel, held.note, false); } };
@@ -79,16 +103,18 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
         const hit = pads.find(p => p.pad === number);
         if (!hit || !online || down.has(id)) return;
         if (!hit.empty) { down.set(id, { target, channel, note: hit.note }); play(target, channel, hit.note, true); }
-        if (chosen !== number) { chosen = number; render(); }
+        if (chosen !== number) { chosen = number; render(); next(); }
     }
     for (const type of ['pointerup', 'pointercancel']) doc.defaultView.addEventListener(type, event => release(event.pointerId));
     doc.defaultView.addEventListener('blur', () => [...down.keys()].forEach(release));
     function padButton(p) {
-        const button = make('button', { type: 'button', className: 'sampler-pad' }, make('b'), make('span'));
-        button.addEventListener('pointerdown', event => { if (!event.button) press(event.pointerId, p.pad); });
-        button.addEventListener('keydown', event => { if ([' ', 'Enter'].includes(event.key) && !event.repeat) { event.preventDefault(); press('key', p.pad); } });
-        for (const type of ['keyup', 'blur']) button.addEventListener(type, () => release('key'));
-        return button;
+        const key = make('button', { type: 'button', className: 'sampler-pad' }, make('b'), make('span')), now = () => pads.find(other => other.pad === p.pad);
+        key.addEventListener('pointerdown', event => { if (!event.button) press(event.pointerId, p.pad); });
+        key.addEventListener('keydown', event => { if ([' ', 'Enter'].includes(event.key) && !event.repeat) { event.preventDefault(); press('key', p.pad); } });
+        for (const type of ['keyup', 'blur']) key.addEventListener(type, () => release('key'));
+        const switches = [button('Mute', 'Silence this pad', () => { set({ muted: !now().muted }, now()); render(); }),
+            button('Solo', 'Silence all the other pads; press again to hear those that were heard before', () => pressSolo(p.pad))];
+        return make('div', { className: 'sampler-slot' }, key, make('div', { className: 'sampler-switches' }, ...switches));
     }
 
     // ---- The settings of the chosen pad ----
@@ -108,7 +134,6 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
     const step = by => () => { const to = (pad()?.sample ?? (by > 0 ? 0 : samples.length + 1)) + by; if (to >= 1 && to <= samples.length) load(to); };
     const previous = button('‹', 'Previous sample', step(-1)), following = button('›', 'Next sample', step(1));
     const undo = button('Undo', 'Put back the sample this pad had before, with its settings', () => { if (!busy) { hear = chosen; request('sampler_undo', { pad: chosen }); } });
-    const mute = button('Mute', 'Silence this pad', () => { set({ muted: !pad().muted }); render(); });
     const loop = button('Loop', 'On: the sample repeats while the pad is held', () => { set({ loop: !pad().loop }); render(); });
     const oneShot = button('One shot', 'On: a note plays the sample to its end. Off: only while it is held', () => { set({ oneShot: !pad().oneShot }); render(); });
     const whole = button('Whole sample', 'Play the sample from its beginning to its end', () => { set({ start: 0, end: pad().length - 1 }); render(); });
@@ -117,34 +142,49 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
     const envelope = createEnvelope({ title: 'Envelope', attack: { name: 'attack' }, release: { name: 'release' }, held: false },
         { get: ({ name }) => pad()?.[name], set: ({ name }, value) => set({ [name]: value }) });
     const eq = createLevels({ controls: EQ }, { get: ({ name }) => pad()?.[name] / EQ_STEP, set: ({ name }, value) => set({ [name]: value * EQ_STEP }) });
-    // The sample as a bar; its two round handles cut it at the beginning and at the end.
-    function handle(key, label) {
-        const input = make('input', { type: 'range', min: 0, max: 1, step: 1 }), output = make('output');
-        input.setAttribute('aria-label', label);
-        input.addEventListener('input', () => { set(movePoint(pad(), key, Number(input.value))); output.textContent = seconds(pad()[key]); input.value = String(pad()[key]); drawRegion(); });
-        inputs.set(key, { input, output, text: seconds });
+    // The sample as a picture, cut at its ends with the handles or with numbers. Without a waveform the handles still work.
+    const wave = createWave({ doc,
+        onMove(end, at) { set(movePoint(pad(), end === 'from' ? 'start' : 'end', Math.round(at) - (end === 'to' ? 1 : 0))); drawWave(); },
+        onMoved: () => render(),
+        onPress() { const p = pad(); if (p && !p.empty && online) { play(target, channel, p.note, true); setTimeout(() => play(target, channel, p.note, false), 400); } } });
+    function point(key, label) {
+        const input = make('input', { type: 'number', min: 0, step: 0.001, title: `${label} of what the pad plays, in seconds. The sample itself stays whole` });
+        input.addEventListener('change', () => { if (input.value !== '') set(movePoint(pad(), key, Math.round(Number(input.value) * RATE) - (key === 'end' ? 1 : 0))); render(); });
+        return { input, label: make('label', {}, label, input) };
     }
-    handle('start', 'Start'); handle('end', 'End');
-    const region = make('div', { className: 'sampler-region' }, make('i'), inputs.get('start').input, inputs.get('end').input);
+    const start = point('start', 'Start'), end = point('end', 'End');
     editor.append(title,
-        make('div', { className: 'sampler-choice' }, previous, list, following, undo, mute, loop, oneShot),
-        region,
-        make('div', { className: 'sampler-points' }, inputs.get('start').output, whole, inputs.get('end').output),
+        make('div', { className: 'sampler-choice' }, previous, list, following, undo, loop, oneShot),
+        wave.canvas,
+        make('div', { className: 'sampler-points' }, start.label, whole, end.label),
         make('div', { className: 'sampler-sound' }, envelope, make('div', { className: 'sampler-knobs' }, ...KNOBS.map(knob)), eq));
     refresh.addEventListener('click', read);
 
-    function drawRegion() {
-        const p = pad(), part = at => `${Math.min(100, at / Math.max(1, p.length) * 100)}%`;
-        region.firstChild.style.left = part(p.start);
-        region.firstChild.style.right = `calc(100% - ${part(p.end + 1)})`;
-        inputs.get('start').input.style.zIndex = p.start > p.length / 2 ? 2 : 1;   // where both meet at the end, the one that can still move is on top
-        inputs.get('end').input.style.zIndex = p.start > p.length / 2 ? 1 : 2;
-        region.title = `${seconds(p.end + 1 - p.start)} of ${seconds(p.length)}`;
+    const waves = new Map();   // sample -> { length, range } or null: the instrument does not tell what it looks like
+    const waveKey = p => (p.sample ? `${p.sample}` : `own ${p.pad} ${p.name}`);
+    function drawWave() {
+        const p = pad();
+        if (p.empty) return wave.show(null);
+        wave.show({ length: p.length, from: p.start, to: p.end + 1, range: waves.get(waveKey(p))?.range, slices: [{ from: 0, to: p.length }] });
+        start.input.value = (p.start / RATE).toFixed(3);
+        end.input.value = ((p.end + 1) / RATE).toFixed(3);
+        start.input.max = end.input.max = (p.length / RATE).toFixed(3);
+        const about = `${seconds(p.end + 1 - p.start)} of ${seconds(p.length)}`;
+        wave.canvas.title = about;
+        wave.canvas.setAttribute('aria-label', `${p.name}: ${about}`);
     }
     function render() {
         if (padBox.childElementCount !== pads.length) padBox.replaceChildren(...pads.map(padButton));
-        [...padBox.children].forEach((node, i) => {
+        const locked = !online || Boolean(busy?.locks), alone = solo(pads);
+        [...padBox.children].forEach(({ children: [node, switches] }, i) => {
             const p = pads[i];
+            [['Mute', p.muted], ['Solo', alone === p.pad]].forEach(([text, on], k) => {
+                const at = switches.children[k];
+                at.disabled = locked || Boolean(p.empty);
+                at.classList.toggle('on', on);
+                at.setAttribute('aria-pressed', String(on));
+                at.setAttribute('aria-label', `${text}: pad ${p.pad}`);
+            });
             node.children[0].textContent = p.pad;
             node.children[1].textContent = p.empty ? 'empty' : p.name;
             node.title = p.empty ? `Pad ${p.pad} is empty` : `Pad ${p.pad}: ${p.name}`;
@@ -168,26 +208,27 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
             }));
         }
         list.value = p.sample ? String(p.sample) : '';
-        const locked = !online || Boolean(busy && busy.op !== 'sampler_set');
-        for (const node of [list, previous, following, undo, mute, loop, oneShot, whole]) node.disabled = locked;
+        for (const node of [list, previous, following, undo, loop, oneShot, whole, start.input, end.input]) node.disabled = locked;
         undo.disabled ||= !p.canUndo;
-        for (const [node, on] of [[mute, p.muted], [loop, p.loop], [oneShot, p.oneShot]]) { node.classList.toggle('on', on); node.setAttribute('aria-pressed', String(on)); }
+        for (const [node, on] of [[loop, p.loop], [oneShot, p.oneShot]]) { node.disabled ||= Boolean(p.empty); node.classList.toggle('on', on); node.setAttribute('aria-pressed', String(on)); }
         whole.disabled ||= p.start === 0 && p.end >= p.length - 1;
         for (const [key, { input, output, text }] of inputs) {
-            if (key === 'start' || key === 'end') input.max = String(Math.max(1, p.length - 1));
             input.disabled = locked || p.empty;
             input.value = String(p[key]);
             output.textContent = text(p[key]);
             input.dispatchEvent(new Event('knob-sync'));
         }
         for (const widget of [envelope, eq]) { widget.inert = locked || Boolean(p.empty); widget.dispatchEvent(new Event('widget-sync')); }
-        drawRegion();
+        for (const input of [start.input, end.input]) input.disabled ||= Boolean(p.empty);
+        wave.canvas.hidden = Boolean(p.empty);
+        wave.canvas.inert = locked;
+        drawWave();
     }
 
     async function select(name) {
         if (target === name) return;
         target = name;
-        pads = []; samples = []; sounds = null; waiting = new Map(); busy = null;
+        pads = []; samples = []; sounds = null; waves.clear(); waiting = new Map(); busy = null; mutes = before = null;
         tell('');
         render();
         if (!name) return;
@@ -221,8 +262,11 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
                 tell(`Sending: ${msg.done} of ${msg.all}`);
                 return render();
             }
-            const mine = busy && msg.op === busy.op && msg.mine;
+            const mine = busy && msg.op === busy.op && msg.mine, asked = mine ? busy : null;
             if (mine) { clearTimeout(timer); busy = null; }
+            if (msg.op === 'sampler_send') for (const key of [...waves.keys()]) if (key.startsWith('own ')) waves.delete(key);   // a name may be used again
+            // A waveform that could not be read is not asked for again until something changes.
+            if (asked?.wave && !/still busy/.test(msg.error)) waves.set(asked.wave, msg.ok && msg.wave ? { ...msg.wave, range: peaksRange(msg.wave) } : null);
             if (msg.ok) {
                 if (msg.channel) channel = msg.channel;
                 if (msg.soundTypes) sounds = { types: msg.soundTypes, nameLength: msg.soundNameLength };
@@ -235,7 +279,7 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
             } else if (mine) {
                 tell(msg.error, true);
                 if (/still busy/.test(msg.error)) { clearTimeout(retry); retry = setTimeout(read, RETRY_MS); }
-                else if (msg.op !== 'sampler_read') again = true;   // show what the instrument really has
+                else if (!['sampler_read', 'sampler_wave'].includes(msg.op)) again = true;   // show what the instrument really has
             }
             if (mine) hear = null;
             render();
@@ -262,6 +306,9 @@ export function setupSampler({ send, play, samplesOf, onChange = () => {}, doc =
             tell('Sending…');
         },
         connected(on) { online = on; busy = null; waiting.clear(); down.clear(); clearTimeout(timer); if (on) read(); render(); },
-        playing(on) { running = on; },
+        playing(on) {
+            if (running && !on) { for (const [key, known] of waves) if (!known) waves.delete(key); running = on; next(); }   // own samples are not read while the DAW plays
+            running = on;
+        },
     };
 }

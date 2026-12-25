@@ -10,6 +10,7 @@
 
 export class SequencerError extends Error {}
 
+const CONTENT_AUDIO = 0x0a;   // the kind of the messages that carry the audio of a content
 export const SEQUENCERS = ['patterns-7f1c0c'];
 export const TICKS_PER_BEAT = 480, TICKS_PER_STEP = 120, MAX_STEPS = 128, PATTERNS = 6, TRACKS = 11;
 // Where a note on the grid stands in its step: tick 60 on a drum track (the instrument puts it there), tick 0 in an event
@@ -50,12 +51,14 @@ export class SequencerLink {
         this.dumping = null;
         this.listing = null;     // the list (list) that is arriving in pages
         this.accepting = null;   // the part of a content on its way (transfer) that waits to be accepted
+        this.fetching = null;    // the content (content) that is arriving in parts
     }
 
     // True when the message answers the request that is waiting.
     receive(bytes) {
         if (this.dumping && bytes.length >= 13 && (bytes[2] & 0xf0) === 0 && bytes[1] === 0x43 && bytes[7] === MODEL[2]) return this._dumped(bytes);
         if (this.listing && (bytes[2] & 0xf0) === 0 && bytes[1] === 0x43 && bytes[7] === MODEL[2] && bytes.length >= 17 && this.listing.address.every((b, i) => bytes[8 + i] === b)) return this._listed(bytes);
+        if (this.fetching && (bytes[2] & 0xf0) === 0 && bytes[1] === 0x43 && bytes[7] === MODEL[2] && bytes.length >= 13) return this._fetched(bytes);
         if (this.accepting && bytes.length >= 20 && (bytes[2] & 0xf0) === 0 && bytes[1] === 0x43 && bytes[7] === MODEL[2] && bytes[8] === 1 && bytes[9] >= 0x20 && bytes[9] <= 0x22) {
             this.accepting(bytes.slice(11, -2));
             return true;
@@ -166,6 +169,38 @@ export class SequencerLink {
         if (pages.length >= count) { done(pages); return true; }
         clearTimeout(this.listing.timer);
         this.listing.timer = wait();
+        return true;
+    }
+
+    // The audio in a content of the instrument (`kind` and 14-bit `number`): one list of packed bytes for each channel, or null when it
+    // gives none (it keeps that of its factory samples to itself). It comes in parts, each after the one before was acknowledged.
+    content(kind, number) {
+        return new Promise((resolve, reject) => {
+            const done = (files, error) => { clearTimeout(this.fetching.timer); this.fetching = null; if (error) reject(new SequencerError(error)); else resolve(files); };
+            const wait = () => setTimeout(() => done(null, 'The instrument stopped sending the sample'), TRANSFER_MS);
+            this.fetching = { kind, number: to14(number).join(), files: [], next: 0, count: 0, done, wait, timer: wait() };
+            this.send([...HEAD, 0x20, ...MODEL, kind, ...to14(number), 0xf7]);
+        });
+    }
+
+    _fetched(bytes) {
+        const at = this.fetching, [kind, high, low] = bytes.slice(8, 11);
+        if (kind === 1) { if (high === 0x21 || high === 0x22) at.done(null, `The instrument does not give the sample (code ${bytes[11]})`); return true; }
+        if (kind !== at.kind && kind !== CONTENT_AUDIO && kind !== at.kind + 4) return true;
+        if (`${high},${low}` !== at.number) return true;   // of an earlier request
+        if (bytes.slice(7, -1).reduce((sum, b) => sum + b, 0) % 128 !== 0) { at.done(null, 'The sample arrived damaged'); return true; }
+        if (kind === at.kind && bytes.length < 20) { at.done(null); return true; }
+        if (kind === CONTENT_AUDIO) {
+            const count = from14(bytes[11], bytes[12]), index = from14(bytes[13], bytes[14]);
+            if (index === 0 && at.next === at.count) { at.files.push([]); at.next = 0; at.count = count; }
+            if (index !== at.next || !at.files.length) { at.done(null, 'The sample arrived with a part missing'); return true; }
+            at.next++;
+            at.files.at(-1).push(bytes.slice(15, -2));
+        }
+        this._bulk([1, 0x21, 0], [0, kind, high, low, bytes[13], bytes[14], 0, 0]);
+        if (kind === at.kind + 4) { at.done(at.files.map(parts => parts.flat())); return true; }
+        clearTimeout(at.timer);
+        at.timer = at.wait();
         return true;
     }
 

@@ -23,7 +23,9 @@
 // Tracks with one sound (oneSound: { type, note }): a track of that type (the `value` of a type in the device file) plays `note` with the
 //   sound as it is; every other note is that sound transposed, which the instrument shows as a changed pitch of the step.
 // A sampler track (sampler): { pads, channel (from 1), firstNote, status(link), read(link, pads) -> the pads, set(link, pad, values, length), load(link, pad, number),
-//   maxSeconds, sampleRate, send(link, pcm) -> { wave, length } (own audio into the instrument), put(link, pad, { wave, length, name }, values) }.
+//   mute(link, pads) -> all pads (exactly these are silent now),
+//   maxSeconds, sampleRate, send(link, pcm) -> { wave, length } (own audio into the instrument), put(link, pad, { wave, length, name }, values),
+//   wave(link, wave) -> Int16Array (own audio out of the instrument) or null }.
 // Own audio as a sound of the instrument, played over the keys (sounds): { types: { <type>: [categories] }, nameLength, maxSeconds, free(link),
 //   presets: [first, last] (the preset numbers of such sounds), list(link) -> [{ preset, name, type, group, range (the factory presets of the tracks that play it) }],
 //   remove(link, { preset, name }) -> { preset, name, freeSounds },
@@ -61,8 +63,8 @@ const patterns7f1c0c = {
     readScenes: p7f1c0c.readScenes,
     inSongMode: p7f1c0c.inSongMode,
     writeScenes: p7f1c0c.writeScenes,
-    sampler: { pads: sampler7f1c0c.PADS, channel: sampler7f1c0c.TRACK + 1, firstNote: sampler7f1c0c.FIRST_NOTE, status: sampler7f1c0c.samplerStatus, read: sampler7f1c0c.readPads, set: sampler7f1c0c.setPad, load: sampler7f1c0c.loadSample,
-        maxSeconds: sampler7f1c0c.MAX_SAMPLE_SECONDS, sampleRate: sampler7f1c0c.SAMPLE_RATE, send: sampler7f1c0c.sendWave, put: sampler7f1c0c.putWave },
+    sampler: { pads: sampler7f1c0c.PADS, channel: sampler7f1c0c.TRACK + 1, firstNote: sampler7f1c0c.FIRST_NOTE, status: sampler7f1c0c.samplerStatus, read: sampler7f1c0c.readPads, set: sampler7f1c0c.setPad, mute: sampler7f1c0c.mutePads, load: sampler7f1c0c.loadSample,
+        maxSeconds: sampler7f1c0c.MAX_SAMPLE_SECONDS, sampleRate: sampler7f1c0c.SAMPLE_RATE, send: sampler7f1c0c.sendWave, put: sampler7f1c0c.putWave, wave: sampler7f1c0c.readWave },
     sounds: { types: sound7f1c0c.SOUND_TYPES, nameLength: sound7f1c0c.NAME_LENGTH, maxSeconds: sampler7f1c0c.MAX_SAMPLE_SECONDS, free: sound7f1c0c.freeSounds, presets: sound7f1c0c.OWN_PRESETS, list: sound7f1c0c.ownSounds, remove: sound7f1c0c.removeSound, problem: sound7f1c0c.soundProblem, send: sound7f1c0c.sendSound },
 };
 

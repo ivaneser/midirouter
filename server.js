@@ -1108,10 +1108,10 @@ function startServer() {
                             const { name, slice, type, category, title, note } = args;
                             sampleToSound(target, { name, slice, type, category, title, note })
                                 .then(result => answer({ ok: true, ...result }), error => { if (!(error instanceof SampleError)) console.error('[SAMPLER]', error); answer({ ok: false, error: error.message }); });
-                        } else if (['sampler_read', 'sampler_set', 'sampler_load', 'sampler_undo'].includes(op)) {
+                        } else if (['sampler_read', 'sampler_wave', 'sampler_set', 'sampler_mute', 'sampler_load', 'sampler_undo'].includes(op)) {
                             router.sequencer(target, op, args).then(result => {
                                 answer(result);
-                                if (op !== 'sampler_read') tellPads(target, op, result, ws);
+                                if (op !== 'sampler_read' && op !== 'sampler_wave') tellPads(target, op, result, ws);
                             }).catch(error => console.error('[SAMPLER]', error.message));
                         }
                         break;
