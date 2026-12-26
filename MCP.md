@@ -129,8 +129,9 @@ Pi 3 A+), and 10 minutes after the last call (`MCPI_IDLE_MINUTES`) it is stopped
 Its tool list is kept in `mcpi-tools.json`, so the tools are offered while it does not run. An mcpi that already answers at
 the address, such as its own `mcpi.service`, is used and never stopped: to save the memory, disable that service
 (`sudo systemctl disable --now mcpi`). Clients that call port 8000 directly do not start it.
-Started this way it has the environment of the router: settings of `mcpi.service`, such as `MCPI_AUDIO_DEVICE`, must
-also be given to `midirouter.service`.
+Started this way it has the environment of the router: `MCPI_...` settings made for `mcpi.service` must also be given
+to `midirouter.service`. `MCPI_AUDIO_DEVICE` is not needed: mcpi gets its audio from the router (`audio_input`) unless
+`MCPI_AUDIO_SOURCE=alsa`.
 
 mcpi sends its MIDI through midirouter (`MCPI_MIDI_VIA=midirouter`, the default there), so only the router touches the ports.
 
