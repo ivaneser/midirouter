@@ -124,7 +124,7 @@ MCP server (`MCPI_URL`, default `http://127.0.0.1:8000/mcp`, `MCPI_TOKEN` option
 `MCPI_URL=` to disable). The list is fixed in `mcp-upstream.js`.
 
 mcpi runs only while it is needed (`mcpi-process.js`): the first call of one of these tools starts it (8-9 s on a
-Pi 3 A+), and 30 minutes after the last call (`MCPI_IDLE_MINUTES`) it is stopped, but not during a recording
+Pi 3 A+), and 10 minutes after the last call (`MCPI_IDLE_MINUTES`) it is stopped, but not during a recording
 (`start_recording`) or while `profile_device` works. It is looked for next to the router (`MCPI_DIR`, default `../mcpi`).
 Its tool list is kept in `mcpi-tools.json`, so the tools are offered while it does not run. An mcpi that already answers at
 the address, such as its own `mcpi.service`, is used and never stopped: to save the memory, disable that service

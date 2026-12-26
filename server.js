@@ -691,7 +691,7 @@ const upstream = createUpstream({
     token: process.env.MCPI_TOKEN,
     toolsPath: join(import.meta.dirname, 'mcpi-tools.json'),
     process: mcpiUrl && McpiProcess.available(mcpiDir, mcpiUrl)
-        ? new McpiProcess({ dir: mcpiDir, url: mcpiUrl, idleMs: (Number(process.env.MCPI_IDLE_MINUTES) || 30) * 60_000 }) : null,
+        ? new McpiProcess({ dir: mcpiDir, url: mcpiUrl, idleMs: (Number(process.env.MCPI_IDLE_MINUTES) || 10) * 60_000 }) : null,
 });
 const mcp = createMcpServer({
     upstream,

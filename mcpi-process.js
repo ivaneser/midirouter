@@ -7,7 +7,7 @@ import { join } from 'node:path';
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 export class McpiProcess {
-    constructor({ dir, url, idleMs = 30 * 60_000, startMs = 60_000, stopMs = 5000, pollMs = 250, spawnImpl = spawn, fetchImpl = fetch, log = console.log }) {
+    constructor({ dir, url, idleMs = 10 * 60_000, startMs = 60_000, stopMs = 5000, pollMs = 250, spawnImpl = spawn, fetchImpl = fetch, log = console.log }) {
         Object.assign(this, { dir, url: new URL(url), idleMs, startMs, stopMs, pollMs, spawnImpl, fetchImpl, log });
         this.child = null;
         this.ready = false;        // the child answers
