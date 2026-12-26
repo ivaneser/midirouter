@@ -27,6 +27,7 @@ import { restDacs } from './dac-rest.js';
 import { HomeWifi, McpAccess, mcpAddresses } from './mcp-access.js';
 import { serveWebRtcOffer } from './audio-webrtc.js';
 import { createUpstream } from './mcp-upstream.js';
+import { McpiProcess } from './mcpi-process.js';
 import { BluetoothMidi } from './bluetooth-midi.js';
 import { SystemStats } from './system-stats.js';
 import { ScreenController, screenState } from './screen-controller.js';
@@ -683,8 +684,17 @@ const bluetooth = new BluetoothMidi({ changed: async () => router._broadcast(awa
 const bluetoothMessage = async () => ({ type: 'bluetooth', ...await bluetooth.status(portNames()) });
 if (process.platform === 'linux') bluetooth.start();
 let calibrating = false;   // one latency calibration at a time
+const mcpiUrl = process.env.MCPI_URL ?? 'http://127.0.0.1:8000/mcp';
+const mcpiDir = process.env.MCPI_DIR || join(import.meta.dirname, '..', 'mcpi');
+const upstream = createUpstream({
+    url: mcpiUrl,
+    token: process.env.MCPI_TOKEN,
+    toolsPath: join(import.meta.dirname, 'mcpi-tools.json'),
+    process: mcpiUrl && McpiProcess.available(mcpiDir, mcpiUrl)
+        ? new McpiProcess({ dir: mcpiDir, url: mcpiUrl, idleMs: (Number(process.env.MCPI_IDLE_MINUTES) || 30) * 60_000 }) : null,
+});
 const mcp = createMcpServer({
-    upstream: createUpstream({ url: process.env.MCPI_URL ?? 'http://127.0.0.1:8000/mcp', token: process.env.MCPI_TOKEN }),
+    upstream,
     catalog: deviceCatalog,
     devicesChanged,
     presetInfoChanged: (file, number, info) => router._broadcast({ type: 'preset-info', file, number, group: info.group }),
@@ -1644,6 +1654,7 @@ function startServer() {
         listenServer?.closeAllConnections();   // its audio streams are long-lived
         listenServer?.close();
         mcpAccess.stop();
+        upstream?.stop();
 
         // Wait for clients to close, then fall back to a bounded force-exit.
         try {

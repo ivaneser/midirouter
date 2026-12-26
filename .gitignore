@@ -24,6 +24,9 @@ screen-settings.json
 mcp-settings.json
 mcp-settings.json.tmp
 
+# the tools mcpi offers, kept while it does not run
+mcpi-tools.json
+
 # Bluetooth MIDI: the program built on the Pi, and its instruments
 bluetooth/ble-midi
 bluetooth/ble-midi.new

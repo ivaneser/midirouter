@@ -1,6 +1,9 @@
 // Client for the mcpi MCP server (audio capture and sound analysis, Python). The router's single
 // /mcp endpoint forwards those tools, so an LLM client connects once. mcpi owns no MIDI ports;
-// the MIDI tools it used to offer live in mcp-server.js.
+// the MIDI tools it used to offer live in mcp-server.js. With `process` (mcpi-process.js) mcpi runs only
+// while its tools are used; `toolsPath` keeps their list, so that they are offered while it does not run.
+import { readFileSync, writeFileSync } from 'node:fs';
+
 export const DEFAULT_UPSTREAM_TOOLS = [
     'record_audio', 'analyze_audio', 'start_recording', 'stop_recording', 'record_song',
     'profile_patch', 'profile_attached_synth', 'profile_device', 'probe_patch_params',
@@ -20,8 +23,9 @@ async function readReply(response) {
     return text ? JSON.parse(text) : null;
 }
 
-export function createUpstream({ url, allow = DEFAULT_UPSTREAM_TOOLS, token, timeoutMs = 120_000, fetchImpl = fetch } = {}) {
+export function createUpstream({ url, allow = DEFAULT_UPSTREAM_TOOLS, token, timeoutMs = 120_000, fetchImpl = fetch, process = null, toolsPath = null } = {}) {
     if (!url) return null;
+    let recording = false;   // between start_recording and stop_recording
     let session = null;      // Mcp-Session-Id once initialized
     let ready = null;        // initialize promise
     let nextId = 1;
@@ -63,25 +67,60 @@ export function createUpstream({ url, allow = DEFAULT_UPSTREAM_TOOLS, token, tim
         }
     }
 
+    async function fetchTools() {
+        const result = await request('tools/list', {});
+        const tools = (result?.tools || []).filter(t => allow.includes(t.name));
+        if (toolsPath && tools.length) {
+            try { writeFileSync(toolsPath, JSON.stringify(tools)); } catch (error) { console.error('[MCPI] Tool list not kept:', error.message); }
+        }
+        return tools;
+    }
+
+    function keptTools() {
+        try {
+            const tools = JSON.parse(readFileSync(toolsPath, 'utf8'));
+            return Array.isArray(tools) ? tools.filter(t => allow.includes(t?.name)) : [];
+        } catch { return []; }
+    }
+
+    // Listing starts mcpi only when no list was ever kept.
+    async function currentTools() {
+        if (!process || await process.running()) return fetchTools();
+        const kept = keptTools();
+        return kept.length ? kept : process.use(fetchTools);
+    }
+
+    // A recording, or a synth being profiled in the background, goes on between the calls.
+    if (process) process.busy = async () => {
+        if (recording) return true;
+        const reply = await request('tools/call', { name: 'profile_device', arguments: { action: 'status' } });
+        const status = reply?.structuredContent ?? JSON.parse(reply?.content?.[0]?.text || '{}');
+        return status.state === 'running';
+    };
+
     return {
         has: name => allow.includes(name),
-        // Forwarded tools; empty (never throws) while mcpi is not running.
+        // Forwarded tools; never throws: without mcpi the kept list, or none.
         async listTools() {
             if (toolsCache && Date.now() - toolsCache.at < 30_000) return toolsCache.tools;
             try {
-                const result = await request('tools/list', {});
-                toolsCache = { at: Date.now(), tools: (result?.tools || []).filter(t => allow.includes(t.name)) };
+                toolsCache = { at: Date.now(), tools: await currentTools() };
             } catch (error) {
-                toolsCache = { at: Date.now() - 25_000, tools: [] };   // retry in ~5s
+                toolsCache = { at: Date.now() - 25_000, tools: process ? keptTools() : [] };   // retry in ~5s
             }
             return toolsCache.tools;
         },
         async callTool(name, args) {
+            const call = () => request('tools/call', { name, arguments: args || {} });
             try {
-                return await request('tools/call', { name, arguments: args || {} });
+                const reply = await (process ? process.use(call) : call());
+                if (name === 'start_recording' && !reply?.isError) recording = true;
+                if (name === 'stop_recording') recording = false;
+                return reply;
             } catch (error) {
                 return { isError: true, content: [{ type: 'text', text: `mcpi (audio/analysis backend at ${url}) is unavailable: ${error.message}` }] };
             }
         },
+        stop: () => process?.stop(),
     };
 }

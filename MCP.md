@@ -121,9 +121,18 @@ The answer to a write tells for each pattern `steps`, `notes`, `unchanged`, `dro
 Audio capture and sound analysis (`record_audio`, `analyze_audio`, `profile_patch`,
 `render_patch_sample`, ...) run in the Python project `mcpi`, which midirouter calls as an upstream
 MCP server (`MCPI_URL`, default `http://127.0.0.1:8000/mcp`, `MCPI_TOKEN` optional,
-`MCPI_URL=` to disable). The list is fixed in `mcp-upstream.js`. If mcpi is not running those
-tools are simply absent. mcpi sends its MIDI through midirouter (`MCPI_MIDI_VIA=midirouter`, the
-default there), so only the router touches the ports.
+`MCPI_URL=` to disable). The list is fixed in `mcp-upstream.js`.
+
+mcpi runs only while it is needed (`mcpi-process.js`): the first call of one of these tools starts it (8-9 s on a
+Pi 3 A+), and 30 minutes after the last call (`MCPI_IDLE_MINUTES`) it is stopped, but not during a recording
+(`start_recording`) or while `profile_device` works. It is looked for next to the router (`MCPI_DIR`, default `../mcpi`).
+Its tool list is kept in `mcpi-tools.json`, so the tools are offered while it does not run. An mcpi that already answers at
+the address, such as its own `mcpi.service`, is used and never stopped: to save the memory, disable that service
+(`sudo systemctl disable --now mcpi`). Clients that call port 8000 directly do not start it.
+Started this way it has the environment of the router: settings of `mcpi.service`, such as `MCPI_AUDIO_DEVICE`, must
+also be given to `midirouter.service`.
+
+mcpi sends its MIDI through midirouter (`MCPI_MIDI_VIA=midirouter`, the default there), so only the router touches the ports.
 
 ## Data
 

@@ -19,6 +19,7 @@
 | `audio-*.js` | Capture, noise filter, Opus, WebRTC (the costly part in `audio-worker.js`, a thread), sound cards, settings |
 | `listen-server.js`, `listen/` | The listen-only page |
 | `mcp-server.js`, `mcp-access.js`, `mcp-upstream.js` | MCP tools; address, port, token and home Wi-Fi; tools forwarded from mcpi |
+| `mcpi-process.js` | starts mcpi for a call of its tools and stops it after a quiet time |
 | `bluetooth-midi.js` / `bluetooth/ble-midi.c` | Bluetooth MIDI instruments |
 | `screen-controller.js` / `screen.py`, `output-volume.js`, `dac-rest.js` | The small screen with its buttons, the volume of the output card, the DAC at rest |
 | `frontend/js/app.js` | WebSocket connection and frontend message dispatch |

@@ -2474,6 +2474,7 @@ class MIDIRouterWorker {
 
     // Controller transport actions are defined by each profile.
     _handleProfileTransport(action, pressed = true) {
+        if (!pressed) return;   // the release of a button does nothing
         if (action === 'play') {
             // Play on Launchkey — toggle: if playback is running, a press
             // stops it (transport + all clips).
@@ -2487,7 +2488,7 @@ class MIDIRouterWorker {
         else if (action === 'loop') this.handleDawControl({ type: 'daw_toggle_loop' });
         else if (action === 'record') {
             // Session Record toggles recording without clearing existing clips.
-            if (pressed) this.handleDawControl({ type: 'daw_toggle_session_record' });
+            this.handleDawControl({ type: 'daw_toggle_session_record' });
         }
     }
 
@@ -2924,7 +2925,7 @@ class MIDIRouterWorker {
             this._handleMappedPad(control.pad, control.pressed ? 127 : 0, eventTime);
             return;
         } else if (control?.kind === 'transport') {
-            this._handleProfileTransport(control.action, control.ppressed);
+            this._handleProfileTransport(control.action, control.pressed);
         }
 
         // === Controller note handling (MIDI Port keybed, nanoPAD, etc.) ===
