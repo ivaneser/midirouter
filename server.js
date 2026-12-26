@@ -18,7 +18,7 @@ import { serveLiveAudio } from './audio-capture.js';
 import { createAudioThread } from './audio-thread.js';
 import { serveRecording } from './audio-record.js';
 import { MAX_SECONDS, SampleError, SampleStore, handleSamplesRequest, recordSample, sendAsSound, sendToPads } from './samples.js';
-import { driverFor } from './sequencer-drivers.js';
+import { samplerDriverFor } from './sequencer-drivers.js';
 import { createListenServer, listenOnFirstFree } from './listen-server.js';
 import { AudioSettings, PACKING_FRAMES } from './audio-settings.js';
 import { listAudioCards, describeCards, isJackCard } from './audio-devices.js';
@@ -494,11 +494,8 @@ const deviceCatalog = new DeviceCatalog(devicesFolder());
 const sampleStore = new SampleStore(join(import.meta.dirname, 'samples'));
 const samplesChanged = () => router._broadcast({ type: 'samples', samples: sampleStore.list() });
 const tellPads = (target, op, result, except) => { if (result.ok) router._broadcast({ type: 'device-sampler', op, target, ...result }, except); };
-const samplesToPads = (target, what, progress) => {
-    const { pads, maxSeconds } = driverFor(deviceCatalog.mapFor(target)?.sequencer)?.sampler ?? {};
-    return sendToPads({ store: sampleStore, sequencer: (...request) => router.sequencer(...request) }, target, { ...what, pads, maxSeconds }, progress);
-};
-const sampleToSound = (target, what) => sendAsSound({ store: sampleStore, sequencer: (...request) => router.sequencer(...request) }, target, driverFor(deviceCatalog.mapFor(target)?.sequencer)?.sounds, what)
+const samplesToPads = (target, what, progress) => sendToPads({ store: sampleStore, sequencer: (...request) => router.sequencer(...request) }, target, samplerDriverFor(deviceCatalog.mapFor(target))?.sampler, what, progress);
+const sampleToSound = (target, what) => sendAsSound({ store: sampleStore, sequencer: (...request) => router.sequencer(...request) }, target, samplerDriverFor(deviceCatalog.mapFor(target))?.sounds, what)
     .finally(() => readOwnSounds(target));   // also after a failure: the sound may be there
 // One of the instrument's own sounds is deleted there for good.
 const deleteOwnSound = (target, { preset, name }) => router.sequencer(target, 'sound_delete', { preset, name }).finally(() => readOwnSounds(target));
@@ -541,7 +538,7 @@ function readPartTypes() {
 const ownSounds = new Map();   // port -> [{ preset, name, type, group, range }]
 const ownSoundsMessage = port => ({ type: 'device-own-sounds', port, sounds: ownSounds.get(port) ?? [] });
 function readOwnSounds(port, tries = 3) {
-    if (!driverFor(deviceCatalog.mapFor(port)?.sequencer)?.sounds) return;
+    if (!samplerDriverFor(deviceCatalog.mapFor(port))?.sounds?.list) return;
     router.sequencer(port, 'own_sounds').then(result => {
         if (result.ok) { ownSounds.set(port, result.sounds); router._broadcast(ownSoundsMessage(port)); }
         else if (tries > 1) setTimeout(() => readOwnSounds(port, tries - 1), 1500);
@@ -745,6 +742,7 @@ const mcp = createMcpServer({
     }),
     sequencer: (target, op, args) => router.sequencer(target, op, args),
     samples: sampleStore, samplesChanged,
+    sampleUrl: name => `http://${mcpAddresses(PORT)[0]?.address ?? 'localhost'}:${PORT}/samples?name=${encodeURIComponent(name)}`,
     sendToPads: (target, what) => samplesToPads(target, what, result => tellPads(target, 'sampler_send', result)),
     sendAsSound: sampleToSound,
     padsChanged: (target, op, result) => tellPads(target, op, result),

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { clipSignature, filledClips } from './daw.js';
 import { entryOf, sameSample, valuesFor } from './kept-pads.js';
 import { peaksOf } from './sample-peaks.js';
-import { SequencerError, driverFor } from './sequencer-drivers.js';
+import { SequencerError, driverFor, samplerDriverFor } from './sequencer-drivers.js';
 
 const KEEP_COPIES = 30;
 // The instrument's name without its port address ("SEQTRAK", not "SEQTRAK:SEQTRAK MIDI 1 20:0"): the address changes when it is plugged in again.
@@ -12,13 +12,17 @@ const folderName = target => deviceName(target).replace(/[^\w-]+/g, '_') || 'dev
 
 // The sequencers of the connected instruments, one request at a time for each, whatever their protocol: each speaks
 // through its driver (sequencer-drivers.js). Before anything is written, what was there goes to `folder`/<instrument>/<time>.json.
+// Pads and own sounds may belong to another driver than the patterns (`sampler` in the device file), with a link of its own.
+const takesAudio = op => op.startsWith('sampler_') || ['sound_send', 'sound_delete', 'own_sounds'].includes(op);
+
 // { track (from 0): something } with the tracks as people count them.
 const fromOne = byTrack => Object.fromEntries(Object.entries(byTrack).map(([track, value]) => [Number(track) + 1, value]));
 
 export class DeviceSequencers {
-    constructor({ daw, folder, protocolOf, send, link, samplesOf = () => [], wavesOf = () => null, padAudio = null, onPartType = () => {}, onSound = () => {}, onControl = () => {}, onPreset = () => {}, onScene = () => {}, onSongModeLeft = () => {} }) {
-        Object.assign(this, { daw, folder, protocolOf, send, linkOptions: link, samplesOf, wavesOf, padAudio, onPartType, onSound, onControl, onPreset, onScene, onSongModeLeft });
+    constructor({ daw, folder, protocolOf, samplerOf = () => undefined, send, link, samplesOf = () => [], wavesOf = () => null, padAudio = null, onPartType = () => {}, onSound = () => {}, onControl = () => {}, onPreset = () => {}, onScene = () => {}, onSongModeLeft = () => {} }) {
+        Object.assign(this, { daw, folder, protocolOf, samplerOf, send, linkOptions: link, samplesOf, wavesOf, padAudio, onPartType, onSound, onControl, onPreset, onScene, onSongModeLeft });
         this.links = new Map();
+        this.samplerLinks = new Map();   // only where the sampler has another driver than the sequencer
         this.busy = new Set();
         this.reading = new Map();   // instrument -> its settings being read: any other request waits for that
         this.padsBefore = new Map();   // instrument and pad -> the sample and settings it had before another sample was put there
@@ -29,17 +33,19 @@ export class DeviceSequencers {
     }
 
     driver(target) { return driverFor(this.protocolOf(target)); }
+    samplerDriver(target) { return samplerDriverFor({ sequencer: this.protocolOf(target), sampler: this.samplerOf(target) }); }
 
     _link(target, driver) {
-        let link = this.links.get(target);
-        if (!link) this.links.set(target, link = driver.link(bytes => this.send(target, bytes), this.linkOptions));
+        const links = driver === this.driver(target) ? this.links : this.samplerLinks;
+        let link = links.get(target);
+        if (!link) links.set(target, link = driver.link(bytes => this.send(target, bytes), this.linkOptions));
         return link;
     }
 
     // Ports have the same name for input and output. True when the message was an answer. What an instrument tells
     // unasked (a track type changed on its own panel, a track's new sound) is reported, and left to the other listeners.
     receive(port, bytes) {
-        if (this.links.get(port)?.receive(bytes)) return true;
+        if (this.links.get(port)?.receive(bytes) || this.samplerLinks.get(port)?.receive(bytes)) return true;
         const told = this.driver(port)?.unasked?.(bytes);
         if (told?.partType) this.onPartType(port, told.partType.part, told.partType.value);
         const paused = this.songPaused.has(port);
@@ -58,8 +64,8 @@ export class DeviceSequencers {
     }
 
     async run(target, op, args) {
-        const driver = this.driver(target);
-        if (!driver) throw new SequencerError(`"${target}" has no sequencer the router can write to`);
+        const driver = takesAudio(op) ? this.samplerDriver(target) : this.driver(target);
+        if (!driver) throw new SequencerError(`"${target}" has no ${takesAudio(op) ? 'sampler' : 'sequencer'} the router can write to`);
         if (op === 'play' || op === 'stop') { this.send(target, [op === 'play' ? 0xfa : 0xfc]); return {}; }
         const needs = name => {
             if (!driver[name]) throw new SequencerError(`this instrument's sequencer cannot do "${op}"`);
@@ -129,7 +135,7 @@ export class DeviceSequencers {
 
     async _readSampler(target, sampler, link, { pad } = {}) {
         const pads = this._padsOf(target, await sampler.read(link, pad === undefined ? undefined : [pad - 1]));
-        const { types, nameLength } = this.driver(target).sounds ?? {};
+        const { types, nameLength } = this.samplerDriver(target).sounds ?? {};
         return { channel: sampler.channel, pads, ...(types ? { soundTypes: types, soundNameLength: nameLength } : {}), ...(await sampler.status(link)) };
     }
 

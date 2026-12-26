@@ -6,8 +6,9 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { measureLag } from './latency-calibration.js';
+import { PARTS, ROOT_NOTE, cutPart } from './preset-recording.js';
 import { DeviceConfigConflict, DeviceConfigError } from './device-config.js';
-import { driverFor } from './sequencer-drivers.js';
+import { driverFor, samplerDriverFor } from './sequencer-drivers.js';
 import { resolveOutput, findControl, encodeControlValue, decodeControlValue, nrpnControls, encodeNrpnValue, decodeNrpnValue } from './device-catalog.js';
 
 // Minimal MCP server (Streamable HTTP, JSON responses, stateless). It exposes the "MIDI devices"
@@ -77,15 +78,25 @@ export const TOOLS = [
     { name: 'daw_stop_clip', description: 'Stop the clip playing on a track.', inputSchema: obj({ track: { type: 'integer', minimum: 0, maximum: 15 } }, ['track']) },
     { name: 'daw_track', description: 'Track controls: add_track, remove_track, add_clip (append a clip to the track), arm, mute or solo (arm/mute/solo toggle).', inputSchema: obj({ action: { enum: ['add_track', 'remove_track', 'add_clip', 'arm', 'mute', 'solo'] }, track: { type: 'integer', minimum: 0, maximum: 15 } }, ['action']) },
     { name: 'daw_set_loop_bars', description: 'Master loop length in bars (1-64); every clip then repeats for exactly this long.', inputSchema: obj({ bars: { type: 'integer', minimum: 1, maximum: 64 } }, ['bars']) },
-    { name: 'device_sampler', description: 'The sampler track inside an instrument (list_devices shows sampler: { pads, channel, firstNote } where there is one) and the own samples of the router. The pads: "read" them (sample, level, pan, pitch, points and so on; own: a sample of the user); "find" factory samples by words in query (name or group), "load" one by its number on a pad; "set" values of a pad; "undo" the last sample put on a pad. A DAW session keeps what is on the pads (saved with daw_sessions, audio of own samples too): "restore" puts the samples of the open session back on the pads, for example after the project on the instrument was deleted or changed (stop the DAW and the sequencer first; missing audio is told in failed); a save leaves those it had when most pads have other samples that did not come through the router, and "keep" then keeps what is on them now (it replaces the kept ones: ask first). The own samples (mono, up to 3 minutes each, cut here): "list"; "record" what the router hears, from the first sound until 1.5 s of silence (start the sound within max_seconds, for example with play_notes in a parallel call, or ask the user to play); "import" a WAV file as wav_base64 (large files: POST the WAV to http://<router>:3000/samples?name=<name>); "analyze" tells its length, level and hits (time, strength 0-1), to decide where to cut; "slice" cuts it by method "hits" (count strongest), "equal" (count parts), "beats" (beats long at bpm) or "at" (seconds where pieces begin, or [from, to] for each) and gives the pieces; with pad they go to the instrument, on the pads from pad on; "send" puts one piece (from, to in seconds; without them all of it) on one pad; "sound" makes one piece a new sound in the list of the instrument instead, which plays over the keys (type drum or synth, category, note: the note heard in the audio, title: its name): no pad and no track changes, the user picks it on the instrument, so ask first unless they asked for it; "preset_sample" takes the recording that exists of a preset of any profiled synth (list_patch_sounds: choose there by description; source is its instrument, preset its number or name; the synth need not be connected) and puts it on pad, cut to 16 s, or without pad (or with name) keeps it as an own sample; every such recording is the chord C3-E3-G3-C4, so it suits a pad or slicing, never a synth sound. For a synth sound use "preset_note": it selects preset (none: the sound it has now) on source, a connected output (channel), turns its arpeggiator off, plays the one note (default 60) for hold seconds, records it from the audio input as an own sample (name) and puts the synth back to the preset it had, which drops unsaved changes of its sound: ask first; with type it also makes the recording a sound of device (type, category, title, as in "sound"). The synth must be heard on the audio input (audio_input) and nothing else may sound; "delete_sound" deletes such a sound from the instrument for good (a sound of the user that list_presets shows with own: true; other projects and sessions may use it, and it cannot be put back: always ask the user first, naming it); "delete" one (ask the user first). What to bring is the same for all three places: a WAV of 8-32 bit or float, any rate, mono or stereo (other formats: convert first, for example with ffmpeg); the router makes it mono, 16 bit, 44100 Hz, at -1 dB. A pad and a sound each hold up to 16 s; cut away silence before the beginning with from, or the key answers late. How the places differ: a pad plays its sample on its one note (melody: use a synth sound; values set it, loop and oneShot too; its name may have any letters); a drum sound is one hit, note stays 60; a synth sound is played over the keys, so bring one single steady note without a chord or melody, and give the note that is heard in it, or it plays out of tune; sounds do not loop and take no values. Sending needs the DAW and the sequencer of the instrument stopped and takes about 2 s for a second of audio. Play a pad with play_notes on the channel and note of the pad. The instrument keeps the pads only when the user saves the project on it: say so. Changing a pad changes the project of the user: ask first unless they asked for it.', inputSchema: obj({
+    { name: 'preset_to_sampler', description: 'Take one clean note of a synth preset and put it into a sampler (any connected one: list_devices shows sampler): on a pad, or as a sound played over the keys. The synth need not be connected: the note is cut out of the recording that exists of the preset (list_patch_sounds). Give pad OR type; with neither nothing is sent and the answer has a download address of the WAV, with its root note in it, for any other sampler. It changes the project or the sounds of the user: ask first unless they asked for it. Sending needs the DAW and the sequencer of the instrument stopped.', inputSchema: obj({
+        source: { type: 'string', description: 'The instrument of the preset, as in list_patch_sounds' }, preset: { type: ['integer', 'string'], description: 'Its number (from 1) or name' },
+        part: { type: 'string', enum: PARTS, description: 'note (default): MIDI 60 alone. chord: the whole recording, 48, 52, 55, 60 one after another, NOT together' },
+        device: { type: 'string', description: 'The sampler; may be left out when only one is connected' },
+        pad: { type: 'integer', minimum: 1, description: 'Put it on this pad' },
+        type: { type: 'string', description: 'Or make it a sound of this kind (sampler.sounds in list_devices)' }, category: { type: 'string', description: 'Of the sound; a wrong one is answered with the list. Default: the first' },
+        title: { type: 'string', description: 'Name in the sampler (default: the preset name)' },
+        name: { type: 'string', description: 'Keep it in the router too, as an own sample of this name' }, replace: { type: 'boolean', description: 'May replace the own sample of this name' },
+        normalize: { type: 'boolean', description: 'false: leave it as loud as it is (default true: -1 dB)' },
+    }, ['source', 'preset']) },
+    { name: 'device_sampler', description: 'The sampler track inside an instrument (list_devices shows sampler: { pads, channel, firstNote } where there is one) and the own samples of the router. The pads: "read" them (sample, level, pan, pitch, points and so on; own: a sample of the user); "find" factory samples by words in query (name or group), "load" one by its number on a pad; "set" values of a pad; "undo" the last sample put on a pad. A DAW session keeps what is on the pads (saved with daw_sessions, audio of own samples too): "restore" puts the samples of the open session back on the pads, for example after the project on the instrument was deleted or changed (stop the DAW and the sequencer first; missing audio is told in failed); a save leaves those it had when most pads have other samples that did not come through the router, and "keep" then keeps what is on them now (it replaces the kept ones: ask first). The own samples (mono, up to 3 minutes each, cut here): "list"; "record" what the router hears, from the first sound until 1.5 s of silence (start the sound within max_seconds, for example with play_notes in a parallel call, or ask the user to play); "import" a WAV file as wav_base64 (large files: POST the WAV to http://<router>:3000/samples?name=<name>); "analyze" tells its length, level and hits (time, strength 0-1), to decide where to cut; "slice" cuts it by method "hits" (count strongest), "equal" (count parts), "beats" (beats long at bpm) or "at" (seconds where pieces begin, or [from, to] for each) and gives the pieces; with pad they go to the instrument, on the pads from pad on; "send" puts one piece (from, to in seconds; without them all of it) on one pad; "sound" makes one piece a new sound in the list of the instrument instead, which plays over the keys (type drum or synth, category, note: the note heard in the audio, title: its name): no pad and no track changes, the user picks it on the instrument, so ask first unless they asked for it; "preset_sample" takes the recording that exists of a preset of any profiled synth (list_patch_sounds: choose there by description; source is its instrument, preset its number or name; the synth need not be connected) and puts it on pad, cut to what a pad holds, or without pad (or with name) keeps it as an own sample; from and to choose a piece for the pad. It is the whole recording: four notes one after another (MIDI 48, 52, 55, 60), not together. For one clean note of a preset, on a pad or as a sound, use the tool preset_to_sampler instead. "preset_note" makes a new recording of any one note: it selects preset (none: the sound it has now) on source, a connected output (channel), turns its arpeggiator off, plays the one note (default 60) for hold seconds, records it from the audio input as an own sample (name) and puts the synth back to the preset it had, which drops unsaved changes of its sound: ask first; with type it also makes the recording a sound of device (type, category, title, as in "sound"). The synth must be heard on the audio input (audio_input) and nothing else may sound; "delete_sound" deletes such a sound from the instrument for good (a sound of the user that list_presets shows with own: true; other projects and sessions may use it, and it cannot be put back: always ask the user first, naming it); "delete" one (ask the user first). What to bring is the same for all three places: a WAV of 8-32 bit or float, any rate, mono or stereo (other formats: convert first, for example with ffmpeg); the router makes it mono, 16 bit, 44100 Hz, at -1 dB. A pad and a sound each hold up to 16 s; cut away silence before the beginning with from, or the key answers late. How the places differ: a pad plays its sample on its one note (melody: use a synth sound; values set it, loop and oneShot too; its name may have any letters); a drum sound is one hit, note stays 60; a synth sound is played over the keys, so bring one single steady note without a chord or melody, and give the note that is heard in it, or it plays out of tune; sounds do not loop and take no values. Sending needs the DAW and the sequencer of the instrument stopped and takes about 2 s for a second of audio. Play a pad with play_notes on the channel and note of the pad. The instrument keeps the pads only when the user saves the project on it: say so. Changing a pad changes the project of the user: ask first unless they asked for it.', inputSchema: obj({
         device: { ...DEVICE, description: 'The instrument; not needed for list, record, import, analyze, delete and slice without pad' },
         action: { type: 'string', enum: ['read', 'find', 'load', 'set', 'undo', 'restore', 'keep', 'list', 'record', 'import', 'analyze', 'slice', 'send', 'sound', 'delete', 'delete_sound', 'preset_sample', 'preset_note'] },
         source: { type: 'string', description: 'preset_sample: instrument as in list_patch_sounds; preset_note: the output that plays, as device in the other tools' }, preset: { type: ['integer', 'string'], description: 'preset_sample, preset_note: number (from 1) or name' }, channel: { ...CHANNEL, description: 'preset_note: channel of source' }, hold: { type: 'number', minimum: 0.1, maximum: 12, description: 'preset_note: seconds the key is held (default 3); a sound does not loop, so it cannot last longer than this and its release' }, velocity: { type: 'integer', minimum: 1, maximum: 127, description: 'preset_note: default 100' },
         sound: { type: ['integer', 'string'], description: 'delete_sound: number or name of an own sound, from list_presets' },
         pad: { type: 'integer', minimum: 1, maximum: 16 }, sample: { type: 'integer', description: 'load: number of the factory sample (find)' }, query: { type: 'string' },
         values: { type: 'object', description: 'set, send, slice: level 0-127, pan -63..63, pitch -24..24 (semitones), fine -64..63, attack 0-127, release 0-127, choke 0-127 (a pad cuts off the sound of the other pads with the same number; 0: off, the pads sound together; the same number on all pads: every sample stops the one before it), eqLow / eqHigh -12..12 (dB), start / end / loopLength (seconds), loop, oneShot (true: a note plays it to the end; false: while it is held), muted' },
-        name: { type: 'string', description: 'Name of the own sample' }, replace: { type: 'boolean', description: 'record, import: may replace the sample of this name' }, title: { type: 'string', description: 'send, slice, sound: name in the instrument instead of the name of the sample (a sound: up to 28 Latin letters)' },
-        type: { type: 'string', enum: ['drum', 'synth'], description: 'sound: the list it goes to' }, category: { type: 'string', description: 'sound: such as kick, snare, bass, piano, pad (a wrong one is answered with the list)' }, note: { type: 'integer', minimum: 0, maximum: 127, description: 'sound: the MIDI note heard in the audio; preset_note: the note to play (default 60, C4)' },
+        name: { type: 'string', description: 'Name of the own sample' }, replace: { type: 'boolean', description: 'record, import, preset_sample, preset_note: may replace the sample of this name' }, title: { type: 'string', description: 'send, slice, sound, preset_sample: name in the instrument instead of the name of the sample (a sound: up to 28 Latin letters)' },
+        type: { type: 'string', enum: ['drum', 'synth'], description: 'sound, preset_note: the list it goes to' }, category: { type: 'string', description: 'sound: such as kick, snare, bass, piano, pad (a wrong one is answered with the list)' }, note: { type: 'integer', minimum: 0, maximum: 127, description: 'sound: the MIDI note heard in the audio; preset_note: the note to play (default 60, C4)' },
         wav_base64: { type: 'string', description: 'import: a WAV file, 8-32 bit or float, any rate, mono or stereo, up to 3 minutes' }, max_seconds: { type: 'number', minimum: 1, maximum: 180 },
         method: { type: 'string', enum: ['hits', 'equal', 'beats', 'at'] }, count: { type: 'integer', minimum: 1, maximum: 64 }, bpm: { type: 'number' }, beats: { type: 'number' }, at: { type: 'array', description: '[0.5, 1.2] or [[0.5, 0.9], [1.2, 1.6]]' },
         from: { type: 'number' }, to: { type: 'number' }, normalize: { type: 'boolean', description: 'false: leave it as loud as it is (default true: the loudest piece at -1 dB, the others as loud to it as they were)' },
@@ -323,6 +334,34 @@ export function createMcpServer(ctx) {
     };
     // A preset name may hold signs that the name of a sample may not.
     const sampleName = text => String(text).normalize('NFC').replace(/[^\p{L}\p{N} _().#+-]+/gu, ' ').replace(/\s+/g, ' ').replace(/^[^\p{L}\p{N}]+/u, '').slice(0, 40).trim() || 'Preset';
+    const seconds = (samples, rate = RATE) => Math.round(samples / rate * 1000) / 1000;
+    // The pads as the tools show them: the points in seconds; `rate` is the sampler's.
+    const showPads = (pads, rate) => pads.map(({ sample: number, start, end, loopLength, length, canUndo, ...p }) => (p.empty ? { pad: p.pad, note: p.note, empty: true } : { ...p, empty: undefined, ...(number ? { sample: number } : { own: true }), start: seconds(start, rate), end: seconds(end + 1, rate), loopLength: seconds(loopLength + 1, rate), length: seconds(length, rate) }));
+    const checkPad = (pad, pads) => { if (!Number.isInteger(pad) || pad < 1 || pad > pads) throw new ToolError(`pad must be 1-${pads}`); };
+    const inList = sounds => `It is in the list of the instrument: tell the user its type and category.${sounds.list ? ' list_presets shows it (own: true) in a second or two, for select_preset.' : ''}`;
+    // What mcpi has recorded of a preset: { called (its name), pcm, about: { source, preset, presetName } }.
+    const PHRASE = 'MIDI 48, 52, 55, 60 one after another, not together';
+    const presetRecording = async (source, preset) => {
+        const byNumber = /^\d+$/.test(String(preset).trim());
+        const reply = await ctx.upstream.callTool('get_patch_sample', { instrument: String(source).trim().toLowerCase(), ...(byNumber ? { preset: Number(preset) } : { name: String(preset) }) });
+        const audio = reply?.content?.find(c => c.type === 'audio'), text = reply?.content?.find(c => c.type === 'text')?.text;
+        if (reply?.isError || !audio) throw new ToolError(`no recording of preset "${preset}" of "${source}": ${text?.slice(0, 300) ?? 'mcpi gave none'}`);
+        const about = (() => { try { return JSON.parse(text); } catch { return {}; } })(), called = about.name ?? String(preset);
+        return { called, pcm: await pcmOf(Buffer.from(audio.data, 'base64')), about: { source: about.instrument ?? source, preset: about.preset, presetName: called } };
+    };
+    const checkRecording = (source, preset) => {
+        if (!ctx.upstream) throw new ToolError('the recordings of the presets are kept by mcpi, which this router does not use');
+        if (!source || preset === undefined) throw new ToolError('source (instrument) and preset are needed: see list_patch_sounds');
+    };
+    // The instrument that takes audio, by name or the only one there is: { output, sampler, sounds } of its driver, either may be missing.
+    const samplerNamed = device => {
+        const found = device === undefined ? outputs().filter(o => samplerDriverFor(ctx.catalog.forPort(o.name)?.map)) : [resolve(device)];
+        if (found.length > 1) throw new ToolError(`several samplers are connected, name one as device: ${found.map(o => `"${o.name}"`).join(', ')}`);
+        const driver = found.length ? samplerDriverFor(ctx.catalog.forPort(found[0].name)?.map) : null;
+        if (!driver) throw new ToolError(`${found.length ? `"${found[0].name}" has no sampler the router knows` : 'no sampler the router knows is connected'}: without device, pad and type you get the WAV with its root note`);
+        return { output: found[0], sampler: driver.sampler, sounds: driver.sounds };
+    };
+    const kindsOf = types => Object.entries(types).map(([type, categories]) => `${type}${categories.length ? ` (category: ${categories.join(', ')})` : ''}`).join('; ');
     const presetCatalogName = (output, index) => ctx.catalog.forPort(output.name)?.presets?.presets?.[String(index + 1)]?.name ?? ownSounds(output).find(s => s.preset === index + 1)?.name ?? null;
 
     const sendControl = (output, channel, control, value) => {
@@ -370,8 +409,10 @@ export function createMcpServer(ctx) {
     const handlers = {
         list_devices() {
             const samplerOf = entry => {
-                const sampler = driverFor(entry?.map.sequencer)?.sampler;
-                return sampler && entry.map.samples ? { sampler: { pads: sampler.pads, channel: sampler.channel, firstNote: sampler.firstNote } } : {};
+                const { sampler, sounds } = samplerDriverFor(entry?.map) ?? {};
+                if (!sampler && !sounds) return {};
+                const { pads, channel, firstNote } = sampler ?? {}, maxSeconds = (sampler ?? sounds).maxSeconds;
+                return { sampler: { pads, channel, firstNote, maxSeconds, ...(sounds ? { sounds: Object.keys(sounds.types), ...(sounds.maxSeconds === maxSeconds ? {} : { soundSeconds: sounds.maxSeconds }) } : {}) } };
             };
             return outputs().flatMap(o => {
                 const entry = ctx.catalog.forPort(o.name);
@@ -811,17 +852,54 @@ export function createMcpServer(ctx) {
             if (!ok) throw new ToolError(error);
             return { device: output.name, ...result, ...(action === 'write' ? pitchHint(args.notes, () => ownNote(output, part)) : {}) };
         },
+        async preset_to_sampler({ source, preset, part = 'note', device, pad, type, category, title, name, replace, normalize }) {
+            checkRecording(source, preset);
+            if (!PARTS.includes(part)) throw new ToolError(`part must be ${PARTS.join(' or ')}`);
+            if (pad !== undefined && type !== undefined) throw new ToolError('give pad or type, not both: a sound goes to the list of the instrument, not on a pad');
+            if (category !== undefined && type === undefined) throw new ToolError('category goes with type');
+            const target = pad !== undefined || type !== undefined ? samplerNamed(device) : null, sounds = type !== undefined ? target.sounds : null, takes = sounds ?? target?.sampler;
+            if (pad !== undefined) {
+                if (!target.sampler) throw new ToolError(`"${target.output.name}" has no pads: give type, ${kindsOf(target.sounds.types)}`);
+                checkPad(pad, target.sampler.pads);
+            }
+            let sound = null;
+            if (type !== undefined) {
+                if (!sounds) throw new ToolError(`"${target.output.name}" takes no sounds: give pad, 1-${target.sampler.pads}`);
+                if (!Object.hasOwn(sounds.types, type)) throw new ToolError(`"${target.output.name}" takes the types ${kindsOf(sounds.types)}`);
+                // The driver is told the note that is heard; on which key a type plays is its own affair.
+                sound = { type, category: category ?? sounds.types[type][0], title: title ?? sounds.cleanName('Preset'), note: ROOT_NOTE };
+                const problem = sounds.problem({ ...sound, name: sound.title });
+                if (problem) throw new ToolError(problem);
+            }
+            const { called, pcm: whole, about } = await presetRecording(source, preset), piece = await cutPart(whole, part, takes?.maxSeconds);
+            if (!piece) throw new ToolError(`the recording of "${called}" is silent${part === 'note' ? ` where note ${ROOT_NOTE} should be` : ''}`);
+            const { pcm } = piece, kept = !target || name ? ctx.samples.save(name ?? sampleName(`${source} ${called} ${part}`), pcm, { replace, rootNote: ROOT_NOTE }) : null;
+            if (kept) ctx.samplesChanged();
+            const answer = { ...about, part, notes: part === 'note' ? `MIDI ${ROOT_NOTE} alone` : PHRASE, rootNote: ROOT_NOTE, seconds: seconds(pcm.length), from: seconds(piece.from), to: seconds(piece.to),
+                start: { true: 'detected', false: 'assumed: the attack was not clear, so it is cut where it usually is; listen to it' }[piece.detected],
+                end: { natural: 'natural', limit: 'cut by the limit of the instrument while it sounded', recording: 'the recording itself stops while it sounds' }[piece.end],
+                ...(kept ? { kept: kept.name, download: ctx.sampleUrl?.(kept.name) ?? `/samples?name=${encodeURIComponent(kept.name)}` } : {}) };
+            if (!target) return { ...answer, hint: 'Nothing was sent. The WAV has its root note in it; give pad or type to send it to a sampler.' };
+            try {
+                if (sound) {
+                    const made = await ctx.sendAsSound(target.output.name, { name: called, pcm, ...sound, title: title ?? (sounds.cleanName(called) || sound.title), normalize });
+                    return { device: target.output.name, ...answer, ...made, playNote: sounds.fixedNotes?.[type] ?? ROOT_NOTE, ...(category === undefined && sounds.types[type].length > 1 ? { otherCategories: sounds.types[type].slice(1) } : {}), hint: inList(sounds) };
+                }
+                const { pads, ...result } = await ctx.sendToPads(target.output.name, { name: called, pcm, pad, normalize, title });
+                return { device: target.output.name, ...answer, pads: showPads(pads, target.sampler.sampleRate), ...result, hint: 'Play the pad with its note. The instrument keeps it only when the user saves the project on it.' };
+            } catch (error) { throw kept ? new ToolError(`it is kept as the sample "${kept.name}", but was not sent: ${error.message}`) : error; }
+        },
         async device_sampler({ device, action, pad, sample, query, values, name, replace, title, wav_base64, max_seconds = 30, method, count, bpm, beats, at, from, to, normalize, type, category, note, sound, source, preset, channel, hold = 3, velocity = 100 }) {
+            let rate = RATE;   // of the sampler, once it is known
             const sampler = () => {
-                const output = resolve(device), entry = catalogFor(output), driver = driverFor(entry.map.sequencer)?.sampler;
-                if (!driver || !entry.map.samples) throw new ToolError(`"${output.name}" has no sampler the router knows`);
-                return { output, entry, driver, list: entry.map.samples };
+                const output = resolve(device), entry = catalogFor(output), { sampler: driver, sounds } = samplerDriverFor(entry.map) ?? {};
+                if (!driver) throw new ToolError(`"${output.name}" has no pads the router knows`);
+                rate = driver.sampleRate;
+                return { output, entry, driver, sounds, list: entry.map.samples ?? [] };
             };
-            const onPad = driver => { if (!Number.isInteger(pad) || pad < 1 || pad > driver.pads) throw new ToolError(`pad must be 1-${driver.pads}`); };
-            const seconds = v => Math.round(v / RATE * 1000) / 1000;
-            const show = pads => pads.map(({ sample: number, start, end, loopLength, length, canUndo, ...p }) => (p.empty ? { pad: p.pad, note: p.note, empty: true } : { ...p, empty: undefined, ...(number ? { sample: number } : { own: true }), start: seconds(start), end: seconds(end + 1), loopLength: seconds(loopLength + 1), length: seconds(length) }));
+            const onPad = driver => checkPad(pad, driver.pads), show = pads => showPads(pads, rate);
             // Points are given in seconds and kept in samples; an end is the last sample that plays.
-            const inSamples = given => Object.fromEntries(Object.entries(given ?? {}).map(([key, v]) => [key, ['start', 'end', 'loopLength'].includes(key) && Number.isFinite(v) ? Math.max(0, Math.round(v * RATE) - (key === 'start' ? 0 : 1)) : v]));
+            const inSamples = given => Object.fromEntries(Object.entries(given ?? {}).map(([key, v]) => [key, ['start', 'end', 'loopLength'].includes(key) && Number.isFinite(v) ? Math.max(0, Math.round(v * rate) - (key === 'start' ? 0 : 1)) : v]));
             const ask = async (output, op, args) => {
                 const { ok, error, ...result } = await ctx.sequencer(output.id, op, args);
                 if (!ok) throw new ToolError(error);
@@ -858,19 +936,13 @@ export function createMcpServer(ctx) {
                         return { device: output.name, deleted: result.name, preset: result.preset, freeSounds: result.freeSounds };
                     }
                     case 'preset_sample': {
-                        if (!ctx.upstream) throw new ToolError('the recordings of the presets are kept by mcpi, which this router does not use');
-                        if (!source || preset === undefined) throw new ToolError('source (instrument) and preset are needed: see list_patch_sounds');
+                        checkRecording(source, preset);
                         const target = pad !== undefined ? sampler() : null;
                         if (target) onPad(target.driver);
-                        const byNumber = /^\d+$/.test(String(preset).trim());
-                        const reply = await ctx.upstream.callTool('get_patch_sample', { instrument: String(source).trim().toLowerCase(), ...(byNumber ? { preset: Number(preset) } : { name: String(preset) }) });
-                        const audio = reply?.content?.find(c => c.type === 'audio'), text = reply?.content?.find(c => c.type === 'text')?.text;
-                        if (reply?.isError || !audio) throw new ToolError(`no recording of preset "${preset}" of "${source}": ${text?.slice(0, 300) ?? 'mcpi gave none'}`);
-                        const about = (() => { try { return JSON.parse(text); } catch { return {}; } })();
-                        const called = about.name ?? String(preset), pcm = await pcmOf(Buffer.from(audio.data, 'base64')), length = pcm.length / RATE;
+                        const { called, pcm, about } = await presetRecording(source, preset), length = pcm.length / RATE;
                         const kept = !target || name ? ctx.samples.save(name ?? sampleName(`${source} ${called}`), pcm, { replace }) : null;
                         if (kept) ctx.samplesChanged();
-                        const answer = { source: about.instrument ?? source, preset: about.preset, presetName: called, seconds: seconds(pcm.length), notes: 'the chord C3-E3-G3-C4', kept: kept?.name };
+                        const answer = { ...about, seconds: seconds(pcm.length), notes: PHRASE, kept: kept?.name };
                         if (!target) return answer;
                         const begin = Math.round((from ?? 0) * RATE), end = Math.min(pcm.length, Math.round((to ?? length) * RATE), begin + target.driver.maxSeconds * RATE);
                         if (!(begin >= 0 && begin < end && (to ?? 0) <= length + 0.001)) throw new ToolError(`from and to must be inside the recording: 0-${seconds(pcm.length)} s`);
@@ -893,9 +965,9 @@ export function createMcpServer(ctx) {
                         const label = sampleName(name ?? `${presetName ?? output.name.split(':')[0]} ${played}`);
                         if (!replace && ctx.samples.list().some(s => s.name.toLowerCase() === label.toLowerCase())) throw new ToolError(`there is a sample "${label}" already: give another name, or replace: true`);
                         const target = type !== undefined ? sampler() : null;
-                        const wanted = target && { type, category, title: title ?? label.slice(0, 28), note: type === 'drum' ? 60 : played };
+                        const sounds = target?.sounds;
+                        const wanted = target && { type, category, title: title ?? label.slice(0, sounds?.nameLength), note: sounds?.fixedNotes?.[type] ?? played };
                         if (target) {
-                            const sounds = driverFor(target.entry.map.sequencer)?.sounds;
                             const problem = sounds ? sounds.problem({ ...wanted, category: category ?? sounds.types[type]?.[0], name: wanted.title }) : 'the router cannot make sounds in this instrument';
                             if (problem) throw new ToolError(problem);
                         }
@@ -921,7 +993,7 @@ export function createMcpServer(ctx) {
                             }
                             ctx.sendMidi(output.id, [0xB0 | (ch - 1), 123, 0]);
                             await wait(800);   // the end of what sounded before
-                            kept = await ctx.recordSample(label, { maxSeconds: 15.5, replace, listening: () => {
+                            kept = await ctx.recordSample(label, { maxSeconds: 15.5, replace, rootNote: played, listening: () => {
                                 ctx.sendPerformance([output.id], [0x90 | (ch - 1), played, velocity]);
                                 ctx.later(hold * 1000, () => ctx.sendPerformance([output.id], [0x80 | (ch - 1), played, 0]));
                             } });
@@ -933,7 +1005,7 @@ export function createMcpServer(ctx) {
                         const answer = { source: output.name, channel: ch, preset: number ?? before?.preset, presetName, note: played, sample: kept.name, seconds: kept.seconds,
                             synthNow: !change ? 'as it was' : before ? `preset ${before.preset} again` : `preset ${number}: which one it had before is not known` };
                         if (!target) return { ...answer, hint: 'Listen or analyze it; then "sound" with this note makes it a synth sound, "send" puts it on a pad.' };
-                        try { return { ...answer, device: target.output.name, ...(await ctx.sendAsSound(target.output.name, { name: kept.name, ...wanted, normalize })), hint: 'It is in the list of the instrument: tell the user its type and category. list_presets shows it (own: true) in a second or two, for select_preset.' }; }
+                        try { return { ...answer, device: target.output.name, ...(await ctx.sendAsSound(target.output.name, { name: kept.name, ...wanted, normalize })), hint: inList(sounds) }; }
                         catch (error) { throw new ToolError(`the note is kept as the sample "${kept.name}", but did not become a sound: ${error.message}`); }
                     }
                     case 'analyze': return { name, ...analyze(ctx.samples.read(name)) };
@@ -945,7 +1017,7 @@ export function createMcpServer(ctx) {
                         const slices = whole ? [{ from: Math.round((from ?? 0) * RATE), to: Math.min(pcm.length, Math.round((to ?? length) * RATE)) }] : sliceAudio(pcm, { method, count, bpm, beats, at });
                         const pieces = slices.map(s => ({ from: seconds(s.from), to: seconds(s.to) }));
                         if (!target) return { name, pieces };
-                        if (action === 'sound') return { device: target.output.name, ...(await ctx.sendAsSound(target.output.name, { name, slice: slices[0], type, category, title, note, normalize })), hint: 'It is in the list of the instrument: tell the user its type and category. list_presets shows it (own: true) in a second or two, for select_preset.' };
+                        if (action === 'sound') return { device: target.output.name, ...(await ctx.sendAsSound(target.output.name, { name, slice: slices[0], type, category, title, note, normalize })), hint: inList(target.sounds) };
                         const { pads, ...result } = await ctx.sendToPads(target.output.name, { name, slices, pad, normalize, title, values: inSamples(values) });
                         return { device: target.output.name, pieces, pads: show(pads), ...result, note: 'The instrument has them in the project chosen on it, and forgets them when that project is deleted. Saving the DAW session (daw_sessions) keeps the samples with it.' };
                     }
@@ -1166,7 +1238,7 @@ export function createMcpServer(ctx) {
                     protocolVersion: SUPPORTED_PROTOCOLS.includes(requested) ? requested : SUPPORTED_PROTOCOLS[0],
                     capabilities: { tools: { listChanged: false } },
                     serverInfo: SERVER_INFO,
-                    instructions: 'Control MIDI instruments connected to the midirouter: list_devices, then get_device_params / list_presets to choose sounds, select_preset and set_parameter(s) to apply them; devices with nrpnControls expose every patch parameter through get_device_nrpn_params / set_nrpn_parameters (from_init builds a sound from scratch) and read_nrpn_patch (what the synth is playing). DAW tools record and play clips; daw_create_session builds and saves a whole session (sounds per synth and channel, tracks, melodies, songs) in one call; daw_set_song makes a track play its clips in an order, round and round (a song); daw_scenes starts a clip on every track at once. On drum tracks with ownNote (list_devices) write every hit as note 60, the sound\'s own pitch, not as drum map numbers; another note transposes the sound, so shift it rarely and only by a few semitones. device_sequencer writes clips into the sequencer of an instrument that has one, which then plays them itself. All MIDI goes through the router.' + (options.compact ? ` Not listed, but callable (schema: describe_tool): ${[...ADVANCED_TOOLS].join(', ')}.` : ''),
+                    instructions: 'Control MIDI instruments connected to the midirouter: list_devices, then get_device_params / list_presets to choose sounds, select_preset and set_parameter(s) to apply them; devices with nrpnControls expose every patch parameter through get_device_nrpn_params / set_nrpn_parameters (from_init builds a sound from scratch) and read_nrpn_patch (what the synth is playing). DAW tools record and play clips; daw_create_session builds and saves a whole session (sounds per synth and channel, tracks, melodies, songs) in one call; daw_set_song makes a track play its clips in an order, round and round (a song); daw_scenes starts a clip on every track at once. On drum tracks with ownNote (list_devices) write every hit as note 60, the sound\'s own pitch, not as drum map numbers; another note transposes the sound, so shift it rarely and only by a few semitones. preset_to_sampler puts a note of any recorded synth preset into a sampler. device_sequencer writes clips into the sequencer of an instrument that has one, which then plays them itself. All MIDI goes through the router.' + (options.compact ? ` Not listed, but callable (schema: describe_tool): ${[...ADVANCED_TOOLS].join(', ')}.` : ''),
                 });
             }
             case 'ping': return reply({});

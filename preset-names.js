@@ -44,7 +44,7 @@ export class PresetNames {
         for (const file of existsSync(directory) ? readdirSync(directory).filter(f => /^[\w-]+\.json$/.test(f)).sort() : []) {
             try {
                 const { device, presetName, sequencer } = JSON.parse(readFileSync(`${directory}/${file}`, 'utf8'));
-                if (Array.isArray(device?.match)) this.profiles.push({ ...presetName, own: driverFor(sequencer)?.sounds?.presets.map(number => number - 1), file: device.id, match: device.match, importedAt: device.importedAt ?? 0 });
+                if (Array.isArray(device?.match)) this.profiles.push({ ...presetName, own: driverFor(sequencer)?.sounds?.presets?.map(number => number - 1), file: device.id, match: device.match, importedAt: device.importedAt ?? 0 });
             } catch (error) { console.error(`[PRESET] ${file} cannot be read: ${error.message}`); }
         }
         this.profiles.sort((a, b) => b.importedAt - a.importedAt);   // as in device-catalog.js: the newest import that fits

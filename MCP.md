@@ -43,6 +43,7 @@ The descriptions of the tools (`TOOLS` in `mcp-server.js`) are what a model work
 | `audio_input` | Shows and chooses the sound card the router records from, which every recording tool hears |
 | `calibrate_latency` | Measures how far a synth lags the click and sets the Audio offset |
 | `device_sequencer` | The sequencer inside an instrument (SEQTRAK), see below |
+| `preset_to_sampler` | One note of a recorded synth preset onto a pad or into the sounds of any sampler with a driver, or as a WAV with its root note, see below |
 | `device_sampler` | The sampler track inside an instrument (SEQTRAK: 7 pads) and the router's own samples, see below |
 | `get_device_config_guide` | The format of a device configuration file with an example ([DEVICE-CONFIG.md](DEVICE-CONFIG.md)) |
 | `import_device_config` | Add a new instrument from such a file (`config`: object or JSON text; `device`: for this port; `replace`). All problems are reported at once, nothing is sent to the instrument |
@@ -101,6 +102,22 @@ there is kept before each write.
 The answer to a write tells for each pattern `steps`, `notes`, `unchanged`, `dropped` (notes that did not fit) and `chanceLeftOut`
 (probabilities the track cannot hold). What fits and what is changed on the way: [DEVICE-MAPPING.md](DEVICE-MAPPING.md), *Clips in its sequencer*.
 
+## `preset_to_sampler`
+
+Cuts one note (MIDI 60) out of the recording mcpi has of a preset and puts it into a sampler. The synth need not be connected.
+
+- `source` and `preset`: as in `list_patch_sounds`. `part`: `note` (default), or `chord`, the whole phrase 48, 52, 55, 60 one after another.
+- Where: `pad`, or `type` (with `category`) for a sound in the instrument's own list. `list_devices` shows what each sampler takes
+  (`sampler`: `pads`, `firstNote`, `channel`, `maxSeconds`, `sounds`); a wrong `type` or `category` is answered with the possible ones.
+- `device`: may be left out when one sampler is connected.
+- Without `pad` and `type` nothing is sent: the note is kept as an own sample and `download` is the address of the WAV. Its root note
+  is in the file (`smpl` chunk), for samplers loaded by card, USB or their own app. With `pad` or `type`, `name` keeps it as well.
+- `title`: the name in the sampler. `replace`: overwrite the own sample `name`. `normalize: false`: leave the level.
+
+The answer has `rootNote`, `from` and `to` (seconds in the recording), `start` (detected or assumed), `end` (natural, or cut) and, for a
+sound, `playNote`, the key on which it sounds as recorded. The limits come from the driver of the sampler
+([DEVICE-CONFIG.md](DEVICE-CONFIG.md), *Sampler drivers*).
+
 ## `device_sampler`
 
 - **Pads:** `read`, `find` and `load` factory samples, `set` values (also `choke` groups), `undo`.
@@ -109,8 +126,10 @@ The answer to a write tells for each pattern `steps`, `notes`, `unchanged`, `dro
   `curl --data-binary @loop.wav 'http://<router>:3000/samples?name=Loop'` (WAV, up to 3 minutes; kept in `samples/`).
 - **Sounds:** `sound` makes a piece a new Drum or Synth sound in the instrument's own list (type, category, the note heard in it, a
   Latin name up to 28 letters); `delete_sound` deletes such a sound from the instrument.
-- **From a preset:** `preset_sample` puts the recording mcpi has of a preset (`list_patch_sounds`; a chord, the synth need not be there)
-  on a pad or among the own samples; `preset_note` plays and records one note of a preset on a connected synth, puts the synth's
+- **From a preset:** `preset_sample` puts the recording mcpi has of a preset (`list_patch_sounds`; the synth need not be there)
+  on a pad, or among the own samples (without `pad`, or with `name` too). It is the whole recording: MIDI 48, 52, 55, 60 one after
+  another, not together; `from` and `to` choose a piece. For one clean note use `preset_to_sampler`.
+  `preset_note` plays and records one note of a preset on a connected synth, puts the synth's
   preset back, and with `type` makes it a sound in the instrument's list.
 - Sending needs the DAW and the instrument's sequencer stopped. The instrument has its pads in the project chosen on it and forgets
   them when it is deleted. Saving the DAW session keeps the samples of the pads with it, and `replace_project` sends them along;

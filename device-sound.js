@@ -13,6 +13,8 @@ const NAME = 0x08, TYPE = 0x6d, CATEGORY = 0x6e, WAVE = 0x1e8;   // found by com
 const HEADER = 3, SOUND = 7, SOME_SOUND = 4103;                  // the instrument gives the sound a number itself
 const FREE_SOUNDS = [1, 0x10, 9], TRIES = 2;
 export const NAME_LENGTH = 28;
+// A drum track plays its sound as it is on this note only (oneSound).
+export const FIXED_NOTES = { drum: 60 };
 
 // The categories in the order of their numbers in the instrument.
 export const SOUND_TYPES = {
@@ -85,6 +87,9 @@ export async function removeSound(link, { preset, name }) {
     return { preset, name, freeSounds: await freeSounds(link) };
 }
 const pause = link => new Promise(resolve => setTimeout(resolve, link.settleMs));
+
+/** A name as the instrument can show it: Latin letters without their accents. It may be empty. */
+export const cleanName = text => String(text).normalize('NFKD').replace(/\p{M}+/gu, '').replace(/[^ -~]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, NAME_LENGTH).trim();
 
 /** What is wrong with a sound that is to be made, or null. */
 export function soundProblem({ type, category, name, note }) {

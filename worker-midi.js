@@ -3912,6 +3912,7 @@ class MIDIRouterWorker {
         return this._sequencers ??= new DeviceSequencers({
             daw: this.daw, folder: path.join(__dirname, 'device_patterns'),
             protocolOf: target => this._deviceCatalog().mapFor(target)?.sequencer,
+            samplerOf: target => this._deviceCatalog().mapFor(target)?.sampler,
             samplesOf: target => this._deviceCatalog().mapFor(target)?.samples ?? [],
             wavesOf: target => this._factoryWaves(target),
             padAudio: new PadAudio(path.join(__dirname, 'samples', 'pads')),

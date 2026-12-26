@@ -29,7 +29,7 @@ function setup(t, { playing = false, sequencerPlaying = false, soundFails = fals
         samples: store, samplesChanged: () => {}, sequencer, later: (_, fn) => setImmediate(fn), daw: () => {},
         sendMidi: (target, bytes) => log.push(['midi', ...bytes]), noteControl: () => {}, sendPerformance: (_, bytes) => log.push(['note', ...bytes]),
         selectPreset: (_, channel, index) => log.push(['preset', index + 1]), waitPresetName: async () => null,
-        sendToPads: (target, what) => sendToPads({ store, sequencer }, target, what), sendAsSound: (target, what) => sendAsSound({ store, sequencer }, target, driverFor('patterns-7f1c0c').sounds, what),
+        sendToPads: (target, what) => sendToPads({ store, sequencer }, target, driverFor('patterns-7f1c0c').sampler, what), sendAsSound: (target, what) => sendAsSound({ store, sequencer }, target, driverFor('patterns-7f1c0c').sounds, what),
         recordSample: async (name, options) => { log.push(['listen']); options.listening(); if (silent) throw new Error('nothing was heard'); return store.save(name, tone(1), options); },
         upstream: { has: () => false, listTools: async () => [], callTool: async (name, args) => {
             asked.push([name, args]);

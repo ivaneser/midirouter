@@ -13,9 +13,9 @@
 | `route-midi.js`, `echo-filter.js`, `alsa-subscriptions.js` | Where a message goes, echoes of instruments, lost ALSA subscriptions |
 | `device-catalog.js`, `device-config.js`, `device-config-http.js` | Configuration files of instruments: check, import, export, library |
 | `device-channel-settings.js`, `preset-names.js`, `preset-store.js`, `user-presets.js` | Channels and parts, preset names read or learned, sounds saved for instruments without presets |
-| `sequencer-drivers.js`, `device-sequencers.js` | The drivers of instruments' own sequencers, and what is the same for all: export, import, copies |
+| `sequencer-drivers.js`, `device-sequencers.js` | The drivers of instruments' own sequencers and samplers, and what is the same for all: export, import, copies |
 | `device-sequencer.js`, `device-state.js`, `device-sampler.js`, `device-sound.js` | The SEQTRAK's protocol: patterns and scenes, settings, sampler pads, own sounds |
-| `samples.js`, `kept-pads.js`, `sample-peaks.js`, `audio-record.js` | The router's own samples, the pads kept with a session, waveforms, recording of one sound |
+| `samples.js`, `kept-pads.js`, `sample-peaks.js`, `audio-record.js`, `preset-recording.js` | The router's own samples, the pads kept with a session, waveforms, recording of one sound, cutting a note or the phrase out of mcpi's preset recordings |
 | `audio-*.js` | Capture, noise filter, Opus, WebRTC (the costly part in `audio-worker.js`, a thread), sound cards, settings |
 | `listen-server.js`, `listen/` | The listen-only page |
 | `mcp-server.js`, `mcp-access.js`, `mcp-upstream.js` | MCP tools; address, port, token and home Wi-Fi; tools forwarded from mcpi |

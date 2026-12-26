@@ -82,14 +82,15 @@ export function recordUntilQuiet(capture, { maxSeconds = 6, quietFor = 0.4, sile
     });
 }
 
-// A 16-bit PCM WAV file around the samples.
-export function wavOf(pcm, sampleRate, channels) {
-    const header = Buffer.alloc(44);
-    header.write('RIFF', 0); header.writeUInt32LE(36 + pcm.length, 4); header.write('WAVEfmt ', 8);
+// A 16-bit PCM WAV file around the samples. `rootNote`: the MIDI note heard in it, for samplers, in a `smpl` chunk behind the audio.
+export function wavOf(pcm, sampleRate, channels, rootNote) {
+    const header = Buffer.alloc(44), smpl = Buffer.alloc(rootNote === undefined ? 0 : 44);
+    if (smpl.length) { smpl.write('smpl', 0); smpl.writeUInt32LE(36, 4); smpl.writeUInt32LE(Math.round(1e9 / sampleRate), 16); smpl.writeUInt32LE(rootNote, 20); }
+    header.write('RIFF', 0); header.writeUInt32LE(36 + pcm.length + smpl.length, 4); header.write('WAVEfmt ', 8);
     header.writeUInt32LE(16, 16); header.writeUInt16LE(1, 20); header.writeUInt16LE(channels, 22);
     header.writeUInt32LE(sampleRate, 24); header.writeUInt32LE(sampleRate * channels * 2, 28);
     header.writeUInt16LE(channels * 2, 32); header.writeUInt16LE(16, 34); header.write('data', 36); header.writeUInt32LE(pcm.length, 40);
-    return Buffer.concat([header, pcm]);
+    return Buffer.concat([header, pcm, smpl]);
 }
 
 // GET /audio/record?max=seconds&quietFor=seconds[&silenceDb=dB][&margin=dB]

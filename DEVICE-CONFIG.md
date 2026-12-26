@@ -110,7 +110,8 @@ DEVICE-MAPPING.md. The files in `library/` are complete examples (`export_device
 | `patterns` (on `Arp Pattern`) | Rhythms as 16-step bit masks, bit 0 = first step; further values are patterns stored on the device. |
 | `sketches` (on `Filter Type`) | The curve drawn for each option: `lp`, `hp`, `bp`, `band`, `notch`, `peak`, `low`, `high`, `tilt`, `allpass`, `sat`, `fold`, `wrap`, `crush`, `reso`, `flat`, `off`, `other`. |
 | `sequencer` | The protocol of the instrument's own sequencer, when the router can export DAW clips into its patterns and import them back: `"patterns-7f1c0c"`, the SEQTRAK's (device-sequencer.js). Each protocol has a driver in sequencer-drivers.js; see *Sequencer drivers* below. |
-| `samples` | The factory samples of the instrument's sampler track, `[{ "name": "Shaker 19", "group": "Shaker" }]` in the order of their numbers (from 1). With a `sequencer` protocol whose driver has a `sampler`, the page shows the pads in the card of the sampler track (the track without `presets`), and MCP has the tool `device_sampler`. |
+| `sampler` | The protocol that puts audio into the instrument's sampler, when it is not the one of `sequencer` or there is none. See *Sampler drivers* below. Without it the driver of `sequencer` is used, if it takes audio. |
+| `samples` | The factory samples of the instrument's sampler track, `[{ "name": "Shaker 19", "group": "Shaker" }]` in the order of their numbers (from 1). Needs `sequencer` or `sampler`. With a `sequencer` protocol whose driver has a `sampler`, the page shows the pads in the card of the sampler track (the track without `presets`), and MCP has the tool `device_sampler`. |
 | `ccFunctions` | The CCs of `volume`, `pan`, `cutoff`, `resonance`, for controllers whose profile names such functions (`ccFunctions` in `controller_profiles/`). |
 
 ## Preset selection (`map.presetName`)
@@ -145,7 +146,7 @@ A driver only speaks the instrument's protocol:
 | `problem(clips)` | Why these clips cannot go into one track, or null. |
 | `selectNow(link, track, pattern)` | Switches the playing pattern at once; the DAW times it. |
 | `sampler` | Optional, for a sampler track: `{ pads, channel, firstNote, maxSeconds, sampleRate, status, read, set, mute, load, send, put, wave }`, described in `sequencer-drivers.js`; `device-sampler.js` is the SEQTRAK's. |
-| `sounds` | Optional, for own audio as a sound of the instrument, played over the keys: `{ types, nameLength, maxSeconds, free, presets, list, remove, problem, send }`, described in `sequencer-drivers.js`; `device-sound.js` is the SEQTRAK's. |
+| `sounds` | Optional, for own audio as a sound of the instrument, played over the keys: `{ types, nameLength, maxSeconds, sampleRate, cleanName, fixedNotes, free, presets, list, remove, problem, send }`, described in `sequencer-drivers.js`; `device-sound.js` is the SEQTRAK's. |
 | `oneSound` | Optional, `{ type, note }`: a track of this type (the `value` in the device file) has one sound that every note transposes; `note` is its own pitch. MCP tells it as `ownNote`. |
 | `trackState`, `quietState` | Optional: the settings of a track (effects, control values, preset), and what the instrument never reports by itself (mutes, project). |
 | `readScenes`, `writeScenes`, `inSongMode`, `setSongMode`, `assertNoSongMode` | Optional, for an instrument with a song of scenes. |
@@ -156,4 +157,20 @@ To add a sequencer:
 1. Write its driver.
 2. Add it to `DRIVERS` under a protocol name.
 3. Put that name in the device file's `sequencer`.
+
+### Sampler drivers
+
+A sampler the router can send audio to has a driver in the same `DRIVERS`: `link`, and `sampler` (pads), `sounds`, or both. It needs no
+sequencer. The MCP tool `preset_to_sampler` then works with it; all limits come from the driver. To add one:
+
+1. Write what it can do (exact forms: the comment at the top of `sequencer-drivers.js`):
+   - pads, in `sampler`: `pads`, `channel`, `firstNote`, `maxSeconds`, `sampleRate`, `status`, `read`, `send`, `put`;
+   - sounds, in `sounds`: `types` (each with its categories, or `[]`), `nameLength`, `maxSeconds`, `sampleRate`, `cleanName`, `problem`,
+     `send`, and `fixedNotes` for types that play unchanged on one key only. `list` is optional: with it `list_presets` shows them.
+2. Add it to `DRIVERS` under a protocol name.
+3. Put that name in the device file's `sampler`.
+
+`send` gets mono 16 bit audio at `sampleRate`, not longer than `maxSeconds`. A driver should itself refuse while the instrument plays;
+the router checks only the DAW. The other pad functions (`set`, `mute`, `load`, `wave`) serve `device_sampler` and the page, which
+shows pads only for a `sequencer` protocol. A sampler without a driver needs nothing here: `preset_to_sampler` gives a WAV with its root note.
 

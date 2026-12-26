@@ -339,7 +339,7 @@ test('an LLM finds, sets, cuts and sends samples', async t => {
     const server = createMcpServer({
         ownSounds: () => own, deleteOwnSound: (target, what) => sequencer(target, 'sound_delete', what), selectPreset: (_, channel, index) => chosen.push([channel, index]), waitPresetName: async () => null,
         catalog, getOutputs: () => [{ id: PORT, name: PORT }], getChannel: (name, part) => part || 1, getParts: () => [], getDawState: () => ({ tracks: [] }), presetName: () => null, sequencer,
-        samples: store, samplesChanged: () => told.push('samples'), padsChanged: (...args) => told.push(args[1]), sendToPads: (target, what) => sendToPads({ store, sequencer }, target, what),
+        samples: store, samplesChanged: () => told.push('samples'), padsChanged: (...args) => told.push(args[1]), sendToPads: (target, what) => sendToPads({ store, sequencer }, target, driverFor('patterns-7f1c0c').sampler, what),
         sendAsSound: (target, what) => sendAsSound({ store, sequencer }, target, driverFor('patterns-7f1c0c').sounds, what),
     });
     const call = async (args, name = 'device_sampler') => {

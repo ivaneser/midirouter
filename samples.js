@@ -1,6 +1,6 @@
 // The router's own samples: audio files to be cut and sent to the sampler of an instrument (device-sampler.js).
 // They are kept as WAV, mono, 16 bit, 44100 Hz, in samples/ (per machine, not in git).
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { recordUntilQuiet, wavOf } from './audio-record.js';
 import { RATE, commonGain, cutPiece } from './frontend/js/sample-slice.js';
@@ -36,15 +36,15 @@ export function readWav(file) {
     return { rate, channels, frames, at: frame => { let sum = 0; for (let c = 0; c < channels; c++) sum += read((frame * channels + c) * bytes); return sum / channels; } };
 }
 
-// Another rate becomes 44100 through a windowed sinc; the work is done in pieces, the router has other things to do meanwhile.
+// Another rate becomes 44100 (or `target`) through a windowed sinc; the work is done in pieces, the router has other things to do meanwhile.
 const HALF = 12, PHASES = 512, PIECE = 8192;
-async function toRate({ rate, frames, at }) {
+async function toRate({ rate, frames, at }, target = RATE) {
     const input = new Float32Array(frames);
     const breathe = () => new Promise(resolve => setImmediate(resolve));
     for (let i = 0; i < frames; i++) { const v = at(i); input[i] = Number.isFinite(v) ? v : 0; if (i % (PIECE * 4) === 0) await breathe(); }
-    const step = rate / RATE, count = Math.round(frames / step), out = new Int16Array(count);
+    const step = rate / target, count = Math.round(frames / step), out = new Int16Array(count);
     const put = (i, value) => { out[i] = Math.max(-32768, Math.min(32767, Math.round(value * 32768))); };
-    if (rate === RATE) { for (let i = 0; i < count; i++) put(i, input[i]); return out; }
+    if (rate === target) { for (let i = 0; i < count; i++) put(i, input[i]); return out; }
     const cut = Math.min(1, 1 / step) * 0.95, half = Math.ceil(HALF / cut), width = 2 * half;
     const table = new Float32Array((PHASES + 1) * width);
     for (let p = 0; p <= PHASES; p++) {
@@ -72,6 +72,16 @@ export function pcmOf(file) {
     return toRate(wav);
 }
 
+// Audio as the router keeps it -> as an instrument takes it.
+const forInstrument = (pcm, rate) => (rate === RATE ? pcm : toRate({ rate: RATE, frames: pcm.length, at: i => pcm[i] / 32768 }, rate));
+
+// How many bytes of audio a kept file has, by its first 44: something may stand behind the audio (the root note).
+const audioBytes = (header, size) => Math.min(size - 44, header.toString('latin1', 36, 40) === 'data' ? header.readUInt32LE(40) : Infinity);
+function secondsOf(path) {
+    const file = openSync(path, 'r'), header = Buffer.alloc(44);
+    try { readSync(file, header, 0, 44, 0); return Math.round(audioBytes(header, fstatSync(file).size) / 2 / RATE * 1000) / 1000; } finally { closeSync(file); }
+}
+
 export class SampleStore {
     constructor(folder) { this.folder = folder; }
 
@@ -80,7 +90,7 @@ export class SampleStore {
     /** [{ name, seconds }], by name. */
     list() {
         if (!existsSync(this.folder)) return [];
-        return readdirSync(this.folder).filter(file => file.endsWith('.wav') && !file.startsWith('.')).map(file => ({ name: file.slice(0, -4).normalize('NFC'), seconds: Math.round((statSync(join(this.folder, file)).size - 44) / 2 / RATE * 1000) / 1000 }))
+        return readdirSync(this.folder).filter(file => file.endsWith('.wav') && !file.startsWith('.')).map(file => ({ name: file.slice(0, -4).normalize('NFC'), seconds: secondsOf(join(this.folder, file)) }))
             .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
     }
 
@@ -90,20 +100,20 @@ export class SampleStore {
     }
 
     read(name) {
-        const file = this.file(name), pcm = new Int16Array((file.length - 44) >> 1);
+        const file = this.file(name), pcm = new Int16Array(audioBytes(file, file.length) >> 1);
         for (let i = 0; i < pcm.length; i++) pcm[i] = file.readInt16LE(44 + i * 2);
         return pcm;
     }
 
-    /** Keeps audio (Int16Array, mono, 44100) under a name that is free, or anew with `replace`. */
-    save(name, pcm, { replace = false } = {}) {
+    /** Keeps audio (Int16Array, mono, 44100) under a name that is free, or anew with `replace`. `rootNote`: the MIDI note heard in it, if known. */
+    save(name, pcm, { replace = false, rootNote } = {}) {
         const path = this._path(name);
         if (!pcm.length) throw new SampleError('there is no audio in it');
         if (pcm.length > MAX_SECONDS * RATE) throw new SampleError(`a sample may be ${MAX_SECONDS / 60} minutes long`);
         if (!replace && existsSync(path)) throw new SampleError(`there is a sample "${cleanName(name)}" already`);
         mkdirSync(this.folder, { recursive: true });
         const temporary = join(this.folder, `.${process.pid}.new`);
-        writeFileSync(temporary, wavOf(Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength), RATE, 1));
+        writeFileSync(temporary, wavOf(Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength), RATE, 1, rootNote));
         renameSync(temporary, path);
         return { name: cleanName(name), seconds: Math.round(pcm.length / RATE * 1000) / 1000 };
     }
@@ -123,7 +133,7 @@ export class SampleStore {
 
 /** Records what the router hears, from the first sound until `quietFor` seconds of silence or `signal`, as a new sample.
  *  `listening` is called when a sound would be heard: the moment to play it. */
-export async function recordSample(store, capture, name, { maxSeconds = 30, quietFor = 1.5, replace, signal, listening } = {}) {
+export async function recordSample(store, capture, name, { maxSeconds = 30, quietFor = 1.5, replace, signal, listening, rootNote } = {}) {
     cleanName(name);
     if (!replace && store.list().some(s => s.name === cleanName(name))) throw new SampleError(`there is a sample "${cleanName(name)}" already`);
     const release = capture.onDemand ? capture.hold() : () => {};
@@ -134,14 +144,16 @@ export async function recordSample(store, capture, name, { maxSeconds = 30, quie
         listening?.();
         const { pcm, sampleRate, channels, heardSound } = await recording;
         if (!heardSound) throw new SampleError('nothing was heard');
-        return await store.import(name, wavOf(pcm, sampleRate, channels), { replace });
+        return await store.import(name, wavOf(pcm, sampleRate, channels), { replace, rootNote });
     } finally { release(); }
 }
 
 /** Sends a sample, or its pieces [{ from, to }] one after another, to the pads of an instrument from `pad` on.
- *  `sequencer(target, op, args)` is the way to the instrument; `progress(result, done, all)` is told every piece.
+ *  `sampler` is the driver's (sequencer-drivers.js), `sequencer(target, op, args)` the way to the instrument; `progress(result, done, all)` is told every piece.
  *  `pcm` is audio that is not in the store. */
-export async function sendToPads({ store, sequencer }, target, { name, pcm = store.read(name), slices, pad, pads = 7, maxSeconds = 16, normalize = true, values, title }, progress = () => {}) {
+export async function sendToPads({ store, sequencer }, target, sampler, { name, pcm = store.read(name), slices, pad, normalize = true, values, title }, progress = () => {}) {
+    if (!sampler) throw new SampleError('the instrument has no pads the router knows');
+    const { pads, maxSeconds, sampleRate } = sampler;
     const pieces = slices ?? [{ from: 0, to: pcm.length }];
     if (!Array.isArray(pieces) || !pieces.length || !pieces.every(s => Number.isInteger(s?.from) && Number.isInteger(s?.to) && s.from >= 0 && s.to > s.from && s.to <= pcm.length)) throw new SampleError('the pieces are not inside the sample');
     if (!Number.isInteger(pad) || pad < 1 || pad > pads) throw new SampleError(`the pads are 1-${pads}`);
@@ -150,7 +162,7 @@ export async function sendToPads({ store, sequencer }, target, { name, pcm = sto
     if (long >= 0) throw new SampleError(`${pieces.length > 1 ? `piece ${long + 1}` : 'the sample'} is longer than the ${maxSeconds} seconds a pad can hold`);
     const gain = normalize ? commonGain(pcm, pieces) : 1, sent = [];
     for (const [i, piece] of pieces.entries()) {
-        const args = { pad: pad + i, name: title && pieces.length === 1 ? title : pieces.length > 1 ? `${title ?? name} ${i + 1}` : name, pcm: cutPiece(pcm, piece, { gain }), values };
+        const args = { pad: pad + i, name: title && pieces.length === 1 ? title : pieces.length > 1 ? `${title ?? name} ${i + 1}` : name, pcm: await forInstrument(cutPiece(pcm, piece, { gain }), sampleRate), values };
         const result = await sequencer(target, 'sampler_send', args);
         if (!result.ok) throw new SampleError(`${sent.length ? `${sent.length} of ${pieces.length} pieces are on the pads. ` : ''}${result.error}`);
         sent.push(result);
@@ -160,15 +172,16 @@ export async function sendToPads({ store, sequencer }, target, { name, pcm = sto
     return { ...status, pads: sent.flatMap(r => r.pads), replaced: sent.map(r => r.replaced) };
 }
 
-/** Makes a sound of an instrument out of a sample or a piece of it; `sounds` is the driver's (sequencer-drivers.js). `note` is the one heard in it. */
-export async function sendAsSound({ store, sequencer }, target, sounds, { name, slice, type, category, title, note = 60, normalize = true }) {
+/** Makes a sound of an instrument out of a sample or a piece of it; `sounds` is the driver's (sequencer-drivers.js). `note` is the one heard in it,
+ *  `pcm` is audio that is not in the store. */
+export async function sendAsSound({ store, sequencer }, target, sounds, { name, pcm = store.read(name), slice, type, category, title, note = 60, normalize = true }) {
     if (!sounds) throw new SampleError('the router cannot make sounds in this instrument');
-    const pcm = store.read(name), piece = slice ?? { from: 0, to: pcm.length }, wanted = { type, category: category ?? sounds.types[type]?.[0], name: title ?? name, note };
+    const piece = slice ?? { from: 0, to: pcm.length }, wanted = { type, category: category ?? sounds.types[type]?.[0], name: title ?? name, note };
     if (!Number.isInteger(piece.from) || !Number.isInteger(piece.to) || piece.from < 0 || piece.to <= piece.from || piece.to > pcm.length) throw new SampleError('the piece is not inside the sample');
     if (piece.to - piece.from > sounds.maxSeconds * RATE) throw new SampleError(`a sound holds up to ${sounds.maxSeconds} seconds: cut a piece`);
     const problem = sounds.problem(wanted);
     if (problem) throw new SampleError(problem);
-    const { ok, error, ...result } = await sequencer(target, 'sound_send', { ...wanted, pcm: cutPiece(pcm, piece, { gain: normalize ? commonGain(pcm, [piece]) : 1 }) });
+    const { ok, error, ...result } = await sequencer(target, 'sound_send', { ...wanted, pcm: await forInstrument(cutPiece(pcm, piece, { gain: normalize ? commonGain(pcm, [piece]) : 1 }), sounds.sampleRate) });
     if (!ok) throw new SampleError(error);
     return result;
 }

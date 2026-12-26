@@ -22,6 +22,9 @@ export function wavFile(pcm) {
     return file.buffer;
 }
 
+/** The audio of a file as the router keeps it; its root note may stand behind it. */
+export const audioOf = file => new Int16Array(file.slice(44, 44 + new DataView(file).getUint32(40, true)));
+
 /** The part of a sample that is used, after one of its ends ("from" or "to") was moved: they never cross. */
 export function moveEnd(trim, end, at, length) {
     const to = Math.round(Math.max(0, Math.min(length, at))), least = Math.min(SHORTEST, length);
@@ -193,7 +196,7 @@ export function setupOwnSamples({ send, sampler, tempo = () => 120, doc = docume
         try {
             const answer = await fetch(`/samples?name=${encodeURIComponent(wanted)}`);
             if (!answer.ok) throw new Error((await answer.json()).error);
-            const audio = new Int16Array((await answer.arrayBuffer()).slice(44));
+            const audio = audioOf(await answer.arrayBuffer());
             if (name !== wanted) return;
             pcm = audio;
             trim = { from: 0, to: audio.length };

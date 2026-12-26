@@ -1,6 +1,6 @@
 import { flattenControls } from './frontend/js/synth-catalog.js';
 import { buildStages } from './frontend/js/synth-stages.js';
-import { SEQUENCERS } from './sequencer-drivers.js';
+import { SEQUENCERS, samplerProtocols } from './sequencer-drivers.js';
 
 // A device configuration file: everything the router needs to know about one instrument, in one JSON file that
 // can be exported, kept in a library and imported on another router. DEVICE-CONFIG.md describes the format.
@@ -155,7 +155,8 @@ export function readDeviceConfig(input, { port } = {}) {
     if (mute) problems.push(`"${mute.name}": mute must be true, on a toggle with cc and header`);
     if (map.sequencer !== undefined && !SEQUENCERS.includes(map.sequencer)) problems.push(`sequencer must be one of: ${SEQUENCERS.join(', ')}`);
     if (map.samples !== undefined && !(Array.isArray(map.samples) && map.samples.length <= MAX_PRESETS && map.samples.every(s => isText(s?.name, 80) && (s.group === undefined || isText(s.group, 40))))) problems.push('samples must be a list of { name, group? }, the samples of the instrument in the order of their numbers');
-    if (map.samples !== undefined && map.sequencer === undefined) problems.push('samples need the protocol that puts them on the pads: sequencer');
+    if (map.sampler !== undefined && !samplerProtocols().includes(map.sampler)) problems.push(`sampler must be one of: ${samplerProtocols().join(', ')}`);
+    if (map.samples !== undefined && map.sequencer === undefined && map.sampler === undefined) problems.push('samples need the protocol that puts them on the pads: sequencer or sampler');
     if (map.sysex !== undefined) {
         const template = map.sysex?.parameterChange;
         if (!isObject(map.sysex) || !Array.isArray(template) || template.length > 256 || template[0] !== 0xF0 || template.at(-1) !== 0xF7 ||
