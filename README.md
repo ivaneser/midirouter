@@ -16,12 +16,20 @@ Turns the router into a mini DAW: each **MIDI channel = track**, a recorded patt
 | Track (channel) | MIDI channel 1–16 (6 tracks by default; "+" after the last track adds one, max 16) |
 | Clip slot | a recorded pattern on a channel |
 | Empty pad → record, press again → stop | toggle; releasing the pad does nothing |
-| Post-record: Play / Overdub | defines what happens when the initial recording stops: loop / keep playing and record layers |
-| Clip length | its own whole number of bars (snapped up) |
+| After recording: Play / Overdub | what a take does when it stops: loop / loop, and each press records a layer |
+| Clip length | its own whole number of bars (snapped up), or a number of 16th steps (1-128) set in the piano roll |
 | Recorded notes | tied to the tempo and quantized to the grid |
-| Sessions | save/load recordings to disk (`sessions/*.json`) |
+| Song of a track | the order in which it plays its clips, round and round, with pauses |
+| Scene | one clip for each track, started together (up to 16); **Song** plays the scenes one after another |
+| Sessions | save/load clips, songs, scenes, presets and the knob values set from the router (`sessions/*.json`) |
 
-**How to play.** An empty clip always starts recording when its pad is pressed (any Post-record mode). Pressing the same pad again stops the recording at the bar line, and the clip moves to the selected **Post-record** mode: **Play** — the take starts looping (the next press stops it, the press after that plays it again); **Overdub** — the clip keeps looping and records a new layer on top; the next press switches it to Play. Pressing a new empty clip in the same group (track) stops the current clip and starts recording into the new one.
+How to play is under [Controls](#controls); the page has a **Quick guide**. Clips are edited in the **Piano roll**, the **Keyboard** plays an instrument from the page.
+
+An LLM can do all this over MCP: [MCP.md](MCP.md).
+
+**An instrument's own sequencer and sampler (SEQTRAK).** Clips, scenes or the whole session are written into its patterns and read back,
+single tracks change between Drum and Synth, its pads get factory or own samples, and own audio becomes a sound in its list. What an
+export changes on the way, and what is not verified on hardware: [DEVICE-MAPPING.md](DEVICE-MAPPING.md).
 
 **Controller profiles:** input ports, pads, transport buttons and LED responses are defined by JSON files in `controller_profiles/`. The Launchkey Mini MK3 profile is enabled; an example for nanoPAD2 is in `controller_profiles/examples/` and needs to be checked against the device settings. Regular keys stay on the MIDI route to the synthesizers. For a new controller see [CONTROLLERS.md](CONTROLLERS.md).
 
@@ -39,22 +47,25 @@ The profile defines the MIDI messages for clip states: **playing**, **recorded**
 Launchkey Mini MK3 (DAW port, colours via Note On velocity): **playing** — the last activated playing clip: blinking cyan (ch2, vel 37); **active** — other playing clips: steady cyan (ch1, vel 37); **idle** — stopped but recorded: pulsing cyan (ch3, vel 37); **recording** — blinking red (ch2, vel 5); **off** — note off. LKM3 channels: ch1 — steady colour, ch2 — blinking (period 1 beat), ch3 — pulsing (period 2 beats).
 
 ### 6. MIDI device list
-Open **Devices & sync** to see connected ports and expand instrument parameters.
+Open the section **Devices** to see connected ports and expand instrument parameters.
 Matching input/output entries share one card, and parameter controls target the
 output ID. Repeated ALSA name prefixes are shortened for display; distinct devices
 and DAW/performance ports remain identifiable. Raw port IDs are kept for routing.
 
-Supported instrument panels:
+Instruments with a ready configuration file in `library/` (any other gets one of its own):
 
-| Instrument | Controls | Map |
+| Instrument | File | Special |
 |---|---|---|
-| Modal Craft Synth 2.0 | 18 parameters | `modal_craft_synth_v2.json` |
-| Korg NTS-1 digital kit | 29 parameters | `korg_nts1.json` |
-| Arturia MicroFreak | 21 parameters | `arturia_microfreak.json` |
+| Arturia MicroFreak | `arturia_microfreak.json` | 512 presets |
+| Korg NTS-1 digital kit | `korg_nts1.json` | no presets: your sounds are saved on the router |
+| Modal Craft Synth 2.0 | `modal_craft_synth_v2.json` | |
+| PreenFM2 | `preenfm2.json` | 4 parts, every patch parameter over NRPN, reads the patch back |
+| Waldorf Blofeld | `waldorf_blofeld.json` | up to 16 parts, 1024 presets |
+| Yamaha SEQTRAK | `yamaha_seqtrak.json` | 11 tracks, sequencer and sampler, reads its settings back |
 
-Continuous parameters use rotary knobs: drag up/down, hold Shift for fine control,
-or use keyboard arrows. Readouts show the UI value; values are not read back from
-the instrument. Selectors and switches are used for discrete parameters. Opening a
+Continuous parameters use rotary knobs or bars: drag, hold Shift for fine control,
+or use keyboard arrows. Most instruments cannot be asked for their values, so the readouts
+show what was sent last. Selectors and switches are used for discrete parameters. Opening a
 panel sends no MIDI. Bipolar knobs start at zero with the pointer centered; for
 -64..63 controls, displayed zero sends MIDI value 64.
 
@@ -70,7 +81,7 @@ Devices → **Bluetooth MIDI** → **Find**, start Bluetooth pairing on the inst
 The dark interface adapts to phone, tablet and desktop widths. Controls have touch
 sized targets, safe-area spacing and visible keyboard focus. Timing settings start
 collapsed below 700px and expanded on larger screens; either can be toggled manually.
-Recent-session shortcuts are hidden on phones; saved sessions remain available via Load.
+The title is the name of the open session. The sections can be reordered by their grips.
 
 Each **playing clip has a progress bar** that fills left to right over its own loop
 length and restarts at the end. Bars follow the worker playback origin and audio
@@ -105,8 +116,8 @@ aconnect -i                                 # list of MIDI ports
 
 Requirements: Raspberry Pi running Linux, a USB-MIDI controller/synthesizer, ALSA (`/dev/snd`), alsa-utils, Python 3. The `midirouter` service user must have access to the `audio` group.
 
-The project has been used on Pi 4. Pi 3 models are expected to work, but timing and
-memory use have not been benchmarked on a Pi 3A+. Use a headless OS and open the
+The project runs on a Pi 4 and on a Pi 3A+ (with a DAC board and the small screen); timing and
+memory use have not been measured on the 3A+. Use a headless OS and open the
 web UI on another device; a powered USB hub can supply multiple instruments.
 
 **Audio input and output:** the **Audio** panel lists every sound card the Pi sees, refreshed every 2 seconds as cards are plugged in or out.
@@ -119,22 +130,21 @@ web UI on another device; a powered USB hub can supply multiple instruments.
 - To force a choice, set `MIDIR_METRONOME_DEVICE`, for example `hw:0,0`, in the service environment.
 
 ## Controls
-- **Post-record (behaviour when the initial recording stops):** Play / Overdub (in the web UI).
-- **Tempo + Tap:** in the expandable Timing settings section.
-- **Devices & sync:** clock master, audio/click offsets, and instrument knobs.
+- **After recording:** Play / Overdub.
+- **Tempo + Tap:** in the expandable Timing settings of the Launcher.
+- **Clock:** clock master, audio and click offsets, calibration. **Devices:** instrument knobs, presets, channels.
 - **Power off:** asks for confirmation, then requests Raspberry Pi shutdown. Setup
-  installs the required sudoers rule; see [SETUP.md](SETUP.md). Current server
-  SIGINT handling also requests host shutdown. See the limitations in [ARCHITECTURE.md](ARCHITECTURE.md).
-- **Clips per track:** 2 by default; "+" under a track adds an empty clip (max 16); "-" removes its last clip, and on a track's only clip removes the whole track. Long-press (≈600 ms) a recorded clip to clear it.
-- **Auto-assign pads:** turns the automatic key mapping on/off.
-- **Sessions:** 💾 Save / ⏬ Load — save/load recordings (all clips) to disk in `sessions/*.json`; a dialog asks for the name after the button is pressed.
-- **Configuration presets:** save/load routing settings (`device_maps/daw_*.json`, tab ⚙️ MIDI Routing).
+  installs the required sudoers rule; see [SETUP.md](SETUP.md). **Ctrl-C (SIGINT) in a manual run of the server does the same**;
+  `MIDIROUTER_NO_POWEROFF=1` prevents it. See the limitations in [ARCHITECTURE.md](ARCHITECTURE.md).
+- **Clips per track:** 2 by default; "+" under a track adds an empty clip (max 16); "×" in a clip's corner removes it, and on a track's only clip removes the whole track. Long-press (≈600 ms) a recorded clip to clear it.
+- **Sessions:** Save / Load — sessions on disk in `sessions/*.json`; a dialog asks for the name. The icons beside them write the whole session into an instrument with its own sequencer, or read it from there.
+- **Routing:** routes between single ports ([AUTO-CONNECT.md](AUTO-CONNECT.md)), saved in `config.json`.
 
 ### How to play (LaunchKey or any MIDI controller)
 1. Empty pad = **record**: press it — recording starts; press the same pad again — recording stops.
-2. After stopping, the clip moves to the state of the selected **Post-record** mode:
+2. The take ends at the bar line, and **After recording** decides what follows:
    - **Play** — the take starts looping; press = stop, another press = play again.
-   - **Overdub** — the take ends at the bar line and the clip enters the overdub status: it keeps looping and records new notes as a layer; the next press ends the overdub at the bar line and the clip moves to Play. On a stopped clip, a press starts a new overdub layer.
+   - **Overdub** — it keeps looping; a press records a new layer on top, the next one ends the layer. On a stopped clip, a press starts it with a new layer.
 3. Pressing a **new empty clip in the same group** stops the current clip and starts recording into the new one.
 4. **Launchkey transport buttons:** Play (CC115) — toggles the transport (MIDI Clock + metronome + active clips), Stop (CC116) — stops everything, Record (CC117) — turns Session Record on/off without deleting clips. When switched on, the transport and metronome start; press an empty pad to choose the clip to record. If the transport was stopped by Record, the transport starts without a count-in and the first take starts at the next bar line. Pressing Record again finishes the take at the nearest bar boundary. Loop (CC118) switches the length of the global cycle.
 
@@ -151,35 +161,22 @@ LKM3 channels: ch1 — steady colour, ch2 — blinking (period = 1 beat), ch3 �
 ## Project structure
 ```
 midirouter/
-├── server.js              # HTTP + WS + worker control + DAW API
-├── worker-midi.js         # Worker thread: MIDI routing + DAW timing
-├── controller-engine.js   # Loads and runs the JSON controller profiles
-├── controller_profiles/   # Pads, transport, LEDs, MIDI port selection
-├── daw.js                 # DAW engine (clips, tempo, recording, playback)
-├── metronome.py           # Audio metronome → Raspberry Pi headphones (ALSA aplay)
-├── metronome-controller.js # Node.js metronome controller (stdin IPC)
-├── midi-clock.js          # MIDI Clock: 24 PPQN + Start/Stop
-├── metronome.service      # obsolete unit; bootstrap removes it
-├── midirouter.service     # systemd unit for the server itself
-├── setup-shutdown-permissions.sh # Validates and installs the web power-off rule
-├── bootstrap.sh           # Full setup of a fresh Pi (see BOOT.md); install.sh runs it too
-├── verify.sh              # Checks the installation and the running router
-├── frontend/
-│   ├── index.html         # Page with the router and DAW panels
-│   ├── css/style.css
-│   └── js/
-│       ├── app.js              # Main UI logic + WS
-│       ├── daw-ui.js           # DAW web UI: pad grid, sessions, transport
-│       ├── device-manager.js   # Device and synthesizer cards
-│       ├── synth-catalog.js    # Output classification + CC map loading
-│       ├── synth-layout.js     # Sound-design group order
-│       ├── midi-knob.js        # Pointer/keyboard rotary controls
-│       └── connected-devices.js # Input/output pairing + display names
-├── library/               # Configuration files of synthesizers, imported when the synthesizer is first connected
-├── device_maps/           # The devices of this router (not in git) and routing presets (daw_*.json)
-├── sessions/              # Recording sessions: sessions/<name>.json
-└── *.md                   # Documentation (SPEC, ARCHITECTURE, etc.)
+├── *.js                   # The server, the MIDI worker and their modules: see ARCHITECTURE.md
+├── metronome.py, screen.py # Audio out (clicks, Pi out) and the small screen, run by the router
+├── bluetooth/             # Our own Bluetooth MIDI program (C)
+├── frontend/, listen/     # The page, and the listen page
+├── controller_profiles/   # Pads, transport and LEDs of controllers
+├── library/               # Configuration files of instruments, imported when one is first connected
+├── device_waves/          # Outlines of factory samples (scripts/record-waves.mjs)
+├── bootstrap.sh, setup-*.sh, verify.sh # Setup and check of a Pi: see BOOT.md
+├── wifi-ap/               # The Pi's own Wi-Fi and the home Wi-Fi
+├── test/, testing/        # Tests and a simulated SEQTRAK: see DEVELOPMENT.md
+└── docs/                  # FM synthesis guide and recipes (Russian)
 ```
+
+Made at run time and not in git: `device_maps/` (the instruments of this router), `sessions/`, `samples/`, `user_presets/`,
+`device_patterns/` (copies of what was in the instruments), `settings.json`, `audio-settings.json`, `mcp-settings.json`,
+`device-channels.json`, `ui-layout.json`, `screen-settings.json`, `bluetooth-devices.json`.
 
 ## Listen page
 
@@ -216,18 +213,18 @@ sudo bash enable-autostart.sh
 ```
 
 ## Documentation
-- `SPEC.md` — technical specification
-- `ARCHITECTURE.md` — project architecture
-- `AUTO-CONNECT.md` — automatic port connection
-- `DEVICE-MAPPING.md` — device mapping
-- `DEVICE-CONFIG.md` — device configuration files (import, export)
-- `DEBUGGING.md` — diagnostics
-- `SETUP.md` — installation and shutdown permissions
-- `METRONOME.md` — audio click and clock configuration
-- `AUDIO-LATENCY.md` — recording/playback offset semantics
+- [BOOT.md](BOOT.md) — a fresh Pi in one command; [SETUP.md](SETUP.md) — manual setup, permissions, macOS
+- [ARCHITECTURE.md](ARCHITECTURE.md) — modules, scheduling, stored data
+- [AUTO-CONNECT.md](AUTO-CONNECT.md) — ports and routing
+- [DEVICE-MAPPING.md](DEVICE-MAPPING.md) — instrument panels, values, presets, export to the SEQTRAK
+- [DEVICE-CONFIG.md](DEVICE-CONFIG.md) — format of device configuration files and sequencer drivers
+- [CONTROLLERS.md](CONTROLLERS.md) — controller profiles
+- [MCP.md](MCP.md) — the MCP server for LLM programs
+- [METRONOME.md](METRONOME.md), [AUDIO-LATENCY.md](AUDIO-LATENCY.md) — clock, clicks, offsets
+- [wifi-ap/README.md](wifi-ap/README.md) — the Pi's own Wi-Fi and the home Wi-Fi
+- [DEBUGGING.md](DEBUGGING.md), [DEVELOPMENT.md](DEVELOPMENT.md) — diagnosis, working on the code
+- Historical: [SPEC.md](SPEC.md) (the first plan), [KNOWLEDGE-BASE.md](KNOWLEDGE-BASE.md) (dated investigations), [TODO-NES-RECORDING.md](TODO-NES-RECORDING.md)
 
 ## Dependencies
-- `@julusian/midi` (RtMidi)
-- `ws` (WebSocket)
-
-Check the recording logic and the pad map without MIDI hardware: `npm test`.
+- `@julusian/midi` (RtMidi), `ws` (WebSocket)
+- `werift` (WebRTC) and `opusscript` (Opus) for the live audio

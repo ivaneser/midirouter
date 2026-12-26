@@ -83,16 +83,11 @@ The page does the same in its MCP section after `sudo ./setup-wifi-permissions.s
 │   laptop)    │    PSK: midirouter      │                │
 └─────────────┘                          │  hostapd       │
                                          │  dnsmasq (DHCP) │
-                                         │  iptables (NAT) │
+                                         │  iptables      │
                                          │                │
                                          │  server.js     │
-                                         │  :3000         │
+                                         │  :3000, :80    │
                                          └──────────────┘
-                                                      │
-                                              ┌──────────────┐
-                                              │  eth0        │
-                                              │  (Internet)  │
-                                              └──────────────┘
 ```
 
 ### Components
@@ -106,13 +101,12 @@ The page does the same in its MCP section after `sudo ./setup-wifi-permissions.s
 
 ### Captive Portal
 
-The captive portal forwards **all** TCP traffic from Wi-Fi clients to the midirouter web interface at `10.0.0.1:3000`. Every request — regardless of which URL or port a client tries — is served by the UI. Only DHCP (UDP port 67) is exempted so clients can still obtain an IP address automatically.
+The captive portal forwards the TCP traffic of Wi-Fi clients to the midirouter web interface at `10.0.0.1:3000`, whichever URL or port they try. Two ports of the Pi itself are left alone: `10.0.0.1:80`, the listen page, and `10.0.0.1:22`, SSH. A port of its own for the MCP server is not, so over the access point MCP is reached at `http://10.0.0.1:3000/mcp`.
 
 For manual access, open `http://10.0.0.1:3000` directly.
 
 This means:
-- Clients don't need to manually enter any URL — every request goes to the midirouter UI
-- The OS captive-portal check (an HTTP request) reaches the UI automatically
+- The OS captive-portal check (an HTTP request) reaches the UI automatically, so no URL has to be entered
 - There is no internet access for clients; nothing is forwarded to `eth0`
 
 ## Configuration Files
@@ -124,6 +118,8 @@ This means:
 | `start-ap.sh` | Starts the access point (brings up wlan0 as AP, starts services, configures iptables) |
 | `stop-ap.sh` | Stops the access point and cleans up |
 | `install.sh` | Installs packages and sets up systemd service for automatic boot |
+| `home-wifi.sh`, `home-lib.sh` | The home Wi-Fi next to the access point, and the access point's name |
+| `captive-portal.js` | Used by `server.js`: sends the captive-portal checks of clients to the page |
 
 ## Customization
 
@@ -154,6 +150,7 @@ channel=36   # 36, 40, 44 or 48 need no radar check
 # hw_mode=g
 # channel=6  # 1, 6 or 11; remove ieee80211ac=1
 ```
+When 5 GHz cannot start, `start-ap.sh` goes to 2.4 GHz, channel 6, by itself. `country_code` in the same file must be the country the Pi is used in.
 
 ### Change the Web Server Port
 
@@ -183,7 +180,7 @@ Check the logs:
 ```bash
 journalctl -u midirouter-ap.service -n 50
 # or
-tail -f /var/log/hostapd.log
+tail -f /var/log/midirouter-hostapd.log /var/log/midirouter-dnsmasq.log
 ```
 
 Common issues:

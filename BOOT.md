@@ -9,7 +9,7 @@ From an empty SD card to a running router: flash the card, log in over SSH, run 
    - **SSH** on;
    - Wi-Fi: your network (or give it to `bootstrap.sh` later, see below);
    - host name, for example `midirouter`.
-3. Insert the card into a **Raspberry Pi 4** and power it on.
+3. Insert the card into the Pi (used on a **Pi 4** and a **Pi 3A+**) and power it on.
 
 ## 2. Setup (once)
 ```bash
@@ -32,7 +32,7 @@ What it does (it can be re-run; nothing is done twice):
 | Service | `/etc/sudoers.d/midirouter-shutdown` (power off from the page), `midirouter.service` (starts at boot, may open port 80 for the listen page); removes the old `metronome.service` (the router runs the metronome itself) |
 | Bluetooth | installs `bluez rfkill` and switches Bluetooth on (`rfkill unblock bluetooth`; Raspberry Pi OS keeps it off at first), for Bluetooth MIDI instruments |
 | Header boards | `setup-hats.sh`: turns on the drivers of a PCM5122 HiFi DAC (`dtoverlay=hifiberry-dacplus`) and SPI for the 1.3" TFT screen (`dtparam=spi=on`) in `config.txt`, installs `python3-pil python3-spidev python3-lgpio fonts-dejavu-core`. The boards need not be there: the router looks for them at each start. With the DAC, Output *Auto* plays on it; the screen shows the session's name and the CPU, temperature, memory and disk, and its two buttons turn the volume of the output card up and down (kept for each card; `MIDIROUTER_SCREEN_BUTTONS=swap` exchanges them). Holding one turns the picture a quarter: clockwise (GPIO23) or counter-clockwise (GPIO24), kept in `screen-settings.json`. Red dots mark the highest CPU load and temperature of the last 10 minutes. `MIDIROUTER_SCREEN=off` leaves the screen alone, `MIDIROUTER_SCREEN_ROTATE=180` turns the picture. On a Pi already set up: `sudo bash setup-hats.sh`, then reboot |
-| `AP=1` | the Wi-Fi hotspot **midirouter** / password **midirouter** (`hostapd`, `dnsmasq`, `iptables`; see [wifi-ap/README.md](wifi-ap/README.md)), started at boot as `midirouter-ap.service`: phones reach the page at `http://10.0.0.1:3000` without any network |
+| `AP=1` | the Wi-Fi hotspot **midirouter** / password **midirouter** (`hostapd`, `dnsmasq`, `iptables`; see [wifi-ap/README.md](wifi-ap/README.md)), started at boot as `midirouter-ap.service`: phones reach the page at `http://10.0.0.1:3000` without any network. Not included: the permission to set Wi-Fi from the page, `sudo ./setup-wifi-permissions.sh pi` |
 | `MCPI=1` | the MCP server for LLM agents next to the router: `python3-venv ffmpeg`, clones `~/myprojects/mcpi`, its Python modules, `mcpi.service` on port 8000 (a private repository needs an SSH key or a token on the Pi, or `MCPI_REPO_URL`) |
 | End | shows the address, then **reboots** (the UMP setting takes effect) |
 
@@ -68,7 +68,7 @@ Then connect the instruments (USB MIDI). The sound input and output are chosen i
 ```bash
 cd ~/myprojects/midirouter && git pull && npm install --omit=dev && sudo systemctl restart midirouter
 ```
-Re-running `bootstrap.sh` also updates, and adds whatever a newer version installs.
+Save the open DAW session first: a restart loses what was not saved. Re-running `bootstrap.sh` also updates, and adds whatever a newer version installs.
 
 ## If something does not start
 ```bash

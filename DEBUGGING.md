@@ -28,51 +28,15 @@ sudo bash -c 'echo "options snd-seq enable_ump=0" > /etc/modprobe.d/snd-seq-ump.
 npm install
 ```
 
-### 4. The server does not stop on Ctrl-C
-**Cause:** the worker blocks exit, or the WebSocket connections are not closed.
-**Diagnosis:** pressing `ctrl-c` several times before it stops.
-**Fix:** in `server.js` the `cleanup()` method must shut the worker down correctly:
-```js
-process.on('SIGINT', async () => {
-    console.log('[SERVER] Shutting down...');
-    if (worker) {
-        worker.postMessage({ type: 'shutdown' });
-        // Check: if the worker has not exited within 3 s — terminate
-        await new Promise(resolve => setTimeout(resolve, 3000));
-        if (!worker.exited) {
-            console.log('[SERVER] Worker did not exit gracefully — terminating');
-            worker.terminate();
-        }
-    }
-    server.close();
-    process.exit(0);
-});
-```
+### 4. Ctrl-C switches the Raspberry Pi off
+SIGINT takes the same path as the page's *Power off* (`performShutdown()` in `server.js`): the clients are closed, then
+`sudo /sbin/shutdown -h now` runs. For a manual run or a test set `MIDIROUTER_NO_POWEROFF=1`; to restart the service see
+`.agents/skills/restart-server/SKILL.md`.
 
-### 5. `Cannot create route: invalid outputId undefined`
-**Cause:** `_createRoute()` checked `this.routes.has(outputId)` instead of `this.outputs.has(outputId)`.
-**Fix:** replace the check with validation that the port exists in outputs.
+### 5. `[MIDI TX] NO OUTPUTS` / `NO ROUTE for ...`
+No instrument is connected, or routes are set in the section *Routing* and this input has none: see [AUTO-CONNECT.md](AUTO-CONNECT.md).
 
-### 6. Duplicate UI cards for devices
-**Cause:** `loadDevices()` loaded ALL JSON files from `data/devices/`, and `renderDynamicControls()` did not clear the container before rendering.
-**Fix:**
-- Remove the JSON loader from controller-ui.js
-- Rewrite `_updateDeviceList()` to filter real devices
-- Clear `devices-container.innerHTML = ''` before rendering
-
-### 7. Duplicate MIDI event handlers (handler duplication)
-**Cause:** the watchdog called `_enumeratePorts()` every 5 seconds, adding new `midiIn.on('message', ...)` handlers without removing the old ones.
-**Fix:** remove the watchdog from the main loop entirely. Handlers are attached once, when the port is opened.
-
-### 8. False routes from synthesizer CC knobs
-**Cause:** during auto-connect the server caught any MIDI message, including CC (0xBx) from turning the knobs on the synthesizers.
-**Fix:** filter `(statusByte & 0xF0) === 0x90` — accept only note ON.
-
-### 9. Auto-connect runs twice
-**Cause:** an automatic start on the `ready` event AND a manual button in the frontend.
-**Fix:** remove the "Auto-connect" button from the UI and keep only the automatic start.
-
-### 10. External clock master silent after a device replug
+### 6. External clock master silent after a device replug
 **Symptom:** the clock master is selected in the UI (e.g. NTS-1), the device sends clock, but the router tempo stays at the internal value (e.g. 120 BPM) and clips do not follow the master.
 **Cause:** the router's RtMidi input for the device stays "open", but the kernel dropped its ALSA subscription when the device was unplugged. RtMidi subscribes only in `openPort()`, so nothing receives the clock. Before the fix only *outputs* had a subscription watchdog.
 **Diagnosis:**
@@ -82,7 +46,24 @@ aconnect -l                # device port must show "Connecting To: <RtMidi Input
 ```
 If the device has no `Connecting To:` into an `RtMidi Input Client`, the input is dead.
 **Fix:** `_verifyInputConnections()` in `worker-midi.js` checks every open input in the hot-plug loop and reopens stale inputs (logs `Input lost ALSA subscription`). Parsing lives in `alsa-subscriptions.js`; tests in `test/input-subscription.test.js`.
-**Workaround before the fix:** `systemctl --user restart midirouter.service`, then re-select the master in the UI (the selection is not persisted across restarts).
+
+## Export to the SEQTRAK
+
+What an export does with the notes: [DEVICE-MAPPING.md](DEVICE-MAPPING.md), *Clips in its sequencer*. A failed action is logged with its reason:
+
+```bash
+journalctl -u midirouter.service | grep SEQUENCER     # [SEQUENCER] send_tracks: <why>
+```
+
+| Symptom | Cause and way out |
+|---|---|
+| No answer from the instrument | *USB MIDI Transmit System Exclusive* is off: switch it on (MCP `device_sequencer` `enable_replies`) |
+| Refused | Its sequencer plays or records, or another request is still running. Its song mode is left for the writing and entered again; when that fails: hold ALL and press PROJECT↑ |
+| "reads back differently", "The old patterns were put back" | Nothing of this export is on the instrument. Read the reason before trying again |
+| Drums sound unnatural or too low; purple steps on the instrument (probably the same, not verified on hardware) | The notes of the clip are not 60. Every other note transposes the one sound of the track. Set them to 60 in the piano roll or with `daw_set_clip`, and export again |
+| Knobs or presets change when a session is loaded | The session holds values (`deviceControls` in `sessions/<name>.json`) and sends them. Sessions saved before 2026-12-25 may hold hundreds the instrument only told of |
+| Notes are missing | `dropped` in the answer: two hits in one step without room beside it, or notes past the end of the clip |
+| The old content is wanted back | The copies are in `device_patterns/<instrument>/`; MCP `device_sequencer` `restore`, with the project of the copy chosen on the instrument |
 
 ## MIDI device diagnostics
 
@@ -144,10 +125,10 @@ cat /proc/asound/seq/devices
 ```
 
 ## Server debug modes
-```bash
-# With logging:
-node server.js 2>&1 | tee midirouter.log
+Not next to the running service, which holds the ports.
 
-# Auto-reload on changes:
-node --watch server.js
+```bash
+MIDIROUTER_NO_POWEROFF=1 node server.js 2>&1 | tee midirouter.log   # Ctrl-C only ends it
+MIDI_DEBUG=1             # logs every MIDI message received and sent
+MIDIR_NO_HARDWARE=1      # opens no MIDI ports
 ```

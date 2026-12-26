@@ -1,6 +1,6 @@
 ---
 name: restart-server
-description: Restart the midirouter Node server and its Python metronome. Use after pulling new code, editing server files, or when the server is unresponsive.
+description: Restart the midirouter Node server (and with it its MIDI worker and Python metronome) on the Raspberry Pi. Use after server-side code changed there, or when the server is unresponsive.
 license: MIT
 metadata:
   service: midirouter.service
@@ -9,62 +9,52 @@ metadata:
 
 # restart-server
 
-Restart the midirouter router service (Node `server.js`) and its child Python metronome (`metronome.py`).
+`midirouter.service` runs `/usr/bin/node server.js` as the user `pi` with `Restart=always`, `RestartSec=3`. The server
+starts the MIDI worker (a thread), and the worker starts `metronome.py`. So it is enough to end the Node process:
+systemd starts it again, without sudo.
 
-## When to use
+## Is a restart needed?
 
-- After `git pull` or any edit to `server.js`, `metronome.py`, or related modules.
-- When the server is unresponsive or ports appear stuck.
-- Whenever a fresh process state is needed without touching systemd unit files.
+| Changed | What to do |
+|---|---|
+| `server.js`, `worker-midi.js`, `daw.js`, any other module in the main folder, `metronome.py`, `screen.py` | Restart |
+| Modules in `frontend/js/` that the server imports too (`synth-catalog.js`, `device-channels.js`, `sample-slice.js`, ...) | Restart, and reload the page |
+| Only the page (`frontend/`) | No restart: reload the page |
+| `library/*.json` | Restart. A device that was imported by hand does not follow its library file: import it again (`DEVICE-CONFIG.md`) |
+| `midirouter.service` | Needs sudo: copy it to `/etc/systemd/system/`, `daemon-reload`, `systemctl restart` |
 
-## How it works
+## Before
 
-`midirouter.service` (in `/etc/systemd/system/midirouter.service`) runs:
+- Do not restart while the DAW or the instrument's sequencer plays, or while something is written to an instrument.
+- The open DAW session is only in memory. Save it first (page, or MCP `daw_sessions` `save`) and load it afterwards.
+  What plays or is queued does not come back. Ask the user when a session is unsaved.
 
-```
-ExecStart=/usr/bin/node server.js
-Restart=always
-RestartSec=3
-User=pi
-WorkingDirectory=/home/pi/myprojects/midirouter
-```
+## Restart
 
-The Node process (`server.js`) spawns `metronome.py` as a child. systemd's `Restart=always` automatically respawns `node server.js` when it exits, and the fresh Node process restarts the metronome too. **You only need to kill the processes — systemd does the rest.**
-
-## Steps
-
-1. Kill the Node router process (`server.js`) and the Python metronome (`metronome.py`):
+1. End the server. The pattern matches only the service's process, not this shell or another `node`:
 
    ```bash
-   # Stop the running server + metronome (both run as user pi)
-   pkill -f "server.js"        # kills node server.js  (systemd respawns it via Restart=always)
-   pkill -9 -f "metronome.py"  # ensures orphaned metronome child is gone
-   sleep 1
+   kill -TERM $(pgrep -f "^/usr/bin/node server.js")
    ```
 
-   > Note: `pkill -f "server.js"` can also match the pkill/bash command line and send SIGTERM to your shell. That is harmless — it only terminates the wrapper; the `node server.js` process is already killed and will be respawned by systemd. If you prefer to avoid matching your own shell, use the explicit port-based kill from step 2 instead.
+   **Never use SIGINT** (`kill -INT`, Ctrl+C in a manual run): the server then does what the page's *Power off* does and
+   **switches the Raspberry Pi off**. Do not use `pkill -f server.js` either: it also hits the shell that runs it.
 
-2. (Optional / safer alternative) Kill by listening port so nothing else is affected. The HTTP/WS server listens on **port 3000** (`PORT` env override supported). Find and kill the node process holding it:
+2. Wait until the page answers (systemd waits 3 seconds, the unit 3 more):
 
    ```bash
-   # Kill whatever node owns port 3000 (lsof), or fall back to pidof
-   lsof -ti :3000 | xargs -r kill -TERM
-   sleep 1
-   pkill -9 -f "metronome.py"
+   for i in $(seq 30); do curl -fs -o /dev/null http://localhost:3000/ && break; sleep 1; done
+   curl -s -o /dev/null -w "%{http_code}\n" http://localhost:3000/     # 200
+   pgrep -af "^/usr/bin/node server.js|metronome.py"                    # a new PID, and the metronome
+   journalctl -u midirouter.service -n 40 --no-pager                    # no errors, the ports are open
    ```
 
-3. Wait ~4–6 seconds for systemd to respawn, then verify:
+3. Load the DAW session again.
 
-   ```bash
-   ps -o pid,ppid,user,args -C node -C python3 | grep -E "server.js|metronome.py" | grep -v grep
-   curl -s -o /dev/null -w "%{http_code}" http://localhost:3000/
-   ```
+## If it does not come back
 
-   Expected: a new `node server.js` PID (different from before) with a child `metronome.py`, and the HTTP endpoint returning `200`.
-
-## Troubleshooting
-
-- **Service not respawning:** check systemd journal (`sudo journalctl -u midirouter.service -n 30 --no-pager`).
-- **Port still in use after kill:** the respawn may beat your `sleep`; wait a moment and retry, or `pkill -9 -f "server.js"` again.
-- **metronome not restarting:** it is a child of node — killing node respawns it automatically. If an orphan persists, `pkill -9 -f "metronome.py"` clears it; the next node start will relaunch it.
-- **Permissions / audio issues:** the service runs with `SupplementaryGroups=audio` and `CAP_SYS_RAWIO`; do not run `node server.js` manually as root — use the steps above so systemd provides the correct capabilities.
+- `systemctl status midirouter.service` and `journalctl -u midirouter.service -n 100 --no-pager` tell why.
+- It hangs and ignores SIGTERM: `kill -KILL` with the same `pgrep`.
+- A `metronome.py` without its parent keeps the sound card: `pkill -f metronome.py`; the router starts its own again.
+- Do not start `node server.js` by hand next to the service: two routers fight over the MIDI ports, and a manual run lacks
+  the unit's capabilities (`CAP_SYS_RAWIO`, `CAP_NET_BIND_SERVICE` for port 80).

@@ -29,7 +29,13 @@ Check permission as that service user without executing shutdown:
 sudo -n -l /sbin/shutdown -h now
 ```
 
-## Installation on Ubuntu (Raspberry Pi)
+To set the home Wi-Fi and the name of the Pi's own Wi-Fi from the page's MCP section, run
+`sudo ./setup-wifi-permissions.sh pi` once, and again after an update of `wifi-ap/home-wifi.sh`
+([wifi-ap/README.md](wifi-ap/README.md)).
+
+## Manual installation on Linux
+
+`bootstrap.sh` does all of this; the steps are for other systems and for tests.
 
 ### System requirements
 - Node.js 20 or newer
@@ -81,6 +87,7 @@ cat /proc/asound/seq/devices  # Sequencer devices
 ```
 
 ### Emulator autostart (systemd)
+First set the path of the repository in `ExecStart` of `midi-emulator.service`.
 ```bash
 sudo cp midi-emulator.service /etc/systemd/system/
 sudo systemctl daemon-reload
@@ -110,6 +117,8 @@ node server.js
 node --watch server.js
 ```
 
+⚠️ Ctrl-C also tries to switch the computer off, as the page's *Power off* does. Start it with `MIDIROUTER_NO_POWEROFF=1` to only end the server.
+
 The server starts at `http://localhost:3000`, and the WebSocket is on port 3000.
 
 ## Containerization (Docker)
@@ -120,14 +129,6 @@ docker run --privileged -p 3000:3000 midirouter
 
 The `Dockerfile` and `docker/etc/supervisord.conf` provide a basic configuration.
 
-## Device data structure
-
-### Instruments
+## Instruments
 Every instrument is described by a configuration file: see [DEVICE-CONFIG.md](DEVICE-CONFIG.md). The files in `library/` are
 imported into `device_maps/` (not in git) when the instrument is connected for the first time.
-
-### Automatic lookup of mapping schemas
-When there is no local JSON, the server makes a request to the GitHub API:
-```
-https://api.github.com/search/code?q=...
-```

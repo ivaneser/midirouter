@@ -8,14 +8,25 @@
 | `worker-midi.js` | Opens RtMidi ports, routes MIDI, schedules clip notes, records input, manages clock and LED feedback |
 | `daw.js` | Tracks/clips, recording sessions, quantization, transport and metronome beat events |
 | `clock-master.js` / `external-midi-clock.js` | Selected clock source, fanout, external tempo and phase tracking |
-| `metronome-controller.js` / `metronome.py` | Child-process IPC and local ALSA audio clicks |
+| `metronome-controller.js` / `metronome.py` | Child-process IPC, local ALSA audio clicks and Pi out |
+| `controller-engine.js`, `cc-mapper.js` | Controller profiles; a controller's knobs as the CCs of the instrument they reach |
+| `route-midi.js`, `echo-filter.js`, `alsa-subscriptions.js` | Where a message goes, echoes of instruments, lost ALSA subscriptions |
+| `device-catalog.js`, `device-config.js`, `device-config-http.js` | Configuration files of instruments: check, import, export, library |
+| `device-channel-settings.js`, `preset-names.js`, `preset-store.js`, `user-presets.js` | Channels and parts, preset names read or learned, sounds saved for instruments without presets |
+| `sequencer-drivers.js`, `device-sequencers.js` | The drivers of instruments' own sequencers, and what is the same for all: export, import, copies |
+| `device-sequencer.js`, `device-state.js`, `device-sampler.js`, `device-sound.js` | The SEQTRAK's protocol: patterns and scenes, settings, sampler pads, own sounds |
+| `samples.js`, `kept-pads.js`, `sample-peaks.js`, `audio-record.js` | The router's own samples, the pads kept with a session, waveforms, recording of one sound |
+| `audio-*.js` | Capture, noise filter, Opus, WebRTC (the costly part in `audio-worker.js`, a thread), sound cards, settings |
+| `listen-server.js`, `listen/` | The listen-only page |
+| `mcp-server.js`, `mcp-access.js`, `mcp-upstream.js` | MCP tools; address, port, token and home Wi-Fi; tools forwarded from mcpi |
+| `bluetooth-midi.js` / `bluetooth/ble-midi.c` | Bluetooth MIDI instruments |
+| `screen-controller.js` / `screen.py`, `output-volume.js`, `dac-rest.js` | The small screen with its buttons, the volume of the output card, the DAC at rest |
 | `frontend/js/app.js` | WebSocket connection and frontend message dispatch |
-| `frontend/js/daw-ui.js` | Session grid, transport, saved sessions and clip progress |
-| `frontend/js/device-manager.js` | Connected device cards and instrument parameter panels |
+| `frontend/js/daw-ui.js`, `scenes.js`, `piano-roll.js`, `midi-keyboard.js` | Clips, songs, transport and sessions; scenes; editing; playing |
+| `frontend/js/device-manager.js`, `sampler.js`, `own-samples.js` | Device cards and parameter panels; the pads; own samples and sounds |
 | `frontend/js/connected-devices.js` | Input/output pairing, inventory deduplication and display names |
-| `frontend/js/synth-catalog.js` | Model detection, JSON CC definitions, default values and CC encoding |
-| `frontend/js/synth-layout.js` | Parameter group labels and sound-design order |
-| `frontend/js/midi-knob.js` | Native range accessibility with vertical pointer dragging |
+| `frontend/js/synth-catalog.js` | Registry of the imported devices, parts, CC and SysEx encoding (the server uses it too) |
+| `frontend/js/synth-stages.js`, `synth-layout.js`, `*-widgets.js`, `midi-knob.js` | Arrangement of the controls, graphs, knobs |
 
 The Node.js processes use ES modules. MIDI ports use `@julusian/midi` (RtMidi),
 WebSocket transport uses `ws`, and the Pi metronome requires Python 3 and ALSA
@@ -63,23 +74,27 @@ stop boundary. See [AUDIO-LATENCY.md](AUDIO-LATENCY.md).
 
 ## Instrument controls
 
-Supported panels load local JSON maps for Craft Synth, NTS-1 and MicroFreak.
-Groups follow oscillators, tone shaping, envelopes, effects, modulation and
+A panel is built from the instrument's configuration file ([DEVICE-CONFIG.md](DEVICE-CONFIG.md)); the code knows no instrument by name.
+Its `ui` block arranges the groups; without one they follow oscillators, tone shaping, envelopes, effects, modulation and
 performance controls. Knobs keep a native range input for keyboard/screen-reader
 support; dragging changes values without a jump on initial touch. Shift enables
 fine adjustment. Rendering never sends MIDI; user changes send to the output ID
-of the paired device card. The existing CC builder emits channel-1 messages.
-Values are local UI settings, not a readback of the hardware patch.
+of the paired device card, on the channel chosen for the device or part.
 
-Map files and their limitations are described in [DEVICE-MAPPING.md](DEVICE-MAPPING.md).
+A value set through the router is remembered for the session (`_rememberDeviceControl` in the worker). What an instrument tells by itself
+goes another way (`_deviceMoved` → `device_controls_moved` → `showControl`): every page shows it, and only a value
+the session already has is updated. Where values come from, and what an export writes into an instrument:
+[DEVICE-MAPPING.md](DEVICE-MAPPING.md).
 
 ## Persistence and setup
 
-- `sessions/*.json`: recorded session content via `DAWEngine.toData()` / `loadData()`.
-- `settings.json`: global calibration settings, including audio and click offsets.
+- `sessions/*.json`: session content via `DAWEngine.toData()` / `loadData()` (clips, songs, scenes), with presets, the values set, parts and the samples of the pads.
+- The open session itself is only in memory: a restart of the server loses what was not saved.
+- `settings.json`: audio and click offsets, the last calibration, clock source and output card.
 - `controller_profiles/*.json`: controller input, transport and feedback definitions.
 - `library/*.json`: configuration files of instruments; the code itself knows none of them.
-- `device_maps/`: the instruments of this router, imported from such files (not in git), and DAW/config presets.
+- `device_maps/`: the instruments of this router, imported from such files (not in git).
+- `device_patterns/`: copies of what was in an instrument before the router wrote there, the last 30 of each.
 - `midirouter.service`: server autostart; the worker owns the metronome process.
 - `setup-shutdown-permissions.sh`: validates the service user's exact shutdown rule
   with `visudo`, then installs it as root with mode `0440`.
@@ -90,7 +105,8 @@ The web Power off button sends `shut-down`. `performShutdown()` stops the router
 closes clients and runs `sudo /sbin/shutdown -h now`. Bootstrap, autostart setup and
 the legacy installer provision permission for their configured service user.
 
-SIGINT currently invokes the same host-power-off function. A failed power-off
+SIGINT currently invokes the same host-power-off function (`MIDIROUTER_NO_POWEROFF=1` only ends the server); SIGTERM ends the process
+without it, and systemd starts it again. A failed power-off
 request is logged after clients disconnect; the server still exits and the
 `Restart=always` unit can restart it. Permission installation does not change
 this failure behavior. Do not interpret a disconnected UI as proof of host shutdown.

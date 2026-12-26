@@ -24,7 +24,7 @@ without asking.
 
 Until then a library file takes no room in the router's memory or device list; of the imported devices, only the maps
 of those in use are kept in memory. After the import a library device is like any other: when it was replaced on
-the router it stays so; when it was left as it is, it follows its file after an update. A removed one comes back when its
+the router it stays so (a file imported by hand counts as that, even the one from `library/`: after an update import it again); when it was left as it is, it follows its file after an update. A removed one comes back when its
 instrument is connected anew.
 To add an instrument for every router, put its exported file into `library/`. `MIDIROUTER_DEVICES` and
 `MIDIROUTER_LIBRARY` name other folders.
@@ -88,6 +88,8 @@ Each control needs `name`, `type` and `cc` (0-119).
 | `unit`, `description` | Shown text. |
 | `primary` | `true`: one main control of its group. |
 | `channel` | The control always uses this MIDI channel (a global setting). |
+| `optionGroups`, `sliders`, `placeholder` | For a dropdown: headings of the list and what the sliders of an effect control (one entry per option each), and the text shown until a choice is known. A slider that such a list names has `sliderOf` (the dropdown's name) and `slider` (its number from 1). |
+| `displayScale` | What one step is worth in the shown `unit`, such as 0.5 for dB. |
 | `parts` | Only these parts have the control (list of numbers). |
 | `header` | Short label (`"Vol"`, `"Pan"`): the control is shown in the title of each part. |
 | `mute` | `true` on the toggle (with `header`) that mutes a part: the title then has a Mute and a Solo circle. Solo mutes all other parts. |
@@ -95,7 +97,7 @@ Each control needs `name`, `type` and `cc` (0-119).
 
 The page draws graphs by itself when the names tell what belongs together: "... Attack / Decay / Sustain / Release",
 "Filter Cutoff / Resonance", "LFO 1 Speed / Shape", "Osc 1 Wave", "... Level". Use such names.
-`map.ui` (optional) arranges the groups; `map.controls_nrpn`, `map.sysex` and `map.presetName.reply` are described in
+`map.ui` (optional) arranges the groups in `stages` with `modules`; `controlStyle: "bars"`, there or in one module, shows bars instead of knobs; `map.controls_nrpn`, `map.sysex` and `map.presetName.reply` are described in
 DEVICE-MAPPING.md. The files in `library/` are complete examples (`export_device_config` gives them too).
 
 ## What else a device can do (optional, in `map`)
@@ -134,18 +136,21 @@ A driver only speaks the instrument's protocol:
 
 | Part | What it does |
 |------|--------------|
-| `limits` | `{ patterns, tracks, maxBeats }`: patterns per track, tracks (one per MIDI channel, from 1), the longest pattern in beats. `list_devices` shows them as `sequencer`. |
+| `limits` | `{ patterns, tracks, maxBeats, scenes?, sceneSteps? }`: patterns per track, tracks (one per MIDI channel, from 1), the longest pattern in beats, and with scenes how many and how long. `list_devices` shows them as `sequencer`. |
 | `link(send, options)` | The request and reply channel; its `receive(bytes)` returns true for an answer it was waiting for. |
 | `status(link)` | `{ playing, … }` of the instrument. |
 | `readPatterns(link, track, patterns)` | `{ selected, patterns: [{ pattern, steps, notes }] }`. Track and patterns count from 0; notes are `{ note, start, dur, velocity, chance? }` in beats. |
-| `writePatterns(link, tracks, { tempo, keep })` | Writes `[{ track, clips: [{ pattern, length, notes }] }]`, after giving `keep()` a copy of what was there. |
-| `restorePatterns(link, copy)` | Puts that copy back. |
+| `writePatterns(link, tracks, { tempo, keep })` | Writes `[{ track, clips: [{ pattern, length, notes }] }]`, after giving `keep()` a copy of what was there. Every pattern has the length of its clip afterwards; what the instrument cannot hold is adapted or left out and counted. For the SEQTRAK see DEVICE-MAPPING.md, *Clips in its sequencer*. |
+| `restorePatterns(link, copy)` | Puts that copy back, as much of it as possible. |
 | `problem(clips)` | Why these clips cannot go into one track, or null. |
 | `selectNow(link, track, pattern)` | Switches the playing pattern at once; the DAW times it. |
 | `sampler` | Optional, for a sampler track: `{ pads, channel, firstNote, maxSeconds, sampleRate, status, read, set, mute, load, send, put, wave }`, described in `sequencer-drivers.js`; `device-sampler.js` is the SEQTRAK's. |
 | `sounds` | Optional, for own audio as a sound of the instrument, played over the keys: `{ types, nameLength, maxSeconds, free, presets, list, remove, problem, send }`, described in `sequencer-drivers.js`; `device-sound.js` is the SEQTRAK's. |
+| `oneSound` | Optional, `{ type, note }`: a track of this type (the `value` in the device file) has one sound that every note transposes; `note` is its own pitch. MCP tells it as `ownNote`. |
+| `trackState`, `quietState` | Optional: the settings of a track (effects, control values, preset), and what the instrument never reports by itself (mutes, project). |
+| `readScenes`, `writeScenes`, `inSongMode`, `setSongMode`, `assertNoSongMode` | Optional, for an instrument with a song of scenes. |
 
-Optional: `enableReplies`, `partType` / `setPartType` / `snapshot` (tracks that change their type), `trackEffects`, and `unasked(bytes)` (what the instrument reports on its own).
+Also optional: `enableReplies`, `partType` / `setPartType` / `snapshot` (tracks that change their type), `trackSound`, `muteNow`, `setChoke` / `chokePairs`, and `unasked(bytes)` (what the instrument reports on its own). The comment at the top of `sequencer-drivers.js` has the exact forms.
 
 To add a sequencer:
 1. Write its driver.

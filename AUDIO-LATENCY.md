@@ -50,14 +50,14 @@ variation, only the average.
 - The default of -30 ms is an estimate. It is not measured on hardware.
 - Tests cover the software behavior only: one persistent stream is
   used, and note-on is scheduled the set amount earlier.
-- Audible sync has not been verified. Tune the slider by ear with a
-  metronome and clip notes playing together, then record the value that
-  sounds aligned.
+- **Calibrate** in the section Clock (MCP: `calibrate_latency`) measures it: it plays a test
+  note on every beat, records click and note through the audio input, and sets
+  the Audio offset (`latency-calibration.js`). Both must reach that input.
+  Without that, tune the slider by ear with metronome and clip notes together.
+- That click and notes are heard together after this has not been confirmed by ear on the instruments.
 
 ## Future work
 
-- Measure the remaining delay once with a loopback recording and compare
-  the click with the MIDI note.
 - Support separate calibration per output device. The current audio and
   click offsets are saved globally in the router settings.
 

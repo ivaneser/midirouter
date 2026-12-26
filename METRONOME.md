@@ -7,7 +7,8 @@ uses `0xF8` at 24 pulses per quarter note; it is not MIDI Time Code (MTC).
 Metronome beat events follow the DAW timing. No click notes are sent to MIDI synths.
 
 Open **Timing settings** to set tempo, quantization, beats per bar and the metronome.
-The section starts collapsed on phones. Choose a clock source in **Devices & sync**.
+The part starts collapsed on phones. Choose a clock source in the section **Clock**; it is kept over a restart, and when
+its device is missing then, the router runs on the internal clock.
 
 | Message | Byte | Meaning |
 |---|---|---|
@@ -30,7 +31,7 @@ beat commands. The Python process feeds PCM into a persistent ALSA `aplay -M`
 stream while playing. It does not create temporary WAV files for each click.
 The feeder waits while stopped instead of busy-spinning.
 
-- Mono PCM at 44,100 Hz, 16-bit samples.
+- Stereo, 32-bit, 44,100 Hz; Pi out runs at the rate of the audio it plays.
 - Normal click: generated 1 kHz decaying sine burst.
 - Accent: generated 2 kHz click on the bar's first beat.
 - Click duration: 50 ms.
@@ -55,15 +56,15 @@ setup disables it so it does not compete with the router-owned process.
 
 ## Calibration
 
-In **Devices & sync → Clock & calibration**:
+In the section **Clock**; **Calibrate** measures the lag of an instrument through the audio input and sets the Audio offset:
 
 - **Audio offset** shifts clip MIDI notes, -200..200 ms, default -30 ms.
 - **Click offset** shifts audio clicks, -200..200 ms, default 0 ms.
 - Audio offset: negative values advance notes; positive values delay them.
 - The click slider is labeled with the same sign convention, but the current
   Python `clickin` implementation subtracts its click offset from the lead time:
-  positive values advance predicted clicks. Direct `click` commands do not use
-  that offset. This mismatch remains a calibration limitation; verify by ear.
+  positive values advance predicted clicks. Only the clicks predicted from an external clock come that way;
+  direct `click` commands do not use the offset. This mismatch remains a calibration limitation; verify by ear.
 
 Settings are stored globally in `settings.json`. Recording compensates the audio
 offset once; the separate click offset is not applied to note capture. External
