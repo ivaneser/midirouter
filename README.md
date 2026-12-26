@@ -90,15 +90,49 @@ queued clips do not advance before playback begins, and stopped clips show no ba
 
 ## Quick start
 
-### One-time setup (new Pi / new SD card)
+### Install on a fresh Raspberry Pi
+You need a Raspberry Pi with a 64-bit processor (used on a Pi 4 and a Pi 3 A+), an SD card and an internet connection.
+
+1. **Flash the card** with [Raspberry Pi Imager](https://www.raspberrypi.com/software/): choose
+   **Raspberry Pi OS Lite (64-bit)**. In the settings set a user name and password, switch **SSH** on,
+   and enter your Wi-Fi. The 32-bit system is not supported.
+2. **Log in** from another computer, with the user name and host name you chose:
+   ```bash
+   ssh pi@<ip-pi>
+   ```
+3. **Run the installer**:
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/ivaneser/midirouter/main/bootstrap.sh -o /tmp/bootstrap.sh
+   sudo bash /tmp/bootstrap.sh
+   ```
+   It installs everything the router needs, starts it at boot and restarts the Pi. It can be run again safely.
+4. **Open** `http://<ip-pi>:3000` in a browser on the same network and connect the instruments over USB.
+5. **Check** the installation, after the restart:
+   ```bash
+   bash ~/myprojects/midirouter/verify.sh
+   ```
+
+Optional parts are chosen in step 3, or later by running the installer again:
+
+| Command | Adds |
+|---|---|
+| `sudo AP=1 bash /tmp/bootstrap.sh` | the Pi's own Wi-Fi **midirouter**, password **midirouter** (the same on every Pi: see [wifi-ap/README.md](wifi-ap/README.md)) |
+| `sudo MCPI=1 bash /tmp/bootstrap.sh` | [mcpi](https://github.com/ivaneser/mcpi): recording and sound analysis for LLM programs |
+
+The settings can be combined: `sudo AP=1 MCPI=1 bash /tmp/bootstrap.sh`. After the first run the installer is also at
+`~/myprojects/midirouter/bootstrap.sh`.
+
+**mcpi is a private repository.** With `MCPI=1` the installer makes a key for this Pi, shows its public part and waits.
+Add it under *Settings → Deploy keys* of the mcpi repository (read access is enough) and press Enter. This needs
+administrator rights there; the router works without mcpi. Nothing has to be started afterwards: the router runs mcpi
+when its tools are used and stops it after 10 idle minutes.
+
+**Update** (save the open session first, a restart loses it):
 ```bash
-ssh pi@<ip>
-curl -fsSL https://raw.githubusercontent.com/ivaneser/midirouter/main/bootstrap.sh -o /tmp/bootstrap.sh
-sudo AP=1 MCPI=1 bash /tmp/bootstrap.sh     # AP and MCPI are optional
-# Installs Node.js, ALSA with the speex resampler, build tools, Python, the repository and its
-# modules, the service with web power-off, optionally the Wi-Fi hotspot and mcpi; then reboots.
-# Details and settings: BOOT.md. Check afterwards: bash ~/myprojects/midirouter/verify.sh
+cd ~/myprojects/midirouter && git pull && npm install --omit=dev && sudo systemctl restart midirouter
 ```
+
+All settings, what is installed, and help when something does not start: [BOOT.md](BOOT.md).
 
 ### Daily start (if autostart is not needed)
 ```bash

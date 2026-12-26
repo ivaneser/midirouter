@@ -47,13 +47,23 @@ else
     fail "midirouter.service: NOT running"; fi
 if systemctl list-unit-files metronome.service &>/dev/null && systemctl is-enabled metronome.service &>/dev/null; then
     warn "the old metronome.service is still enabled: it competes for the sound card (sudo systemctl disable --now metronome.service)"; fi
-for svc in midirouter-ap mcpi; do
-    if systemctl is-enabled "${svc}.service" &>/dev/null; then
-        if systemctl is-active --quiet "${svc}.service"; then pass "${svc}.service: running (optional)"
-        else warn "${svc}.service: enabled but NOT running"; fi
+# optional_service NAME: reports an enabled service; false when it is not enabled
+optional_service() {
+    systemctl is-enabled "$1.service" &>/dev/null || return 1
+    if systemctl is-active --quiet "$1.service"; then pass "$1.service: running (optional)"
+    else warn "$1.service: enabled but NOT running"; fi
+}
+optional_service midirouter-ap || info "midirouter-ap.service: not installed (optional: AP=1 with bootstrap.sh)"
+# mcpi needs no service: the router starts it when its tools are used, so not running is fine.
+MCPI_DIR="$(dirname "$REPO_DIR")/mcpi"
+if ! optional_service mcpi; then
+    if [ ! -d "$MCPI_DIR" ]; then
+        info "mcpi: not installed (optional: MCPI=1 with bootstrap.sh)"
+    elif [ -f "$MCPI_DIR/main.py" ] && "$MCPI_DIR/.venv/bin/python" -c 'import mcp, numpy, uvicorn' &>/dev/null; then
+        pass "mcpi: installed, the router starts it on demand"
     else
-        info "${svc}.service: not installed (optional: AP=1 / MCPI=1 with bootstrap.sh)"; fi
-done
+        warn "mcpi: its Python environment is missing or broken — run without sudo: bash ${MCPI_DIR}/restore-venv.sh, then: sudo systemctl restart midirouter"; fi
+fi
 
 # ---- 2b. Setup -------------------------------------------------------
 echo ""
@@ -109,8 +119,8 @@ else
 echo ""
 echo "--- 5. Audio Output ---"
 HP=$(aplay -L 2>/dev/null | grep -i 'headphone' | head -1)
-bcm=$(grep -ic 'headphone\|bcm2835' /proc/asound/cards 2>/dev/null || echo 0)
-if [ -n "$HP" ] || [ "$bcm" -gt 0 ]; then
+bcm=$(grep -ic 'headphone\|bcm2835' /proc/asound/cards 2>/dev/null || true)
+if [ -n "$HP" ] || [ "${bcm:-0}" -gt 0 ]; then
     pass "Headphone device found ($(if [ -n "$HP" ]; then echo "$HP"; else echo "bcm2835"; fi))"
     ALSA_MIXER=$(amixer scontrols 2>/dev/null | grep -i 'headphone\|master\|PCM' | head -1)
     if [ -n "$ALSA_MIXER" ]; then
